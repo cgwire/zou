@@ -1,7 +1,7 @@
 import logging
 from operator import itemgetter
 
-from sqlalchemy import or_
+from sqlalchemy import null, or_
 from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import defer, joinedload
 
@@ -396,12 +396,20 @@ def set_preview_files_for_entities(playlist_dict, with_annotations=True):
     return (playlist_dict, preview_file_map)
 
 
-def get_entity_previews_by_task_type(entity_id):
+def get_entity_previews_by_task_type(entity_id, with_annotations=True):
     """
     Return all the preview files of the given entity, as a dict. The keys
     are task type IDs. The values are preview lists grouped by revision.
+
+    If with_annotations is False, the previews come without their
+    annotations, the heaviest part of them. The web client loads the
+    annotations of the preview it shows.
     """
     previews = {}
+    # A NULL in their place leaves the annotations in the database.
+    annotations_column = (
+        PreviewFile.annotations if with_annotations else null()
+    )
     query = (
         Task.query.filter_by(entity_id=entity_id)
         .add_columns(
@@ -414,7 +422,7 @@ def get_entity_previews_by_task_type(entity_id):
             PreviewFile.height,
             PreviewFile.duration,
             PreviewFile.status,
-            PreviewFile.annotations,
+            annotations_column,
             PreviewFile.created_at,
             PreviewFile.task_id,
             PreviewFile.data,
@@ -460,7 +468,11 @@ def get_entity_previews_by_task_type(entity_id):
                     "height": preview_file_height,
                     "duration": float(preview_file_duration or 0),
                     "status": preview_file_status,
-                    "annotations": preview_file_annotations,
+                    **(
+                        {"annotations": preview_file_annotations}
+                        if with_annotations
+                        else {}
+                    ),
                     "created_at": preview_file_created_at,
                     "task_id": task_id,
                     "task_type_id": str(task.task_type_id),
@@ -488,7 +500,11 @@ def get_entity_previews_by_task_type(entity_id):
                     "height": preview_file["height"],
                     "duration": preview_file["duration"],
                     "status": preview_file["status"],
-                    "annotations": preview_file["annotations"],
+                    **(
+                        {"annotations": preview_file["annotations"]}
+                        if with_annotations
+                        else {}
+                    ),
                     "previews": preview_file["previews"],
                     "created_at": preview_file["created_at"],
                     "task_id": preview_file["task_id"],
@@ -744,11 +760,14 @@ def get_playlists_for_project(project_id, page=0):
     return query_utils.get_paginated_results(query, page, relations=True)
 
 
-def generate_temp_playlist(task_ids, sort=True):
+def generate_temp_playlist(task_ids, sort=True, annotated_task_ids=()):
     """
     Make the data structure of a playlist for the given list of tasks. It
     does not save anything. It makes a temporary playlist that shows a
     quick preview of many shots.
+
+    The entries come without annotations, except those of the tasks in
+    annotated_task_ids.
     """
     if len(task_ids) == 0:
         return []
@@ -762,7 +781,11 @@ def generate_temp_playlist(task_ids, sort=True):
     entities = []
 
     for task_id in task_ids:
-        entity = generate_playlisted_entity_from_task(task_id, task_type_links)
+        entity = generate_playlisted_entity_from_task(
+            task_id,
+            task_type_links,
+            with_annotations=task_id in annotated_task_ids,
+        )
         entities.append(entity)
     if not sort:
         return entities
@@ -793,10 +816,13 @@ def get_playlist_task_id_for_entity(entity_id):
     return str(task.id) if task is not None else None
 
 
-def generate_playlisted_entity_from_task(task_id, task_type_links):
+def generate_playlisted_entity_from_task(
+    task_id, task_type_links, with_annotations=False
+):
     """
     Make the data structure of a playlist shot for the given task. It does
-    not save anything.
+    not save anything. The entry comes without annotations, unless
+    with_annotations is True.
     """
     task = tasks_service.get_task(task_id)
     entity = entities_service.get_entity(task["entity_id"])
@@ -812,7 +838,12 @@ def generate_playlisted_entity_from_task(task_id, task_type_links):
         playlisted_entity = get_base_asset_for_playlist(entity, task_id)
 
     task_type_id = task["task_type_id"]
-    preview_files = get_entity_previews_by_task_type(entity["id"])
+    # Like a saved playlist, the entry carries no annotation by default: the
+    # web client loads those of the preview it shows. With them, the answer
+    # for a large selection can get too long for a browser to read.
+    preview_files = get_entity_previews_by_task_type(
+        entity["id"], with_annotations=with_annotations
+    )
 
     preview_file = None
     if task_type_id in preview_files and len(preview_files[task_type_id]) > 0:
@@ -839,10 +870,13 @@ def generate_playlisted_entity_from_task(task_id, task_type_links):
                 "preview_file_duration": preview_file["duration"],
                 "preview_file_revision": preview_file["revision"],
                 "preview_file_status": preview_file["status"],
-                "preview_file_annotations": preview_file["annotations"] or [],
                 "preview_file_previews": preview_file["previews"],
             }
         )
+        if with_annotations:
+            playlisted_entity["preview_file_annotations"] = (
+                preview_file["annotations"] or []
+            )
     playlisted_entity["preview_files"] = preview_files
     return playlisted_entity
 

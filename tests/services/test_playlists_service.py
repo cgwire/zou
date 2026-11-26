@@ -191,6 +191,88 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
         shot = shots[0]
         self.assertEqual(shot["preview_file_original_name"], "SH010_animation")
 
+    def test_generate_temp_playlist_without_annotations(self):
+        """
+        A temporary playlist carries no annotation, like a saved one: the web
+        client loads those of the preview it shows. With them, each entry
+        carries those of every preview of its entity, and the answer for a
+        large selection can get too long for a browser to read.
+        """
+        self.generate_fixture_preview_files()
+        # A second file of the latest revision.
+        extra_file = self.generate_fixture_preview_file(
+            revision=2, name="extra", position=2
+        )
+        annotations = [{"time": 0, "drawing": {"objects": [{"id": "s1"}]}}]
+        preview_files = [self.preview_file_1, self.preview_file_2, extra_file]
+        for preview_file in preview_files:
+            preview_file.update({"annotations": annotations})
+        task_type_id = str(self.task.task_type_id)
+
+        shot = playlists_service.generate_temp_playlist([self.task.id])[0]
+
+        revisions = shot["preview_files"][task_type_id]
+        self.assertEqual(
+            [preview["revision"] for preview in revisions], [2, 1]
+        )
+        self.assertEqual(
+            [preview["id"] for preview in revisions[0]["previews"]],
+            [str(extra_file.id)],
+        )
+        self.assertNotIn("preview_file_annotations", shot)
+        for preview in revisions + revisions[0]["previews"]:
+            self.assertNotIn("annotations", preview)
+
+    def test_generate_temp_playlist_with_annotations(self):
+        """
+        On demand, the entries of some tasks keep their annotations, for the
+        users who cannot load them. The other entries come without.
+        """
+        self.generate_fixture_preview_files()
+        annotations = [{"time": 0, "drawing": {"objects": [{"id": "s1"}]}}]
+        self.preview_file_2.update({"annotations": annotations})
+        annotated_task = self.task
+        other_task = self.generate_fixture_shot_task(
+            shot_id=self.generate_fixture_shot("SH02").id
+        )
+        self.generate_fixture_preview_file(task_id=other_task.id).update(
+            {"annotations": annotations}
+        )
+
+        annotated, other = playlists_service.generate_temp_playlist(
+            [annotated_task.id, other_task.id],
+            sort=False,
+            annotated_task_ids={annotated_task.id},
+        )
+
+        self.assertEqual(annotated["preview_file_annotations"], annotations)
+        task_type_id = str(annotated_task.task_type_id)
+        self.assertEqual(
+            annotated["preview_files"][task_type_id][0]["annotations"],
+            annotations,
+        )
+        self.assertNotIn("preview_file_annotations", other)
+        other_type_id = str(other_task.task_type_id)
+        self.assertNotIn(
+            "annotations", other["preview_files"][other_type_id][0]
+        )
+
+    def test_get_entity_previews_by_task_type_with_annotations(self):
+        """
+        The previews of an entity keep their annotations unless the caller
+        leaves them out: the comparison of the task panel draws them.
+        """
+        self.generate_fixture_preview_files()
+        annotations = [{"time": 0, "drawing": {"objects": [{"id": "s1"}]}}]
+        self.preview_file_2.update({"annotations": annotations})
+        task_type_id = str(self.task.task_type_id)
+
+        previews = playlists_service.get_entity_previews_by_task_type(
+            str(self.shot.id)
+        )
+
+        self.assertEqual(previews[task_type_id][0]["annotations"], annotations)
+
     def test_generate_temp_playlist_sorted_by_sequence(self):
         """
         Shots of several sequences sort by sequence first, then by name:

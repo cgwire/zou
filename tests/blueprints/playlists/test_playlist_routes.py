@@ -192,6 +192,116 @@ class PlaylistRoutesTestCase(ApiDBTestCase):
         data = {"task_ids": [str(self.shot_task.id)]}
         self.post(path, data, 403)
 
+    def test_create_temp_playlist_annotations_for_vendors(self):
+        """
+        The entries carry no annotation, except for a vendor, global or on
+        the production. The entry of a shot shows the preview of its last
+        reviewed task, which may not be the vendor's, and the route that
+        gets one preview file answers a vendor only for the tasks assigned
+        to them.
+        """
+        annotations = [{"time": 0, "drawing": {"objects": [{"id": "s1"}]}}]
+        animation_task = self.shot_task
+        preview_file = self.generate_fixture_preview_file(
+            task_id=animation_task.id
+        )
+        preview_file.update({"annotations": annotations})
+        animation_task.update({"last_preview_file_id": preview_file.id})
+        # The task of the shot that the vendors work on, with no preview.
+        layout_task = self.generate_fixture_shot_task(
+            "Layout", task_type_id=self.task_type_layout.id
+        )
+        task_type_id = str(animation_task.task_type_id)
+        path = f"/data/projects/{self.project_id}/playlists/temp"
+        data = {"entity_ids": [str(self.shot.id)]}
+
+        def post_as(user, role=None):
+            projects_service.add_team_member(
+                self.project.id, user["id"], role=role
+            )
+            self.log_in(user["email"])
+            # flask.g outlives the requests of a test.
+            g.pop("project_role", None)
+            return self.post(path, data, 200)[0]
+
+        others = {
+            "admin": lambda: self.post(path, data, 200)[0],
+            "artist": lambda: post_as(self.generate_fixture_user_cg_artist()),
+            "client": lambda: post_as(self.generate_fixture_user_client()),
+        }
+        for reason, post in others.items():
+            with self.subTest(reason=reason):
+                entry = post()
+
+                self.assertNotIn("preview_file_annotations", entry)
+                self.assertNotIn(
+                    "annotations", entry["preview_files"][task_type_id][0]
+                )
+
+        vendors = {
+            "vendor": (self.generate_fixture_user_vendor, None),
+            "supervisor made vendor here": (
+                self.generate_fixture_user_supervisor,
+                "vendor",
+            ),
+        }
+        for reason, (fixture, role) in vendors.items():
+            with self.subTest(reason=reason):
+                user = fixture()
+                tasks_service.assign_task(layout_task.id, user["id"])
+
+                entry = post_as(user, role)
+
+                self.assertEqual(
+                    entry["preview_file_annotations"], annotations
+                )
+                self.assertEqual(
+                    entry["preview_files"][task_type_id][0]["annotations"],
+                    annotations,
+                )
+                self.get(f"/data/preview-files/{preview_file.id}", 403)
+
+    def test_create_temp_playlist_annotations_across_productions(self):
+        """
+        The tasks of My Tasks may come from several productions. The entries
+        keep the annotations only for the tasks of a production where the
+        user is a vendor, whatever the order of the tasks.
+        """
+        annotations = [{"time": 0, "drawing": {"objects": [{"id": "s1"}]}}]
+        animation_task = self.shot_task
+        preview_file = self.generate_fixture_preview_file(
+            task_id=animation_task.id
+        )
+        preview_file.update({"annotations": annotations})
+        layout_task = self.generate_fixture_shot_task(
+            "Layout", task_type_id=self.task_type_layout.id
+        )
+        elsewhere_task = self.generate_fixture_shot_task_standard()
+        self.generate_fixture_preview_file(task_id=elsewhere_task.id).update(
+            {"annotations": annotations}
+        )
+        user = self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project.id, user["id"], role="vendor"
+        )
+        projects_service.add_team_member(self.project_standard.id, user["id"])
+        tasks_service.assign_task(layout_task.id, user["id"])
+        self.log_in(user["email"])
+        # flask.g outlives the requests of a test.
+        g.pop("project_role", None)
+
+        entries = self.post(
+            f"/data/projects/{self.project_id}/playlists/temp",
+            {"task_ids": [str(animation_task.id), str(elsewhere_task.id)]},
+            200,
+        )
+
+        entries = {entry["id"]: entry for entry in entries}
+        here = entries[str(self.shot.id)]
+        elsewhere = entries[str(self.shot_standard.id)]
+        self.assertEqual(here["preview_file_annotations"], annotations)
+        self.assertNotIn("preview_file_annotations", elsewhere)
+
     def test_add_entity_to_playlist(self):
         self.generate_fixture_playlist("Add Entity Playlist")
         playlists = self.get(f"/data/projects/{self.project_id}/playlists")

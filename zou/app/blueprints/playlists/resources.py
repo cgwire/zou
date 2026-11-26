@@ -429,11 +429,20 @@ class TempPlaylistResource(MethodView, ArgsMixin):
             )
             if task_id
         ]
+        # The route that gets one preview file answers a vendor only for the
+        # tasks assigned to them, so the web client could not load the other
+        # annotations. The role is the one on the production of each task.
+        annotated_task_ids = set()
         for task_id in task_ids:
             permissions_service.check_task_access(task_id)
+            if permissions.has_vendor_permissions():
+                annotated_task_ids.add(task_id)
         sort = self.get_bool_parameter("sort")
         return (
-            playlists_service.generate_temp_playlist(task_ids, sort=sort) or []
+            playlists_service.generate_temp_playlist(
+                task_ids, sort=sort, annotated_task_ids=annotated_task_ids
+            )
+            or []
         )
 
 
