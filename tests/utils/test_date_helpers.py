@@ -118,6 +118,32 @@ class DateHelpersTestCase(unittest.TestCase):
             datetime.datetime(2026, 10, 25, 0, 30),
         )
 
+    def test_business_days_skip_the_weekend(self):
+        friday = datetime.date(2024, 1, 12)
+        self.assertEqual(
+            date_helpers.add_business_days_to_date(friday, 1),
+            datetime.date(2024, 1, 15),
+        )
+
+    def test_business_days_follow_the_working_days(self):
+        # A studio that works from Sunday to Thursday.
+        thursday = datetime.date(2024, 1, 11)
+        self.assertEqual(
+            date_helpers.add_business_days_to_date(
+                thursday, 1, [1, 1, 1, 1, 0, 0, 1]
+            ),
+            datetime.date(2024, 1, 14),
+        )
+
+    def test_business_days_of_a_week_without_working_day(self):
+        # Such a week has no business day to count: the default week
+        # applies, instead of a count that runs to the end of the calendar.
+        friday = datetime.date(2024, 1, 12)
+        self.assertEqual(
+            date_helpers.add_business_days_to_date(friday, 1, [0] * 7),
+            datetime.date(2024, 1, 15),
+        )
+
     def test_interval_allows_future_years(self):
         next_year = date_helpers.get_utc_now_datetime().year + 1
         start, _ = date_helpers.get_month_interval(next_year, 1)
