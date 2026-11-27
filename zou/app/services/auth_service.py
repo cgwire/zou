@@ -27,6 +27,7 @@ from ldap3.core.exceptions import (
     LDAPInvalidFilterError,
     LDAPPasswordIsMandatoryError,
     LDAPSocketOpenError,
+    LDAPSocketReceiveError,
     LDAPSSLConfigurationError,
     LDAPStartTLSError,
 )
@@ -193,6 +194,13 @@ def check_auth(
                 ldap_auth_strategy(person, password, app)
         else:
             raise NoAuthStrategyConfigured()
+    except LDAPSocketReceiveError as exception:
+        # Not a wrong password: the attempt is not counted.
+        app.logger.error(
+            f"The LDAP directory did not answer within LDAP_TIMEOUT: "
+            f"{exception}"
+        )
+        raise TimeoutError()
     except WrongPasswordException:
         if person is not None:
             add_login_failed_attempt(person["id"])
@@ -314,7 +322,7 @@ def ldap_auth_strategy(person, password, app):
                 ldap_server,
                 get_info=ALL,
                 use_ssl=SSL,
-                connect_timeout=ldap_service.CONNECT_TIMEOUT,
+                connect_timeout=app.config["LDAP_CONNECT_TIMEOUT"],
             )
             conn = Connection(
                 server,
@@ -322,6 +330,7 @@ def ldap_auth_strategy(person, password, app):
                 password=password,
                 authentication=authentication,
                 raise_exceptions=True,
+                receive_timeout=app.config["LDAP_TIMEOUT"],
             )
             conn.bind()
             return person
