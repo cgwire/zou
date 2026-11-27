@@ -6,6 +6,10 @@ from dateutil import relativedelta
 
 from zou.app.exceptions import WrongDateFormatException
 
+# The working days of a studio, from Monday to Sunday. 1 is a working day
+# and 0 is a day off.
+DEFAULT_WORKING_DAYS = (1, 1, 1, 1, 1, 0, 0)
+
 
 def get_now():
     """

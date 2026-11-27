@@ -2,6 +2,19 @@ from tests.base import ApiDBTestCase
 from zou.app.models.organisation import SENSITIVE_FIELDS, Organisation
 from zou.app.utils import fields
 
+INVALID_WORKING_DAYS = (
+    [1, 1, 1, 1, 1, 0],
+    [1, 1, 1, 1, 1, 0, 0, 0],
+    [1, 1, 1, 1, 2, 0, 0],
+    [1, 1, 1, 1, 0.5, 0, 0],
+    [1, 1, 1, 1, "1", 0, 0],
+    [1, 1, 1, 1, True, 0, 0],
+    [True, True, True, True, True, False, False],
+    [0, 0, 0, 0, 0, 0, 0],
+    "1111100",
+    None,
+)
+
 
 class OrganisationTestCase(ApiDBTestCase):
     def setUp(self):
@@ -47,6 +60,56 @@ class OrganisationTestCase(ApiDBTestCase):
             {"hours_by_day": "abc"},
             400,
         )
+
+    def test_a_new_organisation_works_from_monday_to_friday(self):
+        organisation = self.post("data/organisations", {"name": "Test Org"})
+        self.assertEqual(organisation["working_days"], [1, 1, 1, 1, 1, 0, 0])
+
+    def test_update_organisation_working_days(self):
+        organisation = self.get_first("data/organisations")
+        path = f"data/organisations/{organisation['id']}"
+        self.put(path, {"working_days": [1, 1, 1, 1, 0, 0, 1]})
+        self.assertEqual(self.get(path)["working_days"], [1, 1, 1, 1, 0, 0, 1])
+
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        listed = self.get_listed_organisation(organisation["id"])
+        self.assertEqual(listed["working_days"], [1, 1, 1, 1, 0, 0, 1])
+
+    def test_update_organisation_working_days_of_mixed_types(self):
+        # JSON lets a client send 1 and 1.0 in the same week
+        organisation = self.get_first("data/organisations")
+        path = f"data/organisations/{organisation['id']}"
+        self.put(path, {"working_days": [1, 1.0, 1, 1, 0, 0.0, 1]})
+        self.assertEqual(self.get(path)["working_days"], [1, 1, 1, 1, 0, 0, 1])
+
+    def test_update_organisation_refuses_invalid_working_days(self):
+        organisation = self.get_first("data/organisations")
+        path = f"data/organisations/{organisation['id']}"
+        self.put(path, {"working_days": [1, 1, 1, 1, 1, 1, 0]})
+        for working_days in INVALID_WORKING_DAYS:
+            with self.subTest(working_days=working_days):
+                self.put(path, {"working_days": working_days}, 400)
+        self.assertEqual(self.get(path)["working_days"], [1, 1, 1, 1, 1, 1, 0])
+
+    def test_create_organisation_working_days(self):
+        organisation = self.post(
+            "data/organisations",
+            {"name": "Test Org", "working_days": [1, 1.0, 1, 1, 0, 0.0, 1]},
+        )
+        path = f"data/organisations/{organisation['id']}"
+        self.assertEqual(self.get(path)["working_days"], [1, 1, 1, 1, 0, 0, 1])
+
+    def test_create_organisation_refuses_invalid_working_days(self):
+        for working_days in INVALID_WORKING_DAYS:
+            with self.subTest(working_days=working_days):
+                self.post(
+                    "data/organisations",
+                    {"name": "Test Org", "working_days": working_days},
+                    400,
+                )
+        organisations = self.get("data/organisations")
+        self.assertEqual(len(organisations), self.initial_count + 3)
 
     def test_chat_tokens_are_admin_only(self):
         organisation = Organisation.query.first()
