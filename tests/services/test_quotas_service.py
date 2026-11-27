@@ -7,6 +7,7 @@ from zou.app.models.person import Person
 from zou.app.models.studio import Studio
 from zou.app.models.task import Task
 from zou.app.services import (
+    organisation_service,
     quotas_service,
     tasks_service,
     time_spents_service,
@@ -404,6 +405,21 @@ class QuotaTestCase(ShotsTestCase):
             "Europe/Paris",
         )
         self.assertEqual(days, [datetime.date(2026, 9, 13)])
+
+    def test_the_working_days_follow_the_week_of_the_studio(self):
+        """
+        In a studio that works from Sunday to Thursday, a task set to WIP on
+        Thursday and ended on Sunday works on the Thursday and the Sunday.
+        """
+        days = quotas_service._get_working_days(
+            datetime.datetime(2026, 9, 17, 10, 0),
+            datetime.datetime(2026, 9, 20, 10, 0),
+            "Europe/Paris",
+            [1, 1, 1, 1, 0, 0, 1],
+        )
+        self.assertEqual(
+            days, [datetime.date(2026, 9, 17), datetime.date(2026, 9, 20)]
+        )
 
     def test_the_day_list_spreads_a_shot_over_the_days_of_the_user(self):
         """
@@ -886,6 +902,63 @@ class QuotaTestCase(ShotsTestCase):
             {"2024-06-03": 0.33, "2024-06-04": 0.33, "2024-06-05": 0.33},
         )
         self.assertAlmostEqual(entry["month"]["count"]["2024-06"], 1)
+
+    def test_a_shot_without_time_spent_follows_the_week_of_the_studio(self):
+        """
+        The studio works from Sunday to Thursday: a shot worked from
+        Thursday 6 to Sunday 9 June 2024 is split over the Thursday and the
+        Sunday.
+        """
+        self.work_from_sunday_to_thursday()
+        task = self.generate_shot_task()
+        self.shot.update({"nb_frames": 90})
+        task.update(
+            {
+                "real_start_date": datetime.datetime(2024, 6, 6, 10, 0),
+                "end_date": datetime.datetime(2024, 6, 9, 10, 0),
+            }
+        )
+
+        quotas = quotas_service.get_weighted_quotas(
+            str(self.project.id), str(self.task_type_animation.id)
+        )
+
+        entry = quotas[str(self.person.id)]
+        self.assertEqual(
+            entry["day"]["count"], {"2024-06-06": 0.5, "2024-06-09": 0.5}
+        )
+
+    def test_the_shot_list_follows_the_week_of_the_studio(self):
+        """
+        Worked from Saturday 8 to Monday 10 June 2024, a shot has no working
+        day in the week of the 3rd from Monday to Friday. In a studio that
+        works on Sunday, it weighs half in that week.
+        """
+        self.work_from_sunday_to_thursday()
+        task = self.a_shot_without_time_spent(
+            datetime.datetime(2024, 6, 8, 10, 0),
+            datetime.datetime(2024, 6, 10, 10, 0),
+        )
+        task.update({"done_date": datetime.datetime(2024, 6, 10, 10, 0)})
+
+        quota_shots = quotas_service.get_week_quota_shots(
+            str(self.person.id),
+            2024,
+            23,
+            project_id=str(self.project.id),
+            task_type_id=str(self.task_type_animation.id),
+            timezone="Europe/Paris",
+        )
+        self.assertEqual(
+            [(shot["name"], shot["weight"]) for shot in quota_shots],
+            [("P01", 0.5)],
+        )
+
+    def work_from_sunday_to_thursday(self):
+        organisation = organisation_service.get_organisation()
+        organisation_service.update_organisation(
+            organisation["id"], {"working_days": [1, 1, 1, 1, 0, 0, 1]}
+        )
 
     def test_a_person_quota_counts_tasks_without_time_spent(self):
         """

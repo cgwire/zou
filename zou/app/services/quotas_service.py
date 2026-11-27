@@ -15,6 +15,7 @@ from zou.app.models.time_spent import TimeSpent
 from zou.app.services import (
     entities_service,
     entity_types_service,
+    organisation_service,
     persons_service,
     projects_service,
 )
@@ -157,6 +158,7 @@ def get_weighted_quotas(
     result = query.all()
 
     tasks_in_total = set()
+    working_days = organisation_service.get_working_days()
     for task, nb_frames, task_person_id in result:
         end_date = task.done_date
         if feedback:
@@ -164,7 +166,9 @@ def get_weighted_quotas(
 
         # Divide the work between the days when the task was in progress,
         # from the WIP date to the end date.
-        days = _get_working_days(task.real_start_date, end_date, timezone)
+        days = _get_working_days(
+            task.real_start_date, end_date, timezone, working_days
+        )
         frames = _spread(nb_frames or 0, len(days))
         drawings = _spread(task.nb_drawings or 0, len(days))
 
@@ -328,14 +332,20 @@ def _get_block_key(task_id, person_id):
     ).hexdigest()
 
 
-def _get_working_days(start_date, end_date, timezone):
+def _get_working_days(
+    start_date,
+    end_date,
+    timezone,
+    working_days=date_helpers.DEFAULT_WORKING_DAYS,
+):
     """
     Return the business days of a task without time spent, from its WIP
-    day to its end day. These days are calendar days of the user: east of
-    UTC, a Monday morning is still Sunday in UTC. These tasks count only
-    on their end day:
+    day to its end day. The business days are the working days of the
+    organisation, from Monday to Sunday. These days are calendar days of
+    the user: east of UTC, a Monday morning is still Sunday in UTC. These
+    tasks count only on their end day:
     - a task that did not go WIP
-    - a task without a working day, because it ran on a weekend only
+    - a task without a working day, because it ran on days off only
     - a task that went WIP after its end.
     """
     end_day = _get_local_day(end_date, timezone)
@@ -346,7 +356,8 @@ def _get_working_days(start_date, end_date, timezone):
         start_day + timedelta(days=offset)
         for offset in range((end_day - start_day).days + 1)
     )
-    return [day for day in days if day.weekday() < 5] or [end_day]
+    business_days = [day for day in days if working_days[day.weekday()] > 0]
+    return business_days or [end_day]
 
 
 def _get_local_day(date_obj, timezone):
@@ -709,8 +720,9 @@ def get_weighted_quota_shots_between(
     # task of a shot adds its share.
     first_day = _get_day(start)
     last_day = _get_day(end)
+    working_days = organisation_service.get_working_days()
     for entity, task_start, task_end, _ in query_shots:
-        days = _get_working_days(task_start, task_end, timezone)
+        days = _get_working_days(task_start, task_end, timezone, working_days)
         nb_days = len([day for day in days if first_day <= day < last_day])
         if nb_days > 0:
             shot = _get_listed_shot(shots, entity)
