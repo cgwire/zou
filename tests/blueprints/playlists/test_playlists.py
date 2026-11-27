@@ -6,6 +6,7 @@ from tests.base import ApiDBTestCase
 from zou.app import app
 from zou.app.models.notification import Notification
 from zou.app.models.person import Person
+from zou.app.models.playlist import Playlist
 from zou.app.models.playlist_share_link import PlaylistShareLink
 from zou.app.services import (
     cascade_deletion_service,
@@ -375,6 +376,69 @@ class PlaylistTestCase(ApiDBTestCase):
             f"data/playlists/{self.playlist.id}",
             {"for_entity": "banana"},
             400,
+        )
+
+    def test_a_creation_names_the_client_flag(self):
+        # Every user connected to the event stream hears of a new playlist,
+        # and a client may read only the ones shared with clients: from the
+        # flag, Kitsu skips reloading the others.
+        added = self.capture_events("playlist:new")
+
+        internal = self.post(
+            "data/playlists/",
+            {"name": "Internal", "project_id": self.project_id},
+        )
+        for_client = self.post(
+            "data/playlists/",
+            {
+                "name": "For client",
+                "project_id": self.project_id,
+                "for_client": True,
+            },
+        )
+
+        for event in added:
+            event.pop("id")
+        self.assertEqual(
+            added,
+            [
+                {
+                    "playlist_id": internal["id"],
+                    "for_client": False,
+                    "project_id": self.project_id,
+                },
+                {
+                    "playlist_id": for_client["id"],
+                    "for_client": True,
+                    "project_id": self.project_id,
+                },
+            ],
+        )
+
+    def test_an_update_names_the_client_flag_after_the_change(self):
+        # A playlist stored without the flag is internal.
+        self.generate_fixture_playlist("Playlist 1")
+        self.playlist.update({"for_client": None})
+        self.assertIsNone(Playlist.get(self.playlist.id).for_client)
+        playlist_id = str(self.playlist.id)
+        updates = self.capture_events("playlist:update")
+
+        self.put(f"data/playlists/{playlist_id}", {"name": "Renamed"})
+        self.put(f"data/playlists/{playlist_id}", {"for_client": True})
+        self.put(f"data/playlists/{playlist_id}", {"name": "Shared"})
+        self.put(f"data/playlists/{playlist_id}", {"for_client": False})
+
+        for event in updates:
+            event.pop("id")
+        update = {"playlist_id": playlist_id, "project_id": self.project_id}
+        self.assertEqual(
+            updates,
+            [
+                {**update, "for_client": False},
+                {**update, "for_client": True},
+                {**update, "for_client": True},
+                {**update, "for_client": False},
+            ],
         )
 
     def test_concurrent_zip_builds_keep_their_own_file(self):

@@ -12,7 +12,7 @@ from zou.app.services import (
     preview_files_service,
     user_service,
 )
-from zou.app.utils import fields, permissions
+from zou.app.utils import events, fields, permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/playlist.yml")
@@ -27,6 +27,24 @@ def _check_for_entity(data):
             raise WrongParameterException(
                 f'for_entity must be one of {", ".join(playlists_service.VALID_FOR_ENTITY_VALUES)}'
             )
+
+
+def emit_playlist_event(event, playlist):
+    """
+    Every user connected to the event stream hears of the event, while a
+    client can read only the playlists shared with clients: with the flag,
+    as it stands after the change, Kitsu skips reloading the others. A
+    playlist without the flag is internal, as for
+    check_playlist_read_access.
+    """
+    return events.emit(
+        event,
+        {
+            "playlist_id": playlist["id"],
+            "for_client": bool(playlist.get("for_client")),
+        },
+        project_id=playlist.get("project_id"),
+    )
 
 
 class PlaylistsResource(BaseModelsResource):
@@ -95,6 +113,9 @@ class PlaylistsResource(BaseModelsResource):
             playlist["project_id"]
         )
 
+    def emit_create_event(self, instance_dict):
+        return emit_playlist_event("playlist:new", instance_dict)
+
     def update_data(self, data):
         data = super().update_data(data)
         _check_for_entity(data)
@@ -146,6 +167,9 @@ class PlaylistResource(BaseModelResource):
 
     def check_update_permissions(self, playlist, data):
         return permissions_service.check_playlist_update_access(playlist)
+
+    def emit_update_event(self, instance_dict):
+        return emit_playlist_event("playlist:update", instance_dict)
 
     def pre_update(self, instance_dict, data):
         _check_for_entity(data)
