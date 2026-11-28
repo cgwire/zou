@@ -331,6 +331,23 @@ class ImportOTIOEdlTestCase(ApiDBTestCase):
             len(shots_service.get_sequences_for_episode(other_episode.id)), 1
         )
 
+    def test_import_edl_needs_a_manager_of_the_project(self):
+        """
+        The import rewrites the frames of the shots: a manager of another
+        production and a supervisor of this one are refused.
+        """
+        self.generate_fixture_user_manager()
+        supervisor = self.generate_fixture_user_supervisor()
+        projects_service.add_team_member(self.project.id, supervisor["id"])
+        for role, log_in in [
+            ("manager", self.log_in_manager),
+            ("supervisor", self.log_in_supervisor),
+        ]:
+            with self.subTest(role=role):
+                log_in()
+                self.import_edl("no_offset.edl", 403)
+                self.assertEqual(shots_service.get_shots(), [])
+
     def test_import_edl_indexes_the_shots_in_one_call(self):
         # Waiting on the indexer for every clip made a long timeline last
         # longer than Kitsu waited for its answer.

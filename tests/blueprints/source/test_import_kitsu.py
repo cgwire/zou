@@ -13,6 +13,7 @@ from zou.app.models.schedule_item import ScheduleItem
 from zou.app.models.subscription import Subscription
 from zou.app.models.task import Task
 from zou.app.models.time_spent import TimeSpent
+from zou.app.services import projects_service
 from zou.app.utils import fields
 
 
@@ -339,6 +340,28 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
         """
         self.generate_fixture_user_cg_artist()
         self.log_in_cg_artist()
+
+        new_id = str(fields.gen_uuid())
+        payload = [
+            {
+                "id": new_id,
+                "project_id": self.project_id,
+                "task_type_id": str(self.task_type.id),
+                "name": "Should not import",
+                "date": "2026-06-01",
+            }
+        ]
+        self._post_kitsu("/import/kitsu/milestones", payload, code=403)
+        self.assertIsNone(Milestone.get(new_id))
+
+    def test_project_manager_is_denied(self):
+        """
+        A manager of the project is not an admin either: the import writes
+        the rows without the checks of the regular routes.
+        """
+        manager = self.generate_fixture_user_manager()
+        projects_service.add_team_member(self.project_id, manager["id"])
+        self.log_in_manager()
 
         new_id = str(fields.gen_uuid())
         payload = [
