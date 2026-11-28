@@ -293,7 +293,7 @@ def _ldap_update_persons(users):
     Align the persons with the users of the directory:
 
     - disable the persons whose user is not in the directory,
-    - skip the users that match a protected account,
+    - leave the protected and local accounts untouched,
     - update the persons whose user is in the directory,
     - create a person for each active user that has no person,
     - store the directory photos as avatars.
@@ -303,6 +303,7 @@ def _ldap_update_persons(users):
     failures = 0
     persons_to_update = []
     persons_to_create = []
+    persons_left = []
     for user in sorted(users, key=lambda k: k["active"]):
         person = None
         try:
@@ -322,19 +323,34 @@ def _ldap_update_persons(users):
 
         if person is None:
             persons_to_create.append(user)
-        elif person["email"] in config.PROTECTED_ACCOUNTS:
-            output.info(
-                f"The user {user['desktop_login']} is skipped: it matches "
-                f"the protected account {person['email']}."
-            )
-        else:
+            continue
+        conflict = ldap_service.get_sync_conflict(person)
+        if conflict is None:
             persons_to_update.append((person, user))
+        else:
+            persons_left.append(person["id"])
+            _ldap_alert(
+                f"User {user['desktop_login']} left untouched: {conflict}."
+            )
 
     for person in (
         Person.query.filter_by(is_generated_from_ldap=True, active=True)
-        .filter(not_(Person.id.in_([p[0]["id"] for p in persons_to_update])))
+        .filter(
+            not_(
+                Person.id.in_(
+                    [p[0]["id"] for p in persons_to_update] + persons_left
+                )
+            )
+        )
         .all()
     ):
+        conflict = ldap_service.get_sync_conflict(person.serialize())
+        if conflict is not None:
+            _ldap_alert(
+                f"User {person.desktop_login} not found in LDAP, left "
+                f"untouched: {conflict}."
+            )
+            continue
         persons_service.update_person(
             person.id, {"active": False}, bypass_protected_accounts=True
         )
@@ -433,6 +449,13 @@ def _ldap_update_persons(users):
         if person is not None and user["thumbnail"] is not None:
             _ldap_save_thumbnail(person, user["thumbnail"])
     return failures
+
+
+def _ldap_alert(message):
+    """
+    Report a problem of the directory sync that needs an admin.
+    """
+    output.warning(message)
 
 
 def _ldap_save_thumbnail(person, thumbnail):
