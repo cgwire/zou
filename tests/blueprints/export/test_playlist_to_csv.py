@@ -1,4 +1,5 @@
 from tests.base import ApiDBTestCase
+from zou.app.services import projects_service
 
 
 class PlaylistCsvExportTestCase(ApiDBTestCase):
@@ -32,3 +33,11 @@ class PlaylistCsvExportTestCase(ApiDBTestCase):
         self.assertEqual(row[0], "E01 / SE01 / SH01")
         self.assertEqual(row[2], self.task_type_animation.name)
         self.assertEqual(row[4], "1")
+
+    def test_artist_of_the_project_cannot_export_a_playlist(self):
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project.id, self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+        self.get_raw(f"/export/csv/playlists/{self.playlist.id}", 403)

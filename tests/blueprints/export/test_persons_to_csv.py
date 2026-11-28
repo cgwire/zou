@@ -61,3 +61,18 @@ class PersonsCsvExportTestCase(ApiDBTestCase):
             "Test Studio;FR;open-ended;lead;senior;yes\r\n",
             csv_persons,
         )
+
+    def test_artist_and_supervisor_cannot_export_the_studio_data(self):
+        self.generate_fixture_user_cg_artist()
+        self.generate_fixture_user_supervisor()
+        for log_in in [self.log_in_cg_artist, self.log_in_supervisor]:
+            log_in()
+            for path in [
+                "export/csv/persons.csv",
+                "export/csv/projects.csv",
+                "export/csv/tasks.csv",
+                "export/csv/time-spents.csv",
+                "export/csv/task-types.csv",
+            ]:
+                with self.subTest(role=log_in.__name__, path=path):
+                    self.get_raw(path, 403)
