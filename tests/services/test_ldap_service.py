@@ -356,6 +356,28 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
             ["alice", "bob", "carol"],
         )
 
+    def test_nested_groups_read_once_for_each_connection(self):
+        settings = self.nested_openldap_directory(
+            LDAP_NESTED_GROUPS=True,
+            LDAP_ADMIN_GROUP="Anim",
+            LDAP_SUPERVISOR_GROUP="Compta",
+        )
+        conn = ldap_service.open_service_connection(settings)
+        with mock.patch.object(
+            ldap_service, "paged_search", wraps=ldap_service.paged_search
+        ) as paged_search:
+            entry = ldap_service.find_user_entry(conn, settings, "bob")
+            role = ldap_service.get_entry_role(conn, settings, entry)
+            other_conn = ldap_service.open_service_connection(settings)
+            ldap_service.get_group_member_dns(other_conn, settings)
+        self.assertEqual(role, "admin")
+        group_reads = [
+            call
+            for call in paged_search.call_args_list
+            if call.args[2] == "(objectClass=groupOfUniqueNames)"
+        ]
+        self.assertEqual(len(group_reads), 2)
+
     def test_get_group_member_dns_nested_missing_group(self):
         settings = self.nested_openldap_directory(
             LDAP_NESTED_GROUPS=True, LDAP_GROUP="Missing"
