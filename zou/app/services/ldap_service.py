@@ -5,6 +5,7 @@ directory entries into the dicts the person sync understands.
 
 import re
 import ssl
+import weakref
 
 import ldap3
 from flask import current_app
@@ -44,6 +45,8 @@ ROLE_GROUPS = [
 ]
 # An attribute name (letters, digits, hyphens) or an OID.
 ATTRIBUTE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]*|[0-9]+(\.[0-9]+)+")
+# Groups read by read_groups, for each open connection.
+GROUPS_BY_CONNECTION = weakref.WeakKeyDictionary()
 
 
 def get_settings():
@@ -466,27 +469,19 @@ def raise_ambiguous_group(group, dns):
 def get_nested_group_member_dns(conn, settings, group):
     """
     Normalized DNs of the members of the given group (a DN or a name) and
-    of its subgroups, at any depth (OpenLDAP only). The groups are read in
-    one search under the base DN, then expanded in memory.
+    of its subgroups, at any depth (OpenLDAP only). The groups are read once
+    for each connection (read_groups), then expanded in memory.
     """
-    groups = {}
-    roots = []
-    wanted_dn = normalize_dn(group) if is_dn(group) else None
-    for entry in paged_search(
-        conn,
-        settings["LDAP_BASE_DN"],
-        "(objectClass=groupOfUniqueNames)",
-        ["cn", "uniqueMember"],
-    ):
-        dn = normalize_dn(entry.entry_dn)
-        groups[dn] = [
-            normalize_dn(member) for member in entry.uniqueMember.values
+    groups = read_groups(conn, settings)
+    if is_dn(group):
+        wanted_dn = normalize_dn(group)
+        roots = [groups[wanted_dn]["dn"]] if wanted_dn in groups else []
+    else:
+        roots = [
+            details["dn"]
+            for details in groups.values()
+            if group.lower() in details["names"]
         ]
-        if wanted_dn is not None:
-            if dn == wanted_dn:
-                roots.append(entry.entry_dn)
-        elif group.lower() in [name.lower() for name in entry.cn.values]:
-            roots.append(entry.entry_dn)
     if len(roots) == 0:
         raise LdapGroupNotFoundException(f"LDAP group not found: {group}")
     if len(roots) > 1:
@@ -496,7 +491,7 @@ def get_nested_group_member_dns(conn, settings, group):
     seen_groups = {root}
     to_expand = [root]
     while to_expand:
-        for member in groups[to_expand.pop()]:
+        for member in groups[to_expand.pop()]["members"]:
             if member in groups:
                 if member not in seen_groups:
                     seen_groups.add(member)
@@ -504,6 +499,34 @@ def get_nested_group_member_dns(conn, settings, group):
             else:
                 members.add(member)
     return members
+
+
+def read_groups(conn, settings):
+    """
+    Every groupOfUniqueNames entry under the base DN, read in one search and
+    kept for the life of the connection: a login or a sync reads them once,
+    whatever the number of configured groups. Return a dict that maps the
+    normalized DN of each group to its entry DN, its lowercased names and
+    the normalized DNs of its members.
+    """
+    if conn not in GROUPS_BY_CONNECTION:
+        GROUPS_BY_CONNECTION[conn] = {
+            normalize_dn(entry.entry_dn): {
+                "dn": entry.entry_dn,
+                "names": [name.lower() for name in entry.cn.values],
+                "members": [
+                    normalize_dn(member)
+                    for member in entry.uniqueMember.values
+                ],
+            }
+            for entry in paged_search(
+                conn,
+                settings["LDAP_BASE_DN"],
+                "(objectClass=groupOfUniqueNames)",
+                ["cn", "uniqueMember"],
+            )
+        }
+    return GROUPS_BY_CONNECTION[conn]
 
 
 def paged_search(conn, base_dn, search_filter, attributes):
