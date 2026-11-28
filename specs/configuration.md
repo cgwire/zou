@@ -77,7 +77,7 @@ Used when `AUTH_STRATEGY=auth_remote_ldap` and by `zou sync-with-ldap-server`. T
 | `LDAP_PORT` | 389 | Directory port |
 | `LDAP_BASE_DN` | cn=Users,dc=zou,dc=local | Base of the user search |
 | `LDAP_DOMAIN` | zou.local | NTLM domain (Active Directory) |
-| `LDAP_GROUP` | (none) | Restrict the sync to the members of this group. A group missing from the directory, or a search that returns no user, stops the sync before any account is deactivated. With `LDAP_SEARCH_BIND`, it also gates the login: a non-member is refused and their account deactivated. On OpenLDAP, a `groupOfUniqueNames` name or DN; a name shared by several groups under `LDAP_BASE_DN` stops the sync and the login as a missing group does: set the DN then |
+| `LDAP_GROUP` | (none) | Restrict the sync to the members of this group. A group missing from the directory, or a search that returns no user, stops the sync before any account is deactivated. It also gates the login: a non-member is refused, and with `LDAP_SEARCH_BIND` their account is deactivated. On OpenLDAP, a `groupOfUniqueNames` name or DN; a name shared by several groups under `LDAP_BASE_DN` stops the sync and the login as a missing group does: set the DN then |
 | `LDAP_ADMIN_GROUP` | (none) | Members of this group get the admin role. Same form as `LDAP_GROUP`: a DN on Active Directory, a `groupOfUniqueNames` name or DN on OpenLDAP |
 | `LDAP_MANAGER_GROUP` | (none) | Members get the manager role |
 | `LDAP_SUPERVISOR_GROUP` | (none) | Members get the supervisor role |
@@ -104,12 +104,14 @@ Used when `AUTH_STRATEGY=auth_remote_ldap` and by `zou sync-with-ldap-server`. T
 | `LDAP_USER_FILTER` | (none) | LDAP filter selecting the user entries, for the sync and the search-bind login, e.g. `(&(objectClass=user)(department=Animation))`. It replaces the default `(&(objectClass=person)(!(objectClass=computer)))` on Active Directory and `(objectClass=person)` elsewhere. The `LDAP_GROUP` and login filters are still added to it |
 | `LDAP_USER` | (none) | Service account used by the sync and the search-bind login: a login, or a full bind DN on OpenLDAP |
 | `LDAP_PASSWORD` | (none) | Password of the service account. Required by the sync and the search-bind login |
-| `LDAP_EXCLUDED_ACCOUNTS` | (none) | Comma-separated logins left out by the sync and refused by the search-bind login |
+| `LDAP_EXCLUDED_ACCOUNTS` | (none) | Comma-separated logins left out by the sync and refused at login |
 | `EMAIL_DOMAIN` | studio.local | Domain of the email built for a directory user without `mail`, and preferred among several addresses |
 
 When at least one role group is set, the directory owns the role of the LDAP persons: the sync and the search-bind login set it at each run, and a role changed in Kitsu is overwritten. A user in several role groups gets the highest role (admin > manager > supervisor > client > vendor), a user in none gets the user role. A role group missing from the directory stops the sync and the login before any role changes. `LDAP_NESTED_GROUPS` applies to the role groups too. With no role group set, roles are left as they are. The roles of local persons and of `PROTECTED_ACCOUNTS` never change. The legacy login (without `LDAP_SEARCH_BIND`) does not read the role groups.
 
 Accounts listed in `PROTECTED_ACCOUNTS` always keep the legacy bind (the DN is rebuilt from `LDAP_BASE_DN`), even with `LDAP_SEARCH_BIND`. They must sit directly under `LDAP_BASE_DN` (or use NTLM / `LDAP_FALLBACK`).
+
+The legacy login (without `LDAP_SEARCH_BIND`) binds with the identity rebuilt from the desktop login, then reads the entry through that same connection, with the rules of the sync. An account in `LDAP_EXCLUDED_ACCOUNTS` is refused before the bind. An entry out of `LDAP_GROUP` or inactive is refused, but its account is not deactivated: the user may not see everything the service account sees, and the sync decides. The users must be able to read their own entry, and the groups that `LDAP_GROUP` names.
 
 With LDAP, `PROTECTED_ACCOUNTS` should hold local accounts only. The sync never changes nor deactivates a protected account, and never takes over a local account whose email or desktop login matches a directory user: it leaves the account as it is and prints a warning on the error output (and in the logs). Fix the account by hand, or remove it from `PROTECTED_ACCOUNTS`.
 
