@@ -597,6 +597,30 @@ class PersonRoutesTestCase(ApiDBTestCase):
         person = self.get(f"/data/persons/{self.person_id}")
         self.assertFalse(person.get("totp_enabled", False))
 
+    def test_an_admin_cannot_disable_the_2fa_of_another_admin(self):
+        other_admin = self.another_admin(totp_enabled=True)
+        result = self.delete(
+            f"/actions/persons/{other_admin.id}"
+            f"/disable-two-factor-authentication",
+            400,
+        )
+        self.assertIn(b"other admins", result)
+        self.assertTrue(Person.get(other_admin.id).totp_enabled)
+
+    def test_admin_person_actions_refuse_a_manager(self):
+        Person.get(self.person_id).update({"totp_enabled": True})
+        persons_service.clear_person_cache()
+        self.generate_fixture_user_manager()
+        self.log_in_manager()
+        path = f"/actions/persons/{self.person_id}"
+        with self.subTest(route="reset-password-link"):
+            self.post(f"{path}/reset-password-link", {}, 403)
+        with self.subTest(route="presence-logs"):
+            self.get("/data/persons/presence-logs/2024-06", 403)
+        with self.subTest(route="disable-two-factor-authentication"):
+            self.delete(f"{path}/disable-two-factor-authentication", 403)
+        self.assertTrue(Person.get(self.person_id).totp_enabled)
+
     def test_invite_person(self):
         """
         The invitation mail. Only an admin sends one, and never to a bot:

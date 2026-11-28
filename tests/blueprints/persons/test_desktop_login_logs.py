@@ -40,3 +40,16 @@ class DesktopLoginLogsTestCase(ApiDBTestCase):
             "",
         ]
         self.assertListEqual(expected_csv, csv.split("\r\n"))
+
+    def test_an_artist_cannot_read_the_logs_of_someone_else(self):
+        self.post(self.path, {"date": self.now()})
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        self.get(self.path, 403)
+
+    def test_only_an_admin_adds_a_log_for_someone_else(self):
+        self.generate_fixture_user_manager()
+        self.log_in_manager()
+        self.post(self.path, {"date": self.now()}, 403)
+        self.log_in_admin()
+        self.assertEqual(self.get(self.path), [])

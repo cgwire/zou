@@ -1,5 +1,7 @@
 from tests.base import ApiDBTestCase
 from zou.app.services import (
+    persons_service,
+    projects_service,
     time_spents_service,
 )
 
@@ -83,3 +85,24 @@ class PersonTimeSpentTablesTestCase(ApiDBTestCase):
                 self.assertEqual(len(tasks), 1)
                 self.assertEqual(tasks[0]["entity_name"], "Tree")
                 self.assertEqual(tasks[0]["duration"], 600)
+
+    def test_a_manager_reads_the_table_of_their_projects_only(self):
+        manager = self.generate_fixture_user_manager()
+        projects_service.add_team_member(self.project.id, manager["id"])
+        other_project = self.generate_fixture_project_standard()
+        self.log_in_manager()
+        path = "/data/persons/time-spents/month-table/2018?project_id="
+        self.get(f"{path}{other_project.id}", 403)
+        self.get(f"{path}{self.project.id}")
+
+    def test_a_supervisor_reads_the_table_of_their_departments_only(self):
+        self.generate_fixture_department()
+        supervisor = self.generate_fixture_user_supervisor()
+        projects_service.add_team_member(self.project.id, supervisor["id"])
+        persons_service.add_to_department(
+            str(self.department.id), supervisor["id"]
+        )
+        self.log_in_supervisor()
+        path = "/data/persons/time-spents/day-table/2018/06?department_id="
+        self.get(f"{path}{self.department_animation.id}", 400)
+        self.get(f"{path}{self.department.id}")
