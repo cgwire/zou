@@ -53,6 +53,23 @@ class BatchCommentTestCase(CommentTestCase):
         self.assertIn("shot note", shot_texts)
 
 
+class TaskCommentRouteTestCase(CommentTestCase):
+    """
+    The comment read checks that the comment belongs to the task of the
+    route.
+    """
+
+    def test_get_comment_through_another_task(self):
+        other_task = self.make_sibling_task()
+        self.get(
+            f"/data/tasks/{other_task.id}/comments/{self.comment['id']}", 404
+        )
+        comment = self.get(
+            f"/data/tasks/{self.task.id}/comments/{self.comment['id']}"
+        )
+        self.assertEqual(comment["id"], self.comment["id"])
+
+
 class MentionedArtistPreviewTestCase(MentionTestCase):
     def test_mentioned_artist_cannot_add_preview(self):
         comment = self.mention_artist()

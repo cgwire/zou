@@ -358,6 +358,26 @@ class CreateTasksTestCase(TaskTestCase):
         )
         self.post(path, {}, 404)
 
+    def test_create_tasks_needs_a_manager_of_the_production(self):
+        self.generate_fixture_user_supervisor()
+        projects_service.add_team_member(
+            self.project_id, self.user_supervisor["id"]
+        )
+        self.log_in_supervisor()
+        base = (
+            f"/actions/projects/{self.project_id}"
+            f"/task-types/{self.task_type_id}"
+        )
+        for route in (
+            "shots/create-tasks",
+            "assets/create-tasks",
+            "edits/create-tasks",
+            "create-tasks/sequence",
+        ):
+            with self.subTest(route=route):
+                self.post(f"{base}/{route}", {}, 403)
+        self.assertEqual(Task.query.count(), 0)
+
 
 class TaskAssignationTestCase(TaskTestCase):
     """
@@ -485,6 +505,25 @@ class TaskAssignationTestCase(TaskTestCase):
         # The fixture task also carries self.person, who is left alone.
         self.assertNotIn(artist_id, task["assignees"])
 
+    def test_an_artist_cannot_clear_the_assignation_of_someone_else(self):
+        self.generate_fixture_task()
+        self.generate_fixture_user_cg_artist()
+        task_id = str(self.task.id)
+        person_id = str(self.person.id)
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+        for data in (
+            {"task_ids": [task_id]},
+            {"task_ids": [task_id], "person_id": person_id},
+        ):
+            with self.subTest(data=data):
+                cleared = self.put("/actions/tasks/clear-assignation", data)
+                self.assertEqual(cleared, [])
+                task = tasks_service.get_task(task_id, relations=True)
+                self.assertEqual(task["assignees"], [person_id])
+
     def test_update_task_assignees(self):
         # The fixture task starts assigned to self.person.
         self.generate_fixture_task()
@@ -555,6 +594,39 @@ class TaskListingTestCase(TaskTestCase):
             f"/data/entities/{entity_id}/task-types/{task_type_animation_id}/tasks"
         )
         self.assertEqual(tasks, [])
+
+    def test_tasks_for_entity_need_project_access(self):
+        self.generate_fixture_task()
+        self.generate_fixture_user_cg_artist()
+        path = (
+            f"/data/entities/{self.asset.id}"
+            f"/task-types/{self.task_type.id}/tasks"
+        )
+        self.log_in_cg_artist()
+        self.get(path, 403)
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"]
+        )
+        self.assertEqual(len(self.get(path)), 1)
+
+    def test_project_comments_are_refused_to_clients_and_vendors(self):
+        self.generate_fixture_task()
+        comments_service.new_comment(
+            self.task.id, self.task_status.id, self.person.id, "a note"
+        )
+        path = f"/data/projects/{self.project_id}/comments"
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+        self.assertEqual(len(self.get(path)), 1)
+        for role in ("client", "vendor"):
+            with self.subTest(role=role):
+                user = getattr(self, f"generate_fixture_user_{role}")()
+                projects_service.add_team_member(self.project_id, user["id"])
+                self.log_in(user["email"])
+                self.get(path, 403)
 
     def test_get_tasks_for_person(self):
         self.generate_fixture_task()
@@ -1206,6 +1278,36 @@ class TaskRoutesTestCase(TaskTestCase):
         self.assertEqual(result, [task_id])
         self.get(f"/data/tasks/{task_id}", 404)
         self.get(f"/data/tasks/{other_task_id}")
+
+    def test_delete_tasks_needs_a_manager_of_the_production(self):
+        task_id = str(self.generate_fixture_task().id)
+        self.generate_fixture_user_manager()
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"]
+        )
+        path = f"/actions/projects/{self.project_id}/delete-tasks"
+        for log_in in (self.log_in_manager, self.log_in_cg_artist):
+            with self.subTest(user=log_in.__name__):
+                log_in()
+                self.post(path, [task_id], code=403)
+        self.log_in_admin()
+        self.get(f"/data/tasks/{task_id}")
+
+    def test_delete_all_tasks_for_task_type_is_for_admins(self):
+        task_id = str(self.generate_fixture_task().id)
+        self.generate_fixture_user_manager()
+        projects_service.add_team_member(
+            self.project_id, self.user_manager["id"]
+        )
+        self.log_in_manager()
+        self.delete(
+            f"/actions/projects/{self.project_id}"
+            f"/task-types/{self.task_type_id}/delete-tasks",
+            403,
+        )
+        self.log_in_admin()
+        self.get(f"/data/tasks/{task_id}")
 
     def test_reorder_task_type_links(self):
         project_id = str(self.project.id)

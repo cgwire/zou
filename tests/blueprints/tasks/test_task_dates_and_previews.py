@@ -63,6 +63,16 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
             [(str(self.task.id), str(self.user["id"]))],
         )
 
+    def test_project_admin_lists_are_refused_to_a_manager(self):
+        self.generate_fixture_user_manager()
+        projects_service.add_team_member(
+            self.project_id, self.user_manager["id"]
+        )
+        self.log_in_manager()
+        for route in ("subscriptions", "notifications", "preview-files"):
+            with self.subTest(route=route):
+                self.get(f"/data/projects/{self.project_id}/{route}", 403)
+
     def test_get_persons_task_dates(self):
         # Admin gets the studio-wide view.
         result = self.get("/data/persons/task-dates")
@@ -327,6 +337,22 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
         )
         self.assertIsInstance(result, list)
         self.assertGreater(len(result), 0)
+
+    def test_create_concept_tasks_is_refused_to_clients_and_vendors(self):
+        concepts_service.create_concept(self.project_id, "Test Concept")
+        path = (
+            f"/actions/projects/{self.project_id}"
+            f"/task-types/{self.task_type.id}"
+            f"/concepts/create-tasks"
+        )
+        nb_tasks = Task.query.count()
+        for role in ("client", "vendor"):
+            with self.subTest(role=role):
+                user = getattr(self, f"generate_fixture_user_{role}")()
+                projects_service.add_team_member(self.project_id, user["id"])
+                self.log_in(user["email"])
+                self.post(path, {}, 403)
+                self.assertEqual(Task.query.count(), nb_tasks)
 
     def test_set_main_preview_without_preview(self):
         result = self.put(
