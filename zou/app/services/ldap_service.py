@@ -795,11 +795,14 @@ def check_user_password(settings, entry, password):
     check_bind(settings, user, authentication, password)
 
 
-def check_legacy_password(settings, desktop_login, password):
+def check_legacy_password(settings, person, password):
     """
     Check the password of a person by binding with an identity built from
-    its desktop login, without any search: the legacy LDAP login.
+    its desktop login, without any search: the legacy LDAP login. Then read
+    its entry through that connection and return it as a user dict, or None
+    when the entry is gone or out of the configured group.
     """
+    desktop_login = person["desktop_login"]
     if settings["LDAP_IS_AD_SIMPLE"]:
         user = f"cn={desktop_login},{settings['LDAP_BASE_DN']}"
         authentication = ldap3.SIMPLE
@@ -809,25 +812,53 @@ def check_legacy_password(settings, desktop_login, password):
     else:
         user = f"uid={desktop_login},{settings['LDAP_BASE_DN']}"
         authentication = ldap3.SIMPLE
-    check_bind(settings, user, authentication, password)
+    conn = bind_user(settings, user, authentication, password)
+    try:
+        return read_legacy_user(conn, settings, person)
+    finally:
+        conn.unbind()
+
+
+def read_legacy_user(conn, settings, person):
+    """
+    Entry of a person seen through its own connection, with the rules of the
+    sync (configured group, user filter), as a user dict. None when no entry
+    matches.
+    """
+    entry = find_user_entry(
+        conn,
+        settings,
+        person["desktop_login"],
+        ldap_uid=person["ldap_uid"],
+        desktop_login=person["desktop_login"],
+    )
+    if entry is None:
+        return None
+    return entry_to_user(entry, settings)
 
 
 def check_bind(settings, user, authentication, password):
     """
-    Bind with the given identity and password, through the same connection
-    settings as the service account (TLS, timeouts). An empty password makes
-    an unauthenticated bind (RFC 4513, 5.1.2) that some directories accept:
-    it is refused before any bind.
+    Check a password by binding with the given identity, see bind_user.
+    """
+    bind_user(settings, user, authentication, password).unbind()
+
+
+def bind_user(settings, user, authentication, password):
+    """
+    Return a connection bound with the given identity and password, through
+    the same connection settings as the service account (TLS, timeouts). An
+    empty password makes an unauthenticated bind (RFC 4513, 5.1.2) that some
+    directories accept: it is refused before any bind.
     """
     if not password:
         raise WrongPasswordException()
     try:
-        conn = connect(
+        return connect(
             settings, user, password, authentication, get_info=ldap3.NONE
         )
     except ldap3.core.exceptions.LDAPInvalidCredentialsResult:
         raise WrongPasswordException()
-    conn.unbind()
 
 
 def find_ldap_person(user):
