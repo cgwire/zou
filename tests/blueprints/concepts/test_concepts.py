@@ -1,5 +1,5 @@
 from tests.base import ApiDBTestCase
-from zou.app.services import concepts_service
+from zou.app.services import concepts_service, projects_service
 
 
 class ConceptRoutesTestCase(ApiDBTestCase):
@@ -114,3 +114,56 @@ class ConceptRoutesTestCase(ApiDBTestCase):
         self.assertEqual(result["project_id"], str(self.project.id))
         fetched = self.get(f"/data/concepts/{result['id']}")
         self.assertEqual(fetched["name"], "New Concept")
+
+    def add_to_team(self, *persons):
+        for person in persons:
+            projects_service.add_team_member(self.project.id, person["id"])
+
+    def test_vendor_and_client_cannot_list_the_concepts(self):
+        self.create_concept("Hidden")
+        self.add_to_team(
+            self.generate_fixture_user_vendor(),
+            self.generate_fixture_user_client(),
+        )
+        project_id = str(self.project.id)
+        paths = [
+            f"data/concepts?project_id={project_id}",
+            f"data/concepts/with-tasks?project_id={project_id}",
+            f"data/projects/{project_id}/concepts",
+        ]
+        for log_in in [self.log_in_vendor, self.log_in_client]:
+            log_in()
+            for path in paths:
+                with self.subTest(role=log_in.__name__, path=path):
+                    self.get(path, 403)
+
+    def test_client_cannot_read_a_concept(self):
+        concept, _ = self.create_concept_with_task("Hidden")
+        self.add_to_team(self.generate_fixture_user_client())
+        self.log_in_client()
+        for suffix in ["", "/task-types", "/tasks", "/preview-files"]:
+            with self.subTest(suffix=suffix):
+                self.get(f"data/concepts/{concept['id']}{suffix}", 403)
+
+    def test_vendor_and_client_cannot_create_a_concept(self):
+        self.add_to_team(
+            self.generate_fixture_user_vendor(),
+            self.generate_fixture_user_client(),
+        )
+        path = f"data/projects/{self.project.id}/concepts"
+        for log_in in [self.log_in_vendor, self.log_in_client]:
+            with self.subTest(role=log_in.__name__):
+                log_in()
+                self.post(path, {"name": "Intruder"}, 403)
+        self.log_in_admin()
+        self.assertEqual(self.get(path), [])
+
+    def test_artist_cannot_delete_the_concept_of_another(self):
+        concept = self.create_concept("Not mine")
+        self.add_to_team(self.generate_fixture_user_cg_artist())
+        self.log_in_cg_artist()
+        self.delete(f"data/concepts/{concept['id']}", 403)
+        self.log_in_admin()
+        self.assertFalse(
+            self.get(f"data/concepts/{concept['id']}")["canceled"]
+        )
