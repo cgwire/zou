@@ -315,6 +315,23 @@ class CommentRoutesTestCase(CommentTestCase):
         reply_ids = [r["id"] for r in comment.get("replies", [])]
         self.assertNotIn(reply_id, reply_ids)
 
+    def test_artist_cannot_delete_the_reply_of_another(self):
+        reply = comments_service.reply_comment(
+            self.comment["id"], "Not yours", person_id=str(self.user["id"])
+        )
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project.id, self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+        self.delete(
+            f"/data/tasks/{self.task.id}"
+            f"/comments/{self.comment['id']}/reply/{reply['id']}",
+            403,
+        )
+        comment = comments_service.get_comment(self.comment["id"])
+        self.assertIn(reply["id"], [r["id"] for r in comment["replies"]])
+
     def test_ack_and_reply_deletion_take_the_comment_task(self):
         other_task = self.make_sibling_task()
         reply = comments_service.reply_comment(
@@ -764,6 +781,76 @@ class CommentAttachmentTestCase(CommentTestCase):
         self.assertEqual(
             len(AttachmentFile.get_all_by(comment_id=comment["id"])), 1
         )
+
+    def create_attachment(self, comment_id):
+        return AttachmentFile.create(
+            name="brief.pdf",
+            size=0,
+            extension="pdf",
+            mimetype="application/pdf",
+            comment_id=comment_id,
+        )
+
+    def log_in_team_artist(self):
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project.id, self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+
+    def test_artist_cannot_delete_the_attachment_of_another(self):
+        attachment = self.create_attachment(self.comment["id"])
+        self.log_in_team_artist()
+        self.delete(
+            f"/data/tasks/{self.task.id}"
+            f"/comments/{self.comment['id']}"
+            f"/attachments/{attachment.id}",
+            403,
+        )
+        self.assertIsNotNone(AttachmentFile.get(attachment.id))
+
+    def test_artist_cannot_attach_a_file_to_the_comment_of_another(self):
+        self.log_in_team_artist()
+        self.upload_file(
+            f"/actions/tasks/{self.task.id}"
+            f"/comments/{self.comment['id']}/add-attachment",
+            self.get_fixture_file_path(os.path.join("thumbnails", "th01.png")),
+            code=403,
+        )
+        self.assertEqual(
+            AttachmentFile.get_all_by(comment_id=self.comment["id"]), []
+        )
+
+    def test_delete_attachment_rejects_a_comment_of_another_task(self):
+        sibling = self.make_sibling_task()
+        other_comment = comments_service.new_comment(
+            sibling.id,
+            self.task_status.id,
+            self.user["id"],
+            "another comment",
+        )
+        attachment = self.create_attachment(other_comment["id"])
+        self.delete(
+            f"/data/tasks/{self.task.id}"
+            f"/comments/{other_comment['id']}"
+            f"/attachments/{attachment.id}",
+            403,
+        )
+        self.assertIsNotNone(AttachmentFile.get(attachment.id))
+
+    def test_attachment_file_lists_are_for_admins(self):
+        self.create_attachment(self.comment["id"])
+        self.generate_fixture_user_manager()
+        projects_service.add_team_member(
+            self.project.id, self.user_manager["id"]
+        )
+        self.log_in_manager()
+        for path in [
+            f"/data/projects/{self.project.id}/attachment-files",
+            f"/data/tasks/{self.task.id}/attachment-files",
+        ]:
+            with self.subTest(path=path):
+                self.get(path, 403)
 
 
 class TaskCommentRouteTestCase(CommentTestCase):
