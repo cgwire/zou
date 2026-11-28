@@ -3,6 +3,7 @@ from zou.app.models.entity import Entity
 from zou.app.services import (
     assets_service,
     entity_types_service,
+    projects_service,
 )
 from zou.app.utils import events
 
@@ -112,3 +113,14 @@ class AssetsTestCase(ApiDBTestCase):
         assets = assets_service.get_assets()
         self.assertEqual(len(assets), 1)
         self.assertEqual(assets[0]["canceled"], True)
+
+    def test_artist_cannot_delete_an_asset_of_another(self):
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project.id, self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+        path = f"data/assets/{self.asset_dict['id']}"
+        self.delete(path, 403)
+        self.log_in_admin()
+        self.assertFalse(self.get(path)["canceled"])
