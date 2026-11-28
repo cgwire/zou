@@ -666,6 +666,27 @@ class PlaylistRoutesTestCase(ApiDBTestCase):
             400,
         )
 
+    def test_supervisor_cannot_build_or_notify(self):
+        self.generate_fixture_playlist("Playlist")
+        playlist_id = str(self.playlist.id)
+        self.generate_fixture_user_supervisor()
+        self.generate_fixture_user_client()
+        for person in [self.user_supervisor, self.user_client]:
+            projects_service.add_team_member(self.project_id, person["id"])
+        self.log_in_supervisor()
+        for method, path in [
+            (self.get, f"/data/playlists/{playlist_id}/build/mp4"),
+            (self.get, f"/data/projects/{self.project_id}/build-jobs"),
+            (self.get, f"/data/projects/{self.project_id}/playlists/all"),
+        ]:
+            with self.subTest(path=path):
+                method(path, 403)
+        self.post(f"/data/playlists/{playlist_id}/notify-clients", {}, 403)
+        self.assertEqual(BuildJob.query.count(), 0)
+        self.assertEqual(
+            Notification.query.filter_by(type="playlist-ready").count(), 0
+        )
+
     def test_notify_clients(self):
         self.generate_fixture_playlist("Playlist")
         playlist_id = str(self.playlist.id)
