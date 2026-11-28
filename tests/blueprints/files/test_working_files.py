@@ -49,6 +49,17 @@ class WorkingFilesTestCase(ApiDBTestCase):
         )
         self.assertEqual(working_files["wip"], working_file_wip.serialize())
 
+    def test_working_file_listings_need_project_access(self):
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        for path in [
+            f"tasks/{self.task_id}/working-files",
+            f"tasks/{self.task_id}/working-files/last-revisions",
+            f"entities/{self.asset.id}/working-files",
+        ]:
+            with self.subTest(path=path):
+                self.get(f"/data/{path}", 403)
+
     def test_an_artist_files_as_themselves(self):
         self.generate_fixture_user_cg_artist()
         projects_service.add_team_member(

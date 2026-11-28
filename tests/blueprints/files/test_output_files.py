@@ -723,6 +723,10 @@ class OutputFileListingTestCase(OutputFileTestCase):
         )
         self.assertEqual(len(output_files), 3)
 
+    def test_an_artist_lists_no_output_files_of_a_project(self):
+        self.log_in_team_member()
+        self.get(f"data/projects/{self.project.id}/output-files", 403)
+
     def test_get_output_files_for_output_type_and_entity(self):
         self.generate_fixture_output_type()
         geometry = self.output_type
