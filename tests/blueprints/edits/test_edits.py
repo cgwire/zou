@@ -1,5 +1,5 @@
 from tests.blueprints.edits.base import BaseEditTestCase
-from zou.app.services import edits_service
+from zou.app.services import edits_service, projects_service
 from zou.app.utils import events
 
 
@@ -99,6 +99,15 @@ class EditsTestCase(BaseEditTestCase):
         edits = edits_service.get_edits()
         self.assertEqual(len(edits), 1)
         self.get(path, 404)
+
+    def test_an_artist_removes_no_edit_of_someone_else(self):
+        artist = self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(self.project.id, artist["id"])
+        self.log_in_cg_artist()
+        self.delete(f"data/edits/{self.edit_id}", 403)
+        edits = edits_service.get_edits()
+        self.assertEqual([edit["id"] for edit in edits], [str(self.edit_id)])
+        self.assertFalse(edits[0]["canceled"])
 
     def test_remove_edit_with_tasks(self):
         edits = edits_service.get_edits()
