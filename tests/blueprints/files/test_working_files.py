@@ -321,6 +321,19 @@ class WorkingFilesTestCase(ApiDBTestCase):
         self.log_in_cg_artist()
         self.get(path, 403)
 
+    def test_a_vendor_lists_only_the_working_files_of_their_entities(self):
+        working_file = self.generate_fixture_working_file()
+        path = f"/data/entities/{self.task.entity_id}/working-files"
+        self.generate_fixture_user_vendor()
+        vendor_id = self.user_vendor["id"]
+        projects_service.add_team_member(self.project.id, vendor_id)
+        self.log_in_vendor()
+        self.get(path, 403)
+
+        self.assign_task(self.task.id, vendor_id)
+        files = self.get(path)
+        self.assertEqual([f["id"] for f in files], [str(working_file.id)])
+
     def download_as_artist(self, role=None, task_id=None, cast=False):
         import os
 

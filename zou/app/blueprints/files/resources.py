@@ -1155,6 +1155,8 @@ class EntityWorkingFilesResource(MethodView, ArgsMixin):
 
         entity = entities_service.get_entity(entity_id)
         permissions_service.check_project_access(entity["project_id"])
+        if permissions.has_vendor_permissions():
+            permissions_service.check_assigned_or_cast_entity_access(entity_id)
 
         return files_service.get_working_files_for_entity(
             entity_id,
