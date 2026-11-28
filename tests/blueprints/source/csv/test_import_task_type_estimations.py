@@ -12,6 +12,7 @@ from zou.app.models.task import Task
 from zou.app.models.task_type import TaskType
 from zou.app.services import (
     organisation_service,
+    persons_service,
     projects_service,
 )
 
@@ -579,6 +580,36 @@ class ImportCsvTaskTypeEstimationsTestCase(ApiDBTestCase):
         )
         self.assertEqual(task.start_date.strftime("%Y-%m-%d"), "2024-01-08")
         self.assertEqual(self.get_real_dates(task), ["2017-02-22", None, None])
+
+    def test_import_needs_a_manager_of_the_project(self):
+        self.generate_fixture_task()
+        manager = self.generate_fixture_user_manager()
+        self.log_in_manager()
+        path = self.estimations_path(self.task_type.id)
+        content = "Parent,Entity,Start date\nProps,Tree,2024-01-05\n"
+        self.upload_file(path, self.write_csv(content), 403)
+        self.assertEqual(self.get_start_date(self.task.id), "2017-02-20")
+
+        projects_service.add_team_member(self.project.id, manager["id"])
+        self.upload_file(path, self.write_csv(content))
+        self.assertEqual(self.get_start_date(self.task.id), "2024-01-05")
+
+    def test_import_needs_the_department_of_the_task_type(self):
+        """
+        A supervisor of the production imports the estimations of the task
+        types of their own department only.
+        """
+        self.generate_fixture_task()
+        supervisor = self.generate_fixture_user_supervisor()
+        projects_service.add_team_member(self.project.id, supervisor["id"])
+        persons_service.add_to_department(
+            str(self.department_animation.id), supervisor["id"]
+        )
+        self.log_in_supervisor()
+        path = self.estimations_path(self.task_type.id)
+        content = "Parent,Entity,Start date\nProps,Tree,2024-01-05\n"
+        self.upload_file(path, self.write_csv(content), 403)
+        self.assertEqual(self.get_start_date(self.task.id), "2017-02-20")
 
     def estimations_path(self, task_type_id, episode_id=None):
         episode_part = f"/episodes/{episode_id}" if episode_id else ""

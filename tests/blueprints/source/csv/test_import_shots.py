@@ -89,6 +89,18 @@ class ImportCsvShotsTestCase(ApiDBTestCase):
         self.upload_file(path, file_path_fixture)
         self.assertEqual(len(shots_service.get_shots()), 4)
 
+    def test_import_is_refused_to_a_supervisor_of_the_project(self):
+        path = f"/import/csv/projects/{self.project.id}/shots"
+        self.project.update({"production_type": "tvshow"})
+        file_path_fixture = self.get_fixture_file_path(
+            os.path.join("csv", "shots.csv")
+        )
+        supervisor = self.generate_fixture_user_supervisor()
+        projects_service.add_team_member(self.project.id, supervisor["id"])
+        self.log_in_supervisor()
+        self.upload_file(path, file_path_fixture, 403)
+        self.assertEqual(shots_service.get_shots(), [])
+
     def test_import_shots(self):
         self.assertEqual(Task.query.all(), [])
         db.session.add(
