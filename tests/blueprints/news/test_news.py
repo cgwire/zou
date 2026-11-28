@@ -42,6 +42,15 @@ class NewsRoutesTestCase(ApiDBTestCase):
         )
         self.assertIsNotNone(news["created_at"])
 
+    def test_get_news_through_another_project_is_not_found(self):
+        self.generate_commented_shot_task()
+        news = news_service.create_news_for_task_and_comment(
+            self.task_dict, self.comment
+        )
+        other_project = self.generate_fixture_project_standard()
+        self.get(f"/data/projects/{other_project.id}/news/{news['id']}", 404)
+        self.get(f"/data/projects/{self.project.id}/news/{news['id']}")
+
     def test_get_global_news(self):
         self.generate_commented_shot_task()
         news_service.create_news_for_task_and_comment(
