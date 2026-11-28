@@ -4,6 +4,7 @@ import os
 from PIL import Image
 
 from tests.base import TEST_FOLDER, ApiDBTestCase
+from zou.app.models.attachment_file import AttachmentFile
 from zou.app.services import (
     assets_service,
     organisation_service,
@@ -122,6 +123,35 @@ class RouteThumbnailTestCase(ApiDBTestCase):
             f"/actions/preview-files/{self.preview_file_id}/set-main-preview"
         )
         self.put(path, {}, 403)
+
+    def test_a_preview_file_is_not_uploaded_twice(self):
+        path = f"/pictures/preview-files/{self.preview_file_id}"
+        for name, code in [("th01.png", 201), ("th02.png", 400)]:
+            file_path = self.get_fixture_file_path(
+                os.path.join("thumbnails", name)
+            )
+            self.upload_file(path, file_path, code)
+        preview_file = self.get(f"data/preview-files/{self.preview_file_id}")
+        self.assertEqual(preview_file["original_name"], "th01")
+
+    def test_an_attachment_thumbnail_needs_the_task_access(self):
+        comment = self.generate_fixture_comment()
+        attachment = AttachmentFile.create(
+            name="th01",
+            extension="png",
+            mimetype="image/png",
+            comment_id=comment["id"],
+        )
+        path = f"/pictures/thumbnails/attachment-files/{attachment.id}.png"
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        self.get_raw(path, 403)
+
+        projects_service.add_team_member(
+            str(self.project.id), self.user_cg_artist["id"]
+        )
+        # The access is granted now, and no thumbnail is stored.
+        self.get_raw(path, 404)
 
     def test_add_preview_background(self):
         self.generate_fixture_preview_background_file()

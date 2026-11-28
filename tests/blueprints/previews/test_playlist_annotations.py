@@ -1,4 +1,6 @@
 from tests.base import ApiDBTestCase
+from zou.app.models.person import Person
+from zou.app.models.preview_file import PreviewFile
 from zou.app.services import projects_service
 
 
@@ -58,4 +60,24 @@ class PlaylistTestCase(ApiDBTestCase):
             f"actions/preview-files/{preview_file['id']}/update-annotations",
             {"additions": self.annotations},
             403,
+        )
+
+    def test_a_supervisor_of_another_department_annotates_nothing(self):
+        preview_file = self.generate_fixture_preview_file().serialize()
+        self.generate_fixture_user_supervisor()
+        projects_service.add_team_member(
+            self.project.id, self.user_supervisor["id"]
+        )
+        supervisor = Person.get(self.user_supervisor["id"])
+        supervisor.departments = [self.department_animation]
+        supervisor.save()
+        self.log_in_supervisor()
+        self.put(
+            f"actions/preview-files/{preview_file['id']}/update-annotations",
+            {"additions": self.annotations},
+            403,
+        )
+        self.assertEqual(
+            PreviewFile.get(preview_file["id"]).annotations,
+            preview_file["annotations"],
         )
