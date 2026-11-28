@@ -142,6 +142,21 @@ class SceneTestCase(ApiDBTestCase):
         self.assertEqual(len(shots), 1)
         self.assertEqual(shots[0]["id"], self.serialized_shot_02["id"])
 
+    def test_a_shot_of_another_project_is_not_removed_from_a_scene(self):
+        scenes_service.add_shot_to_scene(
+            self.serialized_scene, self.serialized_shot
+        )
+        other_project_id = self.generate_fixture_project("Other").id
+        entities_service.get_entity_raw(self.serialized_shot["id"]).update(
+            {"project_id": other_project_id}
+        )
+        path = f"data/scenes/{self.scene_id}/shots"
+        self.delete(f"{path}/{self.serialized_shot['id']}", 403)
+        shots = scenes_service.get_shots_by_scene(self.scene_id)
+        self.assertEqual(
+            [shot["id"] for shot in shots], [self.serialized_shot["id"]]
+        )
+
     def test_get_scenes_by_project_and_name(self):
         self.get("data/scenes/all?project_id=undefined&name=SC01", 400)
         scenes = self.get(

@@ -90,6 +90,17 @@ class SequenceTestCase(ApiDBTestCase):
             f"data/sequences?project_id={self.project_id}&name=SE01", 403
         )
 
+    def test_get_sequences_of_an_episode_needs_project_access(self):
+        path = f"data/sequences?episode_id={self.episode.id}"
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        self.get(path, 403)
+
+        projects_service.add_team_member(
+            self.project.id, self.user_cg_artist["id"]
+        )
+        self.assertEqual(len(self.get(path)), 3)
+
     def _setup_vendor(self):
         self.generate_fixture_shot_task(name="VendorTask")
         self.generate_fixture_user_vendor()
