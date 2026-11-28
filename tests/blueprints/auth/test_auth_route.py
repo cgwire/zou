@@ -489,6 +489,16 @@ class AuthTestCase(ApiDBTestCase):
             "auth/login", {"email": email, "password": new_password}, 200
         )
 
+    def test_reset_password_sends_nothing_to_an_inactive_account(self):
+        self.person.update({"active": False})
+        persons_service.clear_person_cache()
+        with mock.patch("zou.app.utils.emails.send_email") as send_email:
+            response = self.post(
+                "auth/reset-password", {"email": self.person.email}, 200
+            )
+        self.assertEqual(response, {"success": "Reset token sent"})
+        send_email.assert_not_called()
+
     def test_reset_password_keeps_the_earlier_links(self):
         """
         A second recovery email leaves the link of the first one valid. A
@@ -757,6 +767,19 @@ class Enforce2FATestCase(ApiDBTestCase):
                 }
             ),
             headers=headers,
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_refreshed_token_stays_restricted_without_2fa(self):
+        tokens = self.post("auth/login", self.credentials, 200)
+        refresh_headers = {
+            "Authorization": f"Bearer {tokens.get('refresh_token', None)}"
+        }
+        response = self.app.get("auth/refresh-token", headers=refresh_headers)
+        self.assertEqual(response.status_code, 200)
+        new_tokens = json.loads(response.data.decode("utf-8"))
+        response = self.app.get(
+            "data/persons", headers=self.get_auth_headers(new_tokens)
         )
         self.assertEqual(response.status_code, 403)
 
