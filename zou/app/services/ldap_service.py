@@ -28,7 +28,6 @@ from zou.app.services import persons_service
 # Patched to ldap3.MOCK_SYNC in tests.
 CLIENT_STRATEGY = ldap3.SYNC
 
-# Seconds to wait for the directory to accept the connection.
 # Active Directory returns at most 1000 entries for each search: read the
 # entries page by page, below that limit.
 SEARCH_PAGE_SIZE = 500
