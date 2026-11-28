@@ -531,6 +531,41 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         self.assertEqual(user["email"], "jdoe@studio.local")
         self.assertEqual(user["thumbnail"], b"photo")
 
+    def photo_directory(self, **overrides):
+        return self.directory(
+            [
+                (
+                    f"cn=jdoe,cn=Users,{BASE_DN}",
+                    ad_user("jdoe", thumbnailPhoto=b"photo"),
+                )
+            ],
+            **overrides,
+        )
+
+    def test_sync_imports_the_photo_by_default(self):
+        settings = self.photo_directory()
+        with mock.patch.object(
+            commands_service, "_ldap_save_thumbnail"
+        ) as save_thumbnail:
+            self.sync(settings)
+        person = persons_service.get_person_by_desktop_login("jdoe")
+        save_thumbnail.assert_called_once()
+        self.assertEqual(save_thumbnail.call_args.args[0]["id"], person["id"])
+        self.assertEqual(save_thumbnail.call_args.args[1], b"photo")
+
+    def test_sync_without_photo_import(self):
+        settings = self.photo_directory(LDAP_IMPORT_THUMBNAIL=False)
+        self.assertNotIn(
+            "thumbnailPhoto", ldap_service.get_user_attributes(settings)
+        )
+        with mock.patch.object(
+            commands_service, "_ldap_save_thumbnail"
+        ) as save_thumbnail:
+            self.sync(settings)
+        save_thumbnail.assert_not_called()
+        person = persons_service.get_person_by_desktop_login("jdoe")
+        self.assertEqual(person["first_name"], "Given")
+
     def test_find_user_entry_by_mapped_email(self):
         settings = self.mapped_directory()
         conn = ldap_service.open_service_connection(settings)

@@ -101,6 +101,7 @@ Used when `AUTH_STRATEGY=auth_remote_ldap` and by `zou sync-with-ldap-server`. T
 | `LDAP_LAST_NAME_ATTRIBUTE` | (none) | Attribute holding the last name. Empty: `sn` |
 | `LDAP_EMAIL_ATTRIBUTE` | (none) | Attribute holding the emails, also searched for a login by email (with `userPrincipalName` on Active Directory). Empty: `mail` |
 | `LDAP_THUMBNAIL_ATTRIBUTE` | (none) | Attribute holding the photo. Empty: `thumbnailPhoto` on Active Directory, `jpegPhoto` otherwise |
+| `LDAP_IMPORT_THUMBNAIL` | true | Make the directory photo the avatar of the account at each sync. False: the photo attribute is not read, and the avatars set in Kitsu are kept |
 | `LDAP_USER_FILTER` | (none) | LDAP filter selecting the user entries, for the sync and the search-bind login, e.g. `(&(objectClass=user)(department=Animation))`. It replaces the default `(&(objectClass=person)(!(objectClass=computer)))` on Active Directory and `(objectClass=person)` elsewhere. The `LDAP_GROUP` and login filters are still added to it |
 | `LDAP_USER` | (none) | Service account used by the sync and the search-bind login: a login, or a full bind DN on OpenLDAP |
 | `LDAP_PASSWORD` | (none) | Password of the service account. Required by the sync and the search-bind login |
