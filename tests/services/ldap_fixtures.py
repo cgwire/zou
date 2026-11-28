@@ -65,6 +65,7 @@ class LdapDirectoryMixin:
             "LDAP_LAST_NAME_ATTRIBUTE": "",
             "LDAP_EMAIL_ATTRIBUTE": "",
             "LDAP_THUMBNAIL_ATTRIBUTE": "",
+            "LDAP_IMPORT_THUMBNAIL": True,
             "LDAP_ADMIN_GROUP": "",
             "LDAP_MANAGER_GROUP": "",
             "LDAP_SUPERVISOR_GROUP": "",

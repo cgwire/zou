@@ -76,6 +76,7 @@ def get_settings():
         "LDAP_LAST_NAME_ATTRIBUTE",
         "LDAP_EMAIL_ATTRIBUTE",
         "LDAP_THUMBNAIL_ATTRIBUTE",
+        "LDAP_IMPORT_THUMBNAIL",
         "LDAP_ADMIN_GROUP",
         "LDAP_MANAGER_GROUP",
         "LDAP_SUPERVISOR_GROUP",
@@ -287,7 +288,8 @@ def build_person_filter(settings, identity_filter=""):
 
 def get_user_attributes(settings):
     """
-    Attributes to read on the user entries.
+    Attributes to read on the user entries. The photo is left out when it is
+    not imported.
     """
     attributes = ["cn"]
     if is_ad(settings):
@@ -296,10 +298,10 @@ def get_user_attributes(settings):
         attributes += ["userAccountControl", "objectGUID"]
     else:
         attributes += ["uid", "uniqueIdentifier", "organizationalStatus"]
-    for attribute in [
-        get_login_attribute(settings),
-        *get_mapped_attributes(settings).values(),
-    ]:
+    mapped = get_mapped_attributes(settings)
+    if not settings["LDAP_IMPORT_THUMBNAIL"]:
+        del mapped["thumbnail"]
+    for attribute in [get_login_attribute(settings), *mapped.values()]:
         if attribute not in attributes:
             attributes.append(attribute)
     return attributes
@@ -362,11 +364,11 @@ def entry_to_user(entry, settings):
         ldap_uid = clean_value(entry.uniqueIdentifier)
     else:
         ldap_uid = None
-    thumbnails = getattr(entry, mapped["thumbnail"]).raw_values
-    if len(thumbnails) > 0 and len(thumbnails[0]) > 0:
-        thumbnail = thumbnails[0]
-    else:
-        thumbnail = None
+    thumbnail = None
+    if settings["LDAP_IMPORT_THUMBNAIL"]:
+        thumbnails = getattr(entry, mapped["thumbnail"]).raw_values
+        if len(thumbnails) > 0 and len(thumbnails[0]) > 0:
+            thumbnail = thumbnails[0]
 
     emails = getattr(entry, mapped["email"]).values
     if len(emails) == 0:
