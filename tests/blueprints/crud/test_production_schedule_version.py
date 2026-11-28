@@ -175,3 +175,66 @@ class ProductionScheduleVersionTestCase(ApiDBTestCase):
         path = "data/production-schedule-version-task-links?project_id="
         self.get(f"{path}not-a-uuid", 400)
         self.get(path, 400)
+
+    def generate_task_link(self):
+        self.generate_fixture_asset()
+        self.generate_fixture_task()
+        version = self.get_first(self._list_url())
+        return ProductionScheduleVersionTaskLink.create(
+            production_schedule_version_id=version["id"],
+            task_id=self.task.id,
+            estimation=2,
+        )
+
+    def log_in_team_artist(self):
+        artist = self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(self.project_id, artist["id"])
+        self.log_in_cg_artist()
+
+    def test_task_link_refuses_a_version_of_another_project(self):
+        self.generate_fixture_asset()
+        self.generate_fixture_task()
+        other_project = self.generate_fixture_project_standard()
+        other_version = ProductionScheduleVersion.create(
+            name="Other", project_id=other_project.id
+        )
+        self.post(
+            "data/production-schedule-version-task-links",
+            {
+                "production_schedule_version_id": str(other_version.id),
+                "task_id": str(self.task.id),
+            },
+            400,
+        )
+        self.assertEqual(ProductionScheduleVersionTaskLink.query.count(), 0)
+
+    def test_artist_cannot_update_a_task_link(self):
+        link_id = str(self.generate_task_link().id)
+        self.log_in_team_artist()
+        self.put(
+            f"data/production-schedule-version-task-links/{link_id}",
+            {"estimation": 5},
+            403,
+        )
+        self.assertEqual(
+            ProductionScheduleVersionTaskLink.get(link_id).estimation, 2
+        )
+
+    def test_artist_cannot_delete_a_task_link(self):
+        link_id = str(self.generate_task_link().id)
+        self.log_in_team_artist()
+        self.delete(
+            f"data/production-schedule-version-task-links/{link_id}", 403
+        )
+        self.assertIsNotNone(ProductionScheduleVersionTaskLink.get(link_id))
+
+    def test_vendor_cannot_list_the_task_links(self):
+        self.generate_task_link()
+        vendor = self.generate_fixture_user_vendor()
+        projects_service.add_team_member(self.project_id, vendor["id"])
+        self.log_in_vendor()
+        self.get(
+            "data/production-schedule-version-task-links"
+            f"?project_id={self.project_id}",
+            403,
+        )

@@ -456,6 +456,36 @@ class PersonTestCase(PersonFixtureTestCase):
         self.delete(f"data/persons/{self.person_id}?force=true")
         self.get(f"data/persons/{self.person_id}", 404)
 
+    def test_admin_cannot_delete_own_account(self):
+        self.delete(f"data/persons/{self.user['id']}", 403)
+        self.assertIsNotNone(Person.get(self.user["id"]))
+
+    def test_artist_cannot_raise_own_role(self):
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        self.log_in_cg_artist()
+        self.put(f"data/persons/{artist_id}", {"role": "admin"})
+        self.assertEqual(Person.get(artist_id).role.code, "user")
+
+    def test_pass_hash_comes_without_the_two_factor_secrets(self):
+        """
+        The Kitsu to Kitsu sync reads the password hashes. It must not read
+        the 2FA secrets, and only an admin gets the hashes.
+        """
+        person = Person.get_by(email="ema.doe@example.com")
+        person.update({"totp_secret": "JBSWY3DPEHPK3PXP"})
+        path = "data/persons?with_pass_hash=true"
+        persons = {entry["id"]: entry for entry in self.get(path)}
+        entry = persons[str(person.id)]
+        self.assertIsNotNone(entry["password"])
+        for field in SENSITIVE_FIELDS:
+            if field != "password":
+                self.assertNotIn(field, entry)
+
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        for entry in self.get(path):
+            self.assertNotIn("password", entry)
+
 
 class PersonCountryTestCase(PersonFixtureTestCase):
     """
