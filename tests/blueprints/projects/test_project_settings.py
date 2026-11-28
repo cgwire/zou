@@ -273,6 +273,45 @@ class ProjectSettingsRoutesTestCase(ApiDBTestCase):
         self.log_in_cg_artist()
         self.put(self._task_status_path(), {"is_client_allowed": False}, 403)
 
+    def test_an_artist_of_the_team_cannot_change_the_settings(self):
+        projects_service.add_asset_type_setting(
+            self.project_id, str(self.asset_type.id)
+        )
+        projects_service.add_task_type_setting(
+            self.project_id, str(self.task_type.id)
+        )
+        projects_service.add_task_status_setting(
+            self.project_id, str(self.task_status.id)
+        )
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"]
+        )
+        path = f"/data/projects/{self.project_id}/settings"
+        self.log_in_cg_artist()
+
+        for route in (
+            f"asset-types/{self.asset_type.id}",
+            f"task-types/{self.task_type.id}",
+            f"task-status/{self.task_status.id}",
+        ):
+            with self.subTest(route=route):
+                self.delete(f"{path}/{route}", 403)
+        self.post(
+            f"{path}/task-types",
+            {"task_type_id": str(self.task_type_animation.id)},
+            403,
+        )
+
+        self.log_in_admin()
+        project = self.get(f"/data/projects/{self.project_id}")
+        self.assertEqual(project["asset_types"], [str(self.asset_type.id)])
+        self.assertEqual(project["task_types"], [str(self.task_type.id)])
+        statuses = self.get(path + "/task-status")
+        self.assertEqual(
+            [s["id"] for s in statuses], [str(self.task_status.id)]
+        )
+
     # --- Batch settings ---
 
     def test_add_project_settings_batch(self):
@@ -637,6 +676,30 @@ class ProjectDataRoutesTestCase(ApiDBTestCase):
             [("2024-06-12", 120), ("2024-06-13", 300)],
         )
 
+    def test_project_day_offs_are_refused_to_clients_and_vendors(self):
+        path = f"/data/projects/{self.project_id}/day-offs"
+        for role in ("client", "vendor"):
+            with self.subTest(role=role):
+                user = getattr(self, f"generate_fixture_user_{role}")()
+                projects_service.add_team_member(self.project_id, user["id"])
+                self.log_in(user["email"])
+                self.get(path, 403)
+
+    def test_task_type_time_spents_need_a_manager_of_the_production(self):
+        time_spents_service.create_or_update_time_spent(
+            str(self.task.id), str(self.person.id), "2024-06-12", 120
+        )
+        self.generate_fixture_user_supervisor()
+        projects_service.add_team_member(
+            self.project_id, self.user_supervisor["id"]
+        )
+        self.log_in_supervisor()
+        self.get(
+            f"/data/projects/{self.project_id}"
+            f"/task-types/{self.task_type.id}/time-spents",
+            403,
+        )
+
 
 class ProjectBudgetRoutesTestCase(ApiDBTestCase):
     def setUp(self):
@@ -819,6 +882,35 @@ class ProjectBudgetRoutesTestCase(ApiDBTestCase):
             f"/data/projects/{self.project_id}/budgets/time-spents"
         )
         self.assertEqual(result[str(self.department.id)]["total"], 500)
+
+    def test_budgets_time_spents_are_for_admins(self):
+        self.generate_fixture_user_manager()
+        projects_service.add_team_member(
+            self.project_id, self.user_manager["id"]
+        )
+        self.log_in_manager()
+        self.get(f"/data/projects/{self.project_id}/budgets/time-spents", 403)
+
+    def test_budgets_need_a_manager_of_the_production(self):
+        budget = self._create_budget()
+        path = f"/data/projects/{self.project_id}/budgets"
+        budget_path = f"{path}/{budget['id']}"
+        self.generate_fixture_user_supervisor()
+        self.generate_fixture_user_cg_artist()
+        for user in (self.user_supervisor, self.user_cg_artist):
+            projects_service.add_team_member(self.project_id, user["id"])
+
+        for log_in in (self.log_in_supervisor, self.log_in_cg_artist):
+            with self.subTest(user=log_in.__name__):
+                log_in()
+                self.get(path, 403)
+                self.get(budget_path, 403)
+                self.get(f"{budget_path}/entries", 403)
+                self.put(budget_path, {"name": "Taken"}, 403)
+                self.delete(budget_path, 403)
+
+        self.log_in_admin()
+        self.assertEqual(self.get(budget_path)["name"], "Test Budget")
 
 
 class ProjectSettingsEventsTestCase(ApiDBTestCase):
