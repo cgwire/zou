@@ -156,3 +156,72 @@ class DepartmentRoutesTestCase(ApiDBTestCase):
             "/data/departments/8d1ea9e5-4e4c-4e4c-8b2e-4e4c8b2e4e4c/persons",
             404,
         )
+
+    # --- Permissions ---
+
+    def test_department_equipment_writes_refuse_a_manager(self):
+        departments_service.add_software_to_department(
+            str(self.department.id), str(self.software.id)
+        )
+        departments_service.add_hardware_item_to_department(
+            str(self.department.id), str(self.hardware_item.id)
+        )
+        self.generate_fixture_user_manager()
+        self.log_in_manager()
+        path = f"/data/departments/{self.department_animation.id}"
+        with self.subTest(route="add software"):
+            self.post(
+                f"{path}/software-licenses",
+                {"software_id": str(self.software.id)},
+                403,
+            )
+        with self.subTest(route="add hardware item"):
+            self.post(
+                f"{path}/hardware-items",
+                {"hardware_item_id": str(self.hardware_item.id)},
+                403,
+            )
+        path = f"/data/departments/{self.department.id}"
+        with self.subTest(route="remove software"):
+            self.delete(f"{path}/software-licenses/{self.software.id}", 403)
+        with self.subTest(route="remove hardware item"):
+            self.delete(f"{path}/hardware-items/{self.hardware_item.id}", 403)
+        for department_id, count in [
+            (self.department.id, 1),
+            (self.department_animation.id, 0),
+        ]:
+            department_id = str(department_id)
+            self.assertEqual(
+                len(
+                    departments_service.get_software_for_department(
+                        department_id
+                    )
+                ),
+                count,
+            )
+            self.assertEqual(
+                len(
+                    departments_service.get_hardware_items_for_department(
+                        department_id
+                    )
+                ),
+                count,
+            )
+
+    def test_get_department_persons_hides_the_email_from_a_non_admin(self):
+        person = self.generate_fixture_person()
+        persons_service.add_to_department(
+            str(self.department.id), str(person.id)
+        )
+        path = f"/data/departments/{self.department.id}/persons"
+        self.assertEqual(self.get(path)[0]["email"], person.email)
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        (member,) = self.get(path)
+        self.assertEqual(member["id"], str(person.id))
+        self.assertNotIn("email", member)
+
+    def test_get_department_persons_refuses_a_client(self):
+        self.generate_fixture_user_client()
+        self.log_in_client()
+        self.get(f"/data/departments/{self.department.id}/persons", 403)
