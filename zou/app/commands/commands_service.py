@@ -293,17 +293,17 @@ def _ldap_update_persons(users):
     Align the persons with the users of the directory:
 
     - disable the persons whose user is not in the directory,
-    - skip the users that match a protected account,
+    - leave the protected and local accounts untouched,
     - update the persons whose user is in the directory,
     - create a person for each active user that has no person,
     - store the directory photos as avatars.
 
     Return the number of users that Zou cannot update or create.
     """
-    protected_ids, persons_to_update, persons_to_create = _ldap_match_persons(
+    left_ids, persons_to_update, persons_to_create = _ldap_match_persons(
         users
     )
-    found_ids = protected_ids + [p[0]["id"] for p in persons_to_update]
+    found_ids = left_ids + [p[0]["id"] for p in persons_to_update]
     _ldap_disable_missing_persons(found_ids)
 
     failures = 0
@@ -339,26 +339,27 @@ def _ldap_find_person(user):
 
 def _ldap_match_persons(users):
     """
-    Sort the directory users. Return the ids of the protected persons that
-    match a user, the (person, user) pairs to update and the users that
-    have no person.
+    Sort the directory users. Return the ids of the protected and local
+    persons that match a user, the (person, user) pairs to update and the
+    users that have no person.
     """
-    protected_ids = []
+    left_ids = []
     persons_to_update = []
     persons_to_create = []
     for user in sorted(users, key=lambda k: k["active"]):
         person = _ldap_find_person(user)
         if person is None:
             persons_to_create.append(user)
-        elif person["email"] in config.PROTECTED_ACCOUNTS:
-            protected_ids.append(person["id"])
-            output.info(
-                f"The user {user['desktop_login']} is skipped: it matches "
-                f"the protected account {person['email']}."
-            )
-        else:
+            continue
+        conflict = ldap_service.get_sync_conflict(person)
+        if conflict is None:
             persons_to_update.append((person, user))
-    return protected_ids, persons_to_update, persons_to_create
+        else:
+            left_ids.append(person["id"])
+            _ldap_alert(
+                f"User {user['desktop_login']} left untouched: {conflict}."
+            )
+    return left_ids, persons_to_update, persons_to_create
 
 
 def _ldap_disable_missing_persons(found_ids):
@@ -370,6 +371,13 @@ def _ldap_disable_missing_persons(found_ids):
         .filter(not_(Person.id.in_(found_ids)))
         .all()
     ):
+        conflict = ldap_service.get_sync_conflict(person.serialize())
+        if conflict is not None:
+            _ldap_alert(
+                f"User {person.desktop_login} not found in LDAP, left "
+                f"untouched: {conflict}."
+            )
+            continue
         persons_service.update_person(
             person.id, {"active": False}, bypass_protected_accounts=True
         )
@@ -416,6 +424,13 @@ def _ldap_update_person(person, user):
     if user["thumbnail"] is not None:
         failures += not _ldap_save_thumbnail(person, user)
     return failures
+
+
+def _ldap_alert(message):
+    """
+    Report a problem of the directory sync that needs an admin.
+    """
+    output.warning(message)
 
 
 def _ldap_create_person(user):
