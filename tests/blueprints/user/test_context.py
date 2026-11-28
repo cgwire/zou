@@ -762,6 +762,20 @@ class UserNotificationTestCase(UserContextTestCase):
             notification_again["full_entity_name"], "Props / Tree"
         )
 
+    def test_a_notification_of_someone_else_is_not_found(self):
+        notification_id = str(
+            Notification.create(
+                person_id=self.person.id,
+                author_id=self.user_id,
+                task_id=self.task.id,
+                type="assignation",
+            ).id
+        )
+        path = f"/data/user/notifications/{notification_id}"
+        self.get_404(path)
+        self.put_404(path, {"read": True})
+        self.assertFalse(Notification.get(notification_id).read)
+
     def create_assignations(self, dates):
         return [
             str(
