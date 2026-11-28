@@ -1,5 +1,6 @@
 from tests.base import ApiDBTestCase
-from zou.app.services import projects_service
+from zou.app.models.entity import EntityLink
+from zou.app.services import breakdown_service, projects_service
 
 
 class BreakdownRoutesTestCase(ApiDBTestCase):
@@ -168,6 +169,43 @@ class BreakdownRoutesTestCase(ApiDBTestCase):
             f"/data/projects/{self.project_id}/sequences/all/casting"
         )
         self.assertEqual(list(result), [self.shot_id])
+
+    def test_a_vendor_reads_no_casting(self):
+        self.generate_fixture_user_vendor()
+        projects_service.add_team_member(
+            self.project_id, self.user_vendor["id"]
+        )
+        self.log_in_vendor()
+        project_path = f"/data/projects/{self.project_id}"
+        for path in [
+            f"entities/{self.shot_id}/casting",
+            "episodes/casting",
+            f"episodes/{self.episode_id}/sequences/all/casting",
+            "sequences/all/casting",
+            f"sequences/{self.sequence_id}/casting",
+            f"asset-types/{self.asset_type_character.id}/casting",
+        ]:
+            with self.subTest(path=path):
+                self.get(f"{project_path}/{path}", 403)
+
+    def test_get_the_casting_of_a_sequence_of_another_project(self):
+        sequence_id = self.generate_fixture_sequence_standard().id
+        self.get(
+            f"/data/projects/{self.project_id}"
+            f"/sequences/{sequence_id}/casting",
+            403,
+        )
+
+    def test_an_entity_link_of_another_project_is_not_deleted(self):
+        shot_id = self.generate_fixture_shot_standard().id
+        breakdown_service.update_casting(
+            str(shot_id), [{"asset_id": self.asset_id, "nb_occurences": 1}]
+        )
+        link = EntityLink.get_by(entity_in_id=shot_id)
+        self.delete(
+            f"/data/projects/{self.project_id}/entity-links/{link.id}", 403
+        )
+        self.assertIsNotNone(EntityLink.get_by(id=link.id))
 
     def test_delete_entity_link(self):
         self._set_shot_casting()
