@@ -749,6 +749,7 @@ def _serialize_notification(
             {
                 "person_id": str(comment.person_id),
                 "for_client": comment.for_client,
+                "is_draft": comment.is_draft,
             },
             notification.author_id,
             str(project_id),
