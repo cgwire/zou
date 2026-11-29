@@ -149,7 +149,7 @@ def create_comment(
         tasks_service.get_task_raw(task_id).task_status_id
     )
     task, status_changed = _manage_status_change(task_status, task, comment)
-    _manage_subscriptions(task, comment, status_changed)
+    notify_comment_posted(task, comment, status_changed)
     comment["task_status"] = task_status
     comment["person"] = author
 
@@ -321,10 +321,11 @@ def _manage_status_change(task_status, task, comment):
     return task, status_changed
 
 
-def _manage_subscriptions(task, comment, status_changed):
+def notify_comment_posted(task, comment, status_changed):
     """
     Notify the people who follow the task, and add news to the news stream.
-    Concepts are not in the news stream on purpose.
+    Concepts are not in the news stream on purpose. A comment reaches this
+    when it is posted: on its creation or on its move to another task.
     """
     notifications_service.create_notifications_for_task_and_comment(
         task, comment, change=status_changed
@@ -920,18 +921,7 @@ def move_comment_to_task(comment_id, target_task_id):
         project_id=target_task["project_id"],
     )
 
-    notifications_service.create_notifications_for_task_and_comment(
-        target_task, comment_dict, change=False
-    )
-    if (
-        entities_service.get_entity(target_task["entity_id"])["entity_type_id"]
-        != entity_types_service.get_concept_type()["id"]
-    ):
-        news_service.create_news_for_task_and_comment(
-            target_task,
-            comment_dict,
-            created_at=comment_dict["created_at"],
-        )
+    notify_comment_posted(target_task, comment_dict, False)
 
     return comment_dict
 
