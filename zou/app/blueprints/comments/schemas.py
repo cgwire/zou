@@ -67,6 +67,9 @@ class CommentCreateSchema(BaseSchema):
     for_client: bool = Field(
         False, description="Make the comment visible to clients"
     )
+    is_draft: bool = Field(
+        False, description="Keep the comment unpublished (managers only)"
+    )
 
     @field_validator("checklist", "links", mode="before")
     @classmethod

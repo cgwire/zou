@@ -113,7 +113,10 @@ class CommentTestCase(ApiDBTestCase):
         }
         self.assertEqual(
             updates,
-            [{**edit, "for_client": True}, {**edit, "for_client": False}],
+            [
+                {**edit, "for_client": True, "is_draft": False},
+                {**edit, "for_client": False, "is_draft": False},
+            ],
         )
         # The event log files each one under the production of the task.
         stored = ApiEvent.query.filter_by(name="comment:update").all()

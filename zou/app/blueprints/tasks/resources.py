@@ -832,7 +832,12 @@ class ProjectCommentsResource(MethodView, ArgsMixin):
         ):
             raise permissions.PermissionDenied
         return comments_service.get_comments_for_project(
-            project_id, **self.get_paging()
+            project_id,
+            is_manager=(
+                permissions.has_manager_permissions()
+                or permissions.has_supervisor_permissions()
+            ),
+            **self.get_paging(),
         )
 
 

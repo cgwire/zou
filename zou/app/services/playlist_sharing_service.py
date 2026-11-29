@@ -648,6 +648,7 @@ def is_person_shown_by_share_link(share_link, person_id):
         Comment.query.join(Person, Comment.person_id == Person.id)
         .filter(Comment.object_id.in_(task_ids))
         .filter(or_(Comment.for_client.is_(True), Person.is_guest.is_(True)))
+        .filter(Comment.is_draft.isnot(True))
         .with_entities(Comment.person_id, Comment.replies)
         .all()
     )

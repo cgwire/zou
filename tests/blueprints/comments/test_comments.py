@@ -395,6 +395,23 @@ class CommentRoutesTestCase(CommentTestCase):
         self.post(f"{wrong}/ack", {}, 404)
         self.delete(f"{wrong}/reply/{reply['id']}", 404)
 
+    def test_a_client_can_ack_a_preview_comment_without_reading_it(self):
+        projects_service.add_team_member(
+            self.project.id, self.user_client["id"]
+        )
+        comments_service.add_preview_file_to_comment(
+            self.comment["id"], self.user["id"], self.task.id
+        )
+        self.log_in_client()
+
+        result = self.post(
+            f"/data/tasks/{self.task.id}/comments/{self.comment['id']}/ack",
+            {},
+            200,
+        )
+
+        self.assertIn(self.user_client["id"], result["acknowledgements"])
+
     def test_an_author_out_of_the_team_replies_no_more(self):
         self.generate_fixture_user_cg_artist()
         comment = comments_service.new_comment(
