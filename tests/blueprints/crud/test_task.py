@@ -6,10 +6,13 @@ from sqlalchemy.exc import IntegrityError
 
 from tests.base import ApiDBTestCase
 from zou.app import app
+from zou.app.models.comment import Comment
 from zou.app.models.person import Person
 from zou.app.models.task import Task
+from zou.app.models.task_type import TaskType
 from zou.app.models.time_spent import TimeSpent
 from zou.app.services import (
+    concepts_service,
     deletion_service,
     projects_service,
     tasks_service,
@@ -210,15 +213,17 @@ class TaskTestCase(ApiDBTestCase):
 
     def test_refused_task_deletion_says_to_force_it(self):
         """
-        Without force, the database refuses to delete a task with comments,
-        here for the news of its comment. That refusal is the expected
-        answer: a warning in the logs, and a message that says how to
-        delete the task, not the SQL of the refusal.
+        Without force, the database refuses to delete a task with related
+        rows, here a time spent. That refusal is the expected answer: a
+        warning in the logs, and a message that says how to delete the
+        task, not the SQL of the refusal.
         """
         task_id = str(self.tasks[0].id)
-        self.post(
-            f"actions/tasks/{task_id}/comment",
-            {"task_status_id": str(self.task_status.id), "comment": "Done"},
+        TimeSpent.create(
+            person_id=self.person.id,
+            task_id=task_id,
+            date=datetime.date(2026, 11, 30),
+            duration=3600,
         )
         self.spare_fixtures_from_rollbacks()
         with self.assertLogs(app.logger, "WARNING") as logs:
@@ -230,6 +235,48 @@ class TaskTestCase(ApiDBTestCase):
         )
         self.assertEqual({r.levelname for r in logs.records}, {"WARNING"})
         self.get(f"data/tasks/{task_id}")
+
+    def test_unforced_deletion_keeps_a_commented_concept_task(self):
+        """
+        A comment on a concept makes no news, and a comment points to its
+        task without a foreign key: with no assignee to notify, nothing
+        stopped the deletion, and the comment stayed without its task.
+        """
+        concept_type = TaskType.create(
+            name="Concept sketch",
+            color="#FFFFFF",
+            for_entity="Concept",
+            department_id=self.task_type.department_id,
+        )
+        concept = concepts_service.create_concept(
+            str(self.project.id), "Sketch"
+        )
+        task_id = str(
+            Task.create(
+                name="main",
+                project_id=self.project.id,
+                task_type_id=concept_type.id,
+                task_status_id=self.task_status.id,
+                entity_id=concept["id"],
+            ).id
+        )
+        comment = self.post(
+            f"actions/tasks/{task_id}/comment",
+            {"task_status_id": str(self.task_status.id), "comment": "Done"},
+        )
+        self.spare_fixtures_from_rollbacks()
+
+        body = self.delete(f"data/tasks/{task_id}", 400)
+
+        self.assertEqual(
+            json.loads(body)["message"],
+            "The task has comments, files, or other related data. "
+            "Pass force=true to delete them with the task.",
+        )
+        self.get(f"data/tasks/{task_id}")
+        self.assertIsNotNone(Comment.get(comment["id"]))
+        self.delete(f"data/tasks/{task_id}?force=true")
+        self.assertIsNone(Comment.get(comment["id"]))
 
     def test_refused_forced_task_deletion_keeps_the_sql_out(self):
         """

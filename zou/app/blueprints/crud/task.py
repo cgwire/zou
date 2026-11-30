@@ -292,9 +292,7 @@ class TaskResource(BaseModelResource, ArgsMixin):
             if not force:
                 current_app.logger.warning(str(exception), exc_info=1)
                 return {
-                    "message": "The task has comments, files, or other "
-                    "related data. Pass force=true to delete them with the "
-                    "task."
+                    "message": deletion_service.TASK_WITH_RELATIONS_MESSAGE
                 }, 400
             current_app.logger.error(str(exception), exc_info=1)
             return {"message": build_db_error_message(exception)}, 400
