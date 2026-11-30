@@ -862,6 +862,23 @@ class TwoFactorMethodTestCase(AuthTestCase):
         self.assertEqual(person.preferred_two_factor_authentication, "fido")
         self.assertEqual(len(person.fido_credentials), 1)
 
+    def test_get_fido_credential_ids(self):
+        """
+        A stored length rebuilds the exact ID, even one made of zero bytes
+        only. Without it, the stored number gets its shortest byte form and
+        the forms with one or two leading zero bytes.
+        """
+        self.assertEqual(
+            auth_service.get_fido_credential_ids(
+                {"credential_id": 0, "credential_id_length": 16}
+            ),
+            [b"\x00" * 16],
+        )
+        self.assertEqual(
+            auth_service.get_fido_credential_ids({"credential_id": 0x0102}),
+            [b"\x01\x02", b"\x00\x01\x02", b"\x00\x00\x01\x02"],
+        )
+
     def test_disable_two_factor_authentication_for_person(self):
         """
         The admin escape hatch: it turns every method off at once, for a
