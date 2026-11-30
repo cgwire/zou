@@ -499,6 +499,11 @@ class PersonResource(BaseModelResource, ArgsMixin):
             and data.get("active", False)
             and not instance_dict.get("is_bot", False)
             and not data.get("is_bot", False)
+            # A guest takes no seat, unless this request turns it into a user.
+            and not (
+                instance_dict.get("is_guest", False)
+                and data.get("is_guest", True)
+            )
             and persons_service.is_user_limit_reached()
         ):
             raise WrongParameterException("User limit reached.")

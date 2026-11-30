@@ -425,6 +425,36 @@ class PersonTestCase(PersonFixtureTestCase):
         data = {"active": True}
         self.put(f"data/persons/{person['id']}", data)
 
+    def _archived_guest_at_the_user_limit(self):
+        guest = Person.create(
+            first_name="Guest",
+            last_name="Doe",
+            email="guest.doe@example.com",
+            is_guest=True,
+            active=False,
+        )
+        self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
+        config.USER_LIMIT = persons_service.count_active_users()
+        return guest
+
+    def test_restore_a_guest_at_the_user_limit(self):
+        # A guest takes no seat: the limit does not stop its restore.
+        guest = self._archived_guest_at_the_user_limit()
+        self.put(f"data/persons/{guest.id}", {"active": True})
+        self.assertTrue(self.get(f"data/persons/{guest.id}")["active"])
+
+    def test_restore_a_guest_as_a_user_at_the_user_limit(self):
+        guest = self._archived_guest_at_the_user_limit()
+        resp = self.put(
+            f"data/persons/{guest.id}",
+            {"active": True, "is_guest": False},
+            400,
+        )
+        self.assertEqual(resp["message"], "User limit reached.")
+        person = self.get(f"data/persons/{guest.id}")
+        self.assertFalse(person["active"])
+        self.assertTrue(person["is_guest"])
+
     def test_delete_person(self):
         persons = self.get("data/persons")
         self.assertEqual(len(persons), 4)
