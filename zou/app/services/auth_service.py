@@ -58,7 +58,7 @@ from zou.app.services import (
     templates_service,
 )
 from zou.app.stores import auth_tokens_store
-from zou.app.utils import auth, date_helpers, emails
+from zou.app.utils import auth, date_helpers, emails, events
 from zou.app.utils.email_i18n import get_email_translation
 
 MAX_LOGIN_FAILED_ATTEMPS = 5
@@ -969,7 +969,8 @@ def get_challenge_fido(person_id):
 def disable_two_factor_authentication_for_person(person_id):
     """
     Disable all the 2FA methods of a person and remove their recovery
-    codes.
+    codes. Emit person:update, so that the open sessions of the person
+    reload it.
     """
     person = Person.get(person_id)
     if not person_two_factor_authentication_enabled_raw(person):
@@ -984,6 +985,7 @@ def disable_two_factor_authentication_for_person(person_id):
     person.preferred_two_factor_authentication = None
     person.commit()
     persons_service.clear_person_cache()
+    events.emit("person:update", {"person_id": person_id})
     return True
 
 

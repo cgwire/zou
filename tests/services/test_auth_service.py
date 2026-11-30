@@ -888,6 +888,28 @@ class TwoFactorMethodTestCase(AuthTestCase):
         self.assertIsNone(person.otp_recovery_codes)
         self.assertIsNone(person.preferred_two_factor_authentication)
 
+    def test_disable_two_factor_authentication_for_person_tells_it(self):
+        """
+        The other open sessions of the person reload it: their profile
+        stops showing the methods turned off. A refused call tells nothing.
+        """
+        events = self.capture_events("person:update")
+        self.assertRaises(
+            TwoFactorAuthenticationNotEnabledException,
+            auth_service.disable_two_factor_authentication_for_person,
+            self.person_id,
+        )
+        self.assertEqual(events, [])
+
+        self.enable("totp")
+        auth_service.disable_two_factor_authentication_for_person(
+            self.person_id
+        )
+
+        self.assertEqual(
+            [event["person_id"] for event in events], [str(self.person_id)]
+        )
+
     def test_is_user_exempt_from_2fa(self):
         self.addCleanup(
             app.config.__setitem__,

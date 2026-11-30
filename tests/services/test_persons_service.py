@@ -19,7 +19,7 @@ from zou.app.services import (
     time_spents_service,
 )
 from zou.app.stores import auth_tokens_store
-from zou.app.utils import auth, fields
+from zou.app.utils import auth, events, fields
 
 
 class PersonReadTestCase(PersonsTestCase):
@@ -516,6 +516,37 @@ class PersonWriteTestCase(PersonsTestCase):
         with self.assertRaises(PersonNotFoundException):
             persons_service.get_person_by_email("john.doe@example.com")
         person = persons_service.get_person_by_email("john.doe2@example.com")
+
+    def test_update_person_announces_it_with_the_cache_cleared(self):
+        """
+        A client reads the person again on person:update, and Kitsu reads
+        the user on the authenticated route, from the person cache.
+        """
+        persons_service.get_person(self.person_id)
+        persons_service.get_person_raw_cached(self.person_id)
+        read = []
+
+        class Handler:
+            __name__ = "person_update_reader"
+
+            def handle_event(self, data=None):
+                person_id = data["person_id"]
+                read.append(
+                    (
+                        persons_service.get_person(person_id)["first_name"],
+                        persons_service.get_person_raw_cached(
+                            person_id
+                        ).first_name,
+                    )
+                )
+
+        events.unregister_all()
+        events.register("person:update", Handler.__name__, Handler())
+        persons_service.update_person(
+            self.person_id, {"first_name": "Updated"}
+        )
+
+        self.assertEqual(read, [("Updated", "Updated")])
 
     def test_update_person_expiration_date_in_past(self):
         self.assertRaises(
