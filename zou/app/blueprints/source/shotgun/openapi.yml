@@ -100,7 +100,7 @@ ImportRemoveShotgunAssetResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed asset, if found
+                description: ID of the asset found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON
@@ -147,7 +147,7 @@ ImportRemoveShotgunBaseResource_post:
                 type: string
                 format: uuid
                 example: a24a6ea4-ce75-4665-a070-57453082c250
-                description: ID of the removed instance, if found
+                description: ID of the instance found, removed or not
     400:
       description: The body is not JSON
     403:
@@ -192,7 +192,7 @@ ImportRemoveShotgunEpisodeResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed episode, if found
+                description: ID of the episode found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON
@@ -238,7 +238,7 @@ ImportRemoveShotgunNoteResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed note, if found
+                description: ID of the note found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON
@@ -285,7 +285,7 @@ ImportRemoveShotgunPersonResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed person, if found
+                description: ID of the person found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON
@@ -373,7 +373,7 @@ ImportRemoveShotgunProjectResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed project, if found
+                description: ID of the project found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON
@@ -419,7 +419,7 @@ ImportRemoveShotgunSceneResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed scene, if found
+                description: ID of the scene found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON
@@ -465,7 +465,7 @@ ImportRemoveShotgunSequenceResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed sequence, if found
+                description: ID of the sequence found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON
@@ -511,7 +511,7 @@ ImportRemoveShotgunShotResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed shot, if found
+                description: ID of the shot found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON
@@ -557,7 +557,7 @@ ImportRemoveShotgunStatusResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed task status, if found
+                description: ID of the task status found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON
@@ -603,7 +603,7 @@ ImportRemoveShotgunStepResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed step, if found
+                description: ID of the step found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON
@@ -616,8 +616,9 @@ ImportRemoveShotgunTaskResource_post:
   summary: Remove a Shotgun task
   description: Remove a task that was imported from Shotgun. Send the Shotgun
     identifier of the row in the body. If no row has this identifier, the
-    response is a success. A task with comments is kept, and the response
-    says the removal failed. You must be an administrator.
+    response is a success. A task that other data still uses, such as
+    comments, previews, or time spent, is kept, and the response says the
+    removal failed. You must be an administrator.
   tags:
     - Import
   requestBody:
@@ -650,7 +651,7 @@ ImportRemoveShotgunTaskResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed task, if found
+                description: ID of the task found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON
@@ -697,7 +698,7 @@ ImportRemoveShotgunVersionResource_post:
               removed_instance_id:
                 type: string
                 format: uuid
-                description: ID of the removed version, if found
+                description: ID of the version found, removed or not
                 example: a24a6ea4-ce75-4665-a070-57453082c250
     400:
       description: The body is not JSON

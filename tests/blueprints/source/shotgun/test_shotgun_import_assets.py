@@ -162,7 +162,8 @@ class ImportShotgunAssetTestCase(ShotgunTestCase):
     def test_remove_asset_with_working_files(self):
         """
         An asset someone has already published against is not deleted, it is
-        canceled, so the files keep something to hang from.
+        canceled, so the files keep something to hang from. It is announced
+        as updated: a deletion event would drop it from the open lists.
         """
         sg_asset = self.sg_asset()
         imported = self.import_an_asset_for_tasks(sg_asset)
@@ -170,12 +171,16 @@ class ImportShotgunAssetTestCase(ShotgunTestCase):
         self.generate_fixture_working_file()
 
         self.assertEqual(len(self.all_assets()), 3)
+        updates = self.capture_events("asset:update")
 
         self.remove_asset(sg_asset)
 
         self.assertEqual(len(self.all_assets()), 3)
         asset = self.get(f"data/assets/{imported['id']}", 200)
         self.assertTrue(asset["canceled"])
+        self.assertEqual(
+            [event["asset_id"] for event in updates], [imported["id"]]
+        )
 
     def test_remove_asset_with_comments(self):
         """
@@ -188,12 +193,16 @@ class ImportShotgunAssetTestCase(ShotgunTestCase):
         first_task_id = self.generate_fixture_task().id
         commented_task_id = self.generate_fixture_task(name="Second").id
         comment = self.generate_fixture_comment()
+        updates = self.capture_events("asset:update")
 
         response = self.remove_asset(sg_asset)
 
         self.assertTrue(response["success"])
         asset = self.get(f"data/assets/{imported['id']}")
         self.assertTrue(asset["canceled"])
+        self.assertEqual(
+            [event["asset_id"] for event in updates], [imported["id"]]
+        )
         self.get(f"data/tasks/{first_task_id}")
         self.get(f"data/tasks/{commented_task_id}")
         self.assertIsNotNone(Comment.get(comment["id"]))

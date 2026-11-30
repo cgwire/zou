@@ -144,7 +144,8 @@ class ImportRemoveShotgunAssetResource(ImportRemoveShotgunBaseResource):
             # remove_task refuses a commented task, so a removal of the
             # tasks one by one would stop there, after the first ones.
             if self.is_working_files_linked(tasks) or self.is_commented(tasks):
-                cascade_deletion_service.cancel_asset(asset["id"])
+                # An asset that still has tasks is only canceled.
+                cascade_deletion_service.remove_asset(asset["id"])
             else:
                 for task in tasks:
                     deletion_service.remove_task(task["id"])
