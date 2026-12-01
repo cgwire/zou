@@ -13,7 +13,6 @@ import datetime
 import logging
 import logging.handlers
 import os
-import sys
 import time
 
 import click
@@ -57,12 +56,9 @@ from zou.app.services import (
 )
 from zou.app.utils import date_helpers, events
 
+# The root logger, so the log file of the sync daemon also gets the logs
+# of sync_files_service. The command line sets its handler and its level.
 logger = logging.getLogger()
-logger.setLevel(os.environ.get("LOGLEVEL", "INFO").upper())
-console_handler = logging.StreamHandler(sys.stdout)
-formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-console_handler.setFormatter(formatter)
-logger.addHandler(console_handler)
 
 
 event_name_model_map = {
@@ -280,7 +276,9 @@ def set_logger(logs_dir):
         file_name, when="D"
     )
 
-    file_handler.setFormatter(formatter)
+    file_handler.setFormatter(
+        logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
+    )
     logger.addHandler(file_handler)
 
 
