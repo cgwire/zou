@@ -1,7 +1,9 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from zou.app import warn_about_overridden_settings
+import requests
+
+from zou.app import init_saml_client, warn_about_overridden_settings
 
 
 class OverriddenSettingsWarningTestCase(unittest.TestCase):
@@ -43,3 +45,23 @@ class OverriddenSettingsWarningTestCase(unittest.TestCase):
         ):
             warn_about_overridden_settings(app, config_object)
         app.logger.warning.assert_not_called()
+
+
+class SamlClientStartupTestCase(unittest.TestCase):
+    """
+    An IdP that does not answer must not stop the boot: the API, the
+    workers and the event stream all build the app.
+    """
+
+    def test_an_unreachable_idp_does_not_break_the_boot(self):
+        app = MagicMock()
+        app.extensions = {}
+        config_object = MagicMock()
+        config_object.SAML_METADATA_URL = "https://idp.example.com/metadata"
+        with patch(
+            "zou.app.utils.saml.requests.get",
+            side_effect=requests.ConnectionError("idp is down"),
+        ):
+            init_saml_client(app, config_object)
+        self.assertNotIn("saml_client", app.extensions)
+        app.logger.exception.assert_called_once()

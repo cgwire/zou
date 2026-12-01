@@ -361,9 +361,7 @@ def create_app(config_object=config, with_plugins=True):
         )
 
     if config_object.SAML_ENABLED:
-        app.extensions["saml_client"] = saml_client_for(
-            config_object.SAML_METADATA_URL
-        )
+        init_saml_client(app, config_object)
 
     if config_object.OIDC_ENABLED:
         app.extensions["oidc_client"] = oidc_client_for(app)
@@ -381,6 +379,20 @@ def create_app(config_object=config, with_plugins=True):
     warn_about_overridden_settings(app, config_object)
 
     return app
+
+
+def init_saml_client(app, config_object):
+    """
+    Build the SAML client from the IdP metadata. If the IdP does not
+    answer, log the error and leave the client unset: the SAML routes
+    build it at the next login.
+    """
+    try:
+        app.extensions["saml_client"] = saml_client_for(
+            config_object.SAML_METADATA_URL
+        )
+    except Exception:
+        app.logger.exception("The SAML client could not be built")
 
 
 def warn_about_overridden_settings(app, config_object):
