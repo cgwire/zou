@@ -138,6 +138,33 @@ class VerifyProjectSyncTestCase(ApiDBTestCase):
             ["Budget", "0", "0", "+0", "NOT", "SYNCED"],
         )
 
+    def test_an_unsynced_table_holding_data_is_flagged(self):
+        """
+        Without the flag the operator reads a complete transfer while the
+        source still holds rows that the sync never copies.
+        """
+        output = io.StringIO()
+        with mock.patch.object(
+            sync_verify_service.gazu.project,
+            "get_project_by_name",
+            return_value={
+                "id": str(self.project.id),
+                "name": self.project.name,
+            },
+        ), mock.patch.object(
+            sync_verify_service.gazu.client,
+            "fetch_all",
+            side_effect=lambda path, **kwargs: (
+                [{"id": "budget"}] if path.endswith("/budgets") else []
+            ),
+        ), redirect_stdout(
+            output
+        ):
+            sync_verify_service.verify_project_sync(self.project.name)
+        self.assertIn(
+            "1 non-synced model(s) hold data on source", output.getvalue()
+        )
+
     def test_a_production_missing_locally_is_reported(self):
         report = self.verify(
             project_name="Elsewhere", remote_id=str(uuid.uuid4())
