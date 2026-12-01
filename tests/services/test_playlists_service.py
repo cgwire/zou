@@ -2,6 +2,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from unittest.mock import patch
 
+from sqlalchemy import event
+
 from tests.base import ApiDBTestCase
 from zou.app import db
 from zou.app.exceptions import (
@@ -304,6 +306,35 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
                 ("S02", "SH020"),
             ],
         )
+
+    def test_generate_temp_playlist_query_count_does_not_grow(self):
+        # A large selection must not run queries or cache reads per task.
+        self.generate_fixture_preview_files()
+        task_ids = [self.task.id] + [
+            self.generate_fixture_shot_task(
+                "Master", shot_id=self.generate_fixture_shot(name).id
+            ).id
+            for name in ["SH020", "SH030", "SH040"]
+        ]
+
+        def count_queries(task_ids):
+            statements = []
+
+            def collect(conn, cursor, statement, *args, **kwargs):
+                statements.append(statement)
+
+            engine = db.session.get_bind()
+            event.listen(engine, "before_cursor_execute", collect)
+            try:
+                entities = playlists_service.generate_temp_playlist(task_ids)
+            finally:
+                event.remove(engine, "before_cursor_execute", collect)
+            self.assertEqual(len(entities), len(task_ids))
+            return len(statements)
+
+        # The first build also fills the cache of the shared lookups.
+        one_task = count_queries(task_ids[:1])
+        self.assertLessEqual(count_queries(task_ids), one_task)
 
     def test_get_playlist_task_id_for_entity(self):
         """
