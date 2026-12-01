@@ -543,6 +543,8 @@ if os.getenv("ADMIN_TOKEN"):
         """
         import requests
 
+        from zou.app import config
+
         ENV_VAR_MAP = {
             "user_limit": "USER_LIMIT",
             "default_timezone": "DEFAULT_TIMEZONE",
@@ -593,7 +595,9 @@ if os.getenv("ADMIN_TOKEN"):
         has_error = False
         for key, values in data.items():
             env_var = ENV_VAR_MAP.get(key, "")
-            env_cli = os.getenv(env_var, "")
+            # An unset variable means the config default, which is what
+            # the API pushed to Redis.
+            env_cli = os.getenv(env_var, str(getattr(config, env_var, "")))
             redis_val = values.get("redis")
             redis_str = str(redis_val) if redis_val is not None else "∅"
             env_api = str(values.get("env", ""))
