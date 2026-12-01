@@ -1,7 +1,7 @@
 """Add schedule segments
 
 Revision ID: a70fd7b4e2e1
-Revises: e74cbce89021
+Revises: c4a7e19d2b63
 Create Date: 2026-08-14 15:42:39.367915
 
 """
@@ -13,7 +13,7 @@ import uuid
 
 # revision identifiers, used by Alembic.
 revision = "a70fd7b4e2e1"
-down_revision = "e74cbce89021"
+down_revision = "c4a7e19d2b63"
 branch_labels = None
 depends_on = None
 
