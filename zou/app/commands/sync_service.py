@@ -759,20 +759,14 @@ def sync_project_entries(project, model_name, model):
         path = f"projects/{project['id']}/{model_name}"
         results = gazu.client.fetch_all(path)
         instances += results
-        try:
-            model.create_from_import_list(instances)
-        except sqlalchemy.exc.IntegrityError:
-            logger.error("An error occured", exc_info=1)
+        model.create_from_import_list(instances)
 
     elif model_name == "news":
         while init or result_length > 0:
             path = f'projects/{project["id"]}/{model_name}?page={page}'
             results = gazu.client.fetch_all(path)["data"]
             instances += results
-            try:
-                model.create_from_import_list(results)
-            except sqlalchemy.exc.IntegrityError:
-                logger.error("An error occured", exc_info=1)
+            model.create_from_import_list(results)
             result_length = len(results)
             page += 1
             init = False
@@ -784,10 +778,7 @@ def sync_project_entries(project, model_name, model):
                 path = f'projects/{project["id"]}/playlists/all?page={page}'
             results = gazu.client.fetch_all(path)
             instances += results["data"]
-            try:
-                model.create_from_import_list(results["data"])
-            except sqlalchemy.exc.IntegrityError:
-                logger.error("An error occured", exc_info=1)
+            model.create_from_import_list(results["data"])
             page += 1
             init = False
     logger.info(f"    {len(instances)} {model_name} synced.")
