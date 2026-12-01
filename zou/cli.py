@@ -439,6 +439,7 @@ def change_password(email, password):
     """
     Change the password of given user.
     """
+    from zou.app.exceptions import PersonNotFoundException
     from zou.app.services import persons_service
     from zou.app.utils import auth
 
@@ -450,6 +451,9 @@ def change_password(email, password):
             print(f"Password changed for {email}")
         except auth.PasswordTooShortException:
             print("The password is too short.")
+            sys.exit(1)
+        except PersonNotFoundException:
+            print(f"Email ({email}) not listed in database.")
             sys.exit(1)
 
 

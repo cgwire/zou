@@ -130,6 +130,21 @@ class DisableTwoFactorAuthenticationCommandTestCase(ApiDBTestCase):
         self.assertIn("can't be disabled", result.output)
 
 
+class ChangePasswordCommandTestCase(ApiDBTestCase):
+    def test_change_password_person_not_found(self):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "change-password",
+                "nonexistent@example.com",
+                "--password",
+                "mysecretpwd",
+            ],
+        )
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("not listed in database", result.output)
+
+
 class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):
     def setUp(self):
         super().setUp()
