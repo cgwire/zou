@@ -2,8 +2,14 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import requests
+from meilisearch.errors import MeilisearchApiError
 
-from zou.app import init_saml_client, warn_about_overridden_settings
+from zou.app import (
+    app as zou_app,
+    indexer_key_error,
+    init_saml_client,
+    warn_about_overridden_settings,
+)
 
 
 class OverriddenSettingsWarningTestCase(unittest.TestCase):
@@ -65,3 +71,19 @@ class SamlClientStartupTestCase(unittest.TestCase):
             init_saml_client(app, config_object)
         self.assertNotIn("saml_client", app.extensions)
         app.logger.exception.assert_called_once()
+
+
+class IndexerErrorHandlerTestCase(unittest.TestCase):
+    """
+    An indexer error that is not a rejected key must still give a logged
+    JSON 500, not escape the handler.
+    """
+
+    def test_any_other_indexer_error_is_a_json_500(self):
+        response = MagicMock(status_code=404)
+        response.text = '{"code": "index_not_found", "message": "No index"}'
+        error = MeilisearchApiError("No index", response)
+        with zou_app.test_request_context("/"):
+            body, status = indexer_key_error(error)
+        self.assertEqual(status, 500)
+        self.assertTrue(body.json["error"])

@@ -148,8 +148,7 @@ def indexer_key_error(error):
     if error.code == "invalid_api_key":
         current_app.logger.error("The indexer key is rejected")
         return jsonify(error=True, message="The indexer key is rejected"), 500
-    else:
-        raise error
+    return server_error(error)
 
 
 def two_factor_auth_required(error):
