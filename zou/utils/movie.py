@@ -534,7 +534,8 @@ def build_playlist_movie(
     """
     Build a single movie file from a playlist. Each movie without a
     soundtrack gets a silent one first, in place. Then concat joins the
-    movies. Returns a dict with a success flag and a message.
+    movies. fps is not used: the movies keep their own frame rate.
+    Returns a dict with a success flag and a message.
     """
     in_files = []
     result = {"message": "", "success": False}
@@ -553,7 +554,7 @@ def build_playlist_movie(
                     return result
             in_files.append(tmp_file_path)
 
-        concat_result = concat(in_files, movie_file_path, width, height, fps)
+        concat_result = concat(in_files, movie_file_path, width, height)
         if concat_result.get("message"):
             result["message"] += concat_result.get("message")
         result["success"] = concat_result.get("success", True)
@@ -561,12 +562,13 @@ def build_playlist_movie(
     return result
 
 
-def concat_demuxer(in_files, output_path, *args):
+def concat_demuxer(in_files, output_path, width, height):
     """
     Concatenate media files with exactly the same codec and codec
     parameters. Different container formats can be used and it can be used
-    with any container formats. Returns the run_ffmpeg dict, or a failure
-    dict when the stream layouts of the files do not match.
+    with any container formats. The streams are copied, so width and
+    height are not used. Returns the run_ffmpeg dict, or a failure dict
+    when the stream layouts of the files do not match.
     """
 
     first_layout = None
@@ -645,7 +647,7 @@ def concat_demuxer(in_files, output_path, *args):
         return run_ffmpeg(stream, "-xerror")
 
 
-def concat_filter(in_files, output_path, width, height, *args):
+def concat_filter(in_files, output_path, width, height):
     """
     Concatenate media files with different codecs or different codec
     properties. Each video is scaled to width x height without keeping its
