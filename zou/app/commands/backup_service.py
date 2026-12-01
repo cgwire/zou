@@ -91,11 +91,7 @@ def upload_entity_thumbnail(entity):
     """
     Upload thumbnail file for given entity to object storage.
     """
-    local = LocalBackend(
-        "local", {"root": os.path.join(preview_folder, "pictures")}
-    )
-
-    file_path = local.path("thumbnails-" + str(entity.id))
+    file_path = local_picture.path("thumbnails-" + str(entity.id))
     if entity.has_avatar:
         file_store.add_picture("thumbnails", str(entity.id), file_path)
         logger.info(f"{file_path} uploaded")
@@ -107,16 +103,6 @@ def upload_preview(preview_file):
     thumbnails) that exist locally and are not in the object storage yet.
     """
     logger.info(f"upload preview {preview_file.id} ({preview_file.extension})")
-
-    local_picture = LocalBackend(
-        "local", {"root": os.path.join(preview_folder, "pictures")}
-    )
-    local_movie = LocalBackend(
-        "local", {"root": os.path.join(preview_folder, "movies")}
-    )
-    local_file = LocalBackend(
-        "local", {"root": os.path.join(preview_folder, "files")}
-    )
 
     is_movie = preview_file.extension == "mp4"
     is_picture = preview_file.extension == "png"
