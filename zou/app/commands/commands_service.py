@@ -667,12 +667,12 @@ def remove_old_data(days_old=90):
     ``days_old`` days.
     """
     with app.app_context():
-        print(f"Start removing non critical data older than {days_old}.")
+        print(f"Start removing non critical data older than {days_old} days.")
         print("Removing old events...")
         deletion_service.remove_old_events(days_old)
         print("Removing old login logs...")
         deletion_service.remove_old_login_logs(days_old)
-        print("Removing old notitfications...")
+        print("Removing old notifications...")
         deletion_service.remove_old_notifications(days_old)
         print("Old data removed.")
 
