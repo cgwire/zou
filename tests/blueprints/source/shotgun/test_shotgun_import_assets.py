@@ -1,5 +1,6 @@
 # -*- coding: UTF-8 -*-
 from tests.blueprints.source.shotgun.base import ShotgunTestCase
+from zou.app.models.comment import Comment
 from zou.app.models.entity import Entity
 from zou.app.models.project import Project
 from zou.app.models.task import Task
@@ -137,15 +138,12 @@ class ImportShotgunAssetTestCase(ShotgunTestCase):
         self.assertIsNone(Task.get(task_id))
         self.assertEqual(len(self.all_assets()), 2)
 
-    def test_remove_asset_with_working_files(self):
+    def import_an_asset_for_tasks(self, sg_asset):
         """
-        An asset someone has already published against is not deleted, it is
-        canceled, so the files keep something to hang from.
+        Import the asset and make it self.asset, ready for tasks.
         """
         self.load_fixture("projects")
         self.load_fixture("assets")
-        sg_asset = self.sg_asset()
-
         imported = self.import_assets(sg_asset)[0]
         # generate_fixture_task() hangs the task off self.asset, so the
         # imported asset has to become it before the fixtures run.
@@ -159,13 +157,52 @@ class ImportShotgunAssetTestCase(ShotgunTestCase):
         self.generate_fixture_department()
         self.generate_fixture_task_type()
         self.generate_fixture_task_status()
+        return imported
+
+    def test_remove_asset_with_working_files(self):
+        """
+        An asset someone has already published against is not deleted, it is
+        canceled, so the files keep something to hang from. It is announced
+        as updated: a deletion event would drop it from the open lists.
+        """
+        sg_asset = self.sg_asset()
+        imported = self.import_an_asset_for_tasks(sg_asset)
         self.generate_fixture_task()
         self.generate_fixture_working_file()
 
         self.assertEqual(len(self.all_assets()), 3)
+        updates = self.capture_events("asset:update")
 
         self.remove_asset(sg_asset)
 
         self.assertEqual(len(self.all_assets()), 3)
         asset = self.get(f"data/assets/{imported['id']}", 200)
         self.assertTrue(asset["canceled"])
+        self.assertEqual(
+            [event["asset_id"] for event in updates], [imported["id"]]
+        )
+
+    def test_remove_asset_with_comments(self):
+        """
+        An asset whose tasks carry comments is canceled too, with all its
+        tasks: removing the tasks one by one stopped at the commented one,
+        and left the asset with only part of its tasks.
+        """
+        sg_asset = self.sg_asset()
+        imported = self.import_an_asset_for_tasks(sg_asset)
+        first_task_id = self.generate_fixture_task().id
+        commented_task_id = self.generate_fixture_task(name="Second").id
+        comment = self.generate_fixture_comment()
+        updates = self.capture_events("asset:update")
+
+        response = self.remove_asset(sg_asset)
+
+        self.assertTrue(response["success"])
+        asset = self.get(f"data/assets/{imported['id']}")
+        self.assertTrue(asset["canceled"])
+        self.assertEqual(
+            [event["asset_id"] for event in updates], [imported["id"]]
+        )
+        self.get(f"data/tasks/{first_task_id}")
+        self.get(f"data/tasks/{commented_task_id}")
+        self.assertIsNotNone(Comment.get(comment["id"]))

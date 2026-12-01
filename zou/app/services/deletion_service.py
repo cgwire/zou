@@ -14,6 +14,7 @@ import logging
 
 from zou.app.exceptions import (
     CommentNotFoundException,
+    ModelWithRelationsDeletionException,
     PreviewBackgroundFileNotFoundException,
     PreviewFileNotFoundException,
 )
@@ -52,6 +53,11 @@ logger = logging.getLogger(__name__)
 # The previews that have a thumbnail. The service stores pictures as png
 # and movies as mp4. The other files keep their own extension.
 THUMBNAIL_EXTENSIONS = ("png", "mp4")
+
+TASK_WITH_RELATIONS_MESSAGE = (
+    "The task has comments, files, or other related data. "
+    "Pass force=true to delete them with the task."
+)
 
 
 def _remove_older_than(model, date_column, days_old):
@@ -134,7 +140,9 @@ def remove_comment(comment_id):
 def remove_task(task_id, force=False, restore_main=True):
     """
     Remove the given task. If the task has related comments and files, force
-    the deletion. This deletes all of them.
+    the deletion. This deletes all of them. Without force, a task with
+    comments raises ModelWithRelationsDeletionException, and the foreign
+    keys refuse the other related rows.
 
     If an entity showed a preview of the task, the entity gets the newest
     main preview of its other tasks (see _restore_entity_main_preview). The
@@ -146,6 +154,11 @@ def remove_task(task_id, force=False, restore_main=True):
     task = Task.get(task_id)
     if task is None:
         return None
+    # A comment points to its task without a foreign key. Without this
+    # check, a task with comments and no other related row goes, and its
+    # comments stay.
+    if not force and Comment.query.filter_by(object_id=task_id).first():
+        raise ModelWithRelationsDeletionException(TASK_WITH_RELATIONS_MESSAGE)
     project_id = str(task.project_id)
     if force:
         working_files = WorkingFile.query.filter_by(task_id=task_id)

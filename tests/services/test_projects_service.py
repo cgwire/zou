@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 
 from tests.base import ApiDBTestCase
 from zou.app import db
@@ -494,6 +494,41 @@ class ProjectServiceTestCase(ApiDBTestCase):
         )
 
         self.assertEqual([person.id for person in team], [here.id])
+
+
+class TeamRemovalRaceTestCase(ApiDBTestCase):
+    def setUp(self):
+        # The commit of spare_fixtures_from_rollbacks() stands for the other
+        # request: it must leave the team this request read loaded, as it is
+        # in the request that loses.
+        super().setUp(expire_on_commit=False)
+        self.generate_fixture_project()
+        self.generate_fixture_person()
+
+    def test_remove_team_member_swallows_concurrent_delete(self):
+        project_id = str(self.project.id)
+        person_id = str(self.person.id)
+        projects_service.add_team_member(project_id, person_id)
+        project = projects_service.get_project_raw(project_id)
+        self.assertEqual(len(project.team), 1)
+
+        # Another request removes the same member once this one has read
+        # the team, so the save deletes no row and raises StaleDataError.
+        db.session.execute(
+            text(
+                "DELETE FROM project_person_link "
+                "WHERE project_id = :project_id AND person_id = :person_id"
+            ),
+            {"project_id": project_id, "person_id": person_id},
+        )
+        # Only after the delete, unlike the usual call first: run inside the
+        # savepoint, the delete would roll back with the failed save.
+        self.spare_fixtures_from_rollbacks()
+
+        result = projects_service.remove_team_member(project_id, person_id)
+
+        self.assertEqual(result["id"], project_id)
+        self.assertEqual(projects_service.get_team_person_ids(project_id), [])
 
 
 class MovieBitrateTestCase(ApiDBTestCase):
