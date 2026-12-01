@@ -473,7 +473,6 @@ def add_empty_soundtrack(file_path, try_count=1):
         # copy cut with -ss would drop the first keyframe of a movie with
         # B-frames, and every frame up to the next one.
         shutil.copyfile(tmp_file_path, file_path)
-        os.remove(tmp_file_path)
     else:
         logger.error(f"Err in soundtrack: {err}")
         logger.error(f"Err code: {sp.returncode}")
@@ -505,10 +504,15 @@ def add_empty_soundtrack(file_path, try_count=1):
                     e,
                     "Try to convert video after first add_empty_soundtrack fail",
                 )
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(tmp_file_path)
                 raise (e)
             shutil.copyfile(tmp_file_path, file_path)
             return add_empty_soundtrack(file_path, try_count=2)
 
+    # A failed run can leave a partial output behind.
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(tmp_file_path)
     return sp.returncode, out, err
 
 

@@ -1,5 +1,6 @@
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -156,6 +157,31 @@ class MovieTestCase(unittest.TestCase):
         self.assertEqual(ret, 0)
         self.assertTrue(movie.has_soundtrack(webm_path))
         self.assertEqual(movie.get_movie_size(webm_path), (322, 242))
+
+    def test_failed_soundtrack_leaves_no_temporary_file(self):
+        # Both soundtrack runs fail after a partial write.
+        popen = subprocess.Popen
+
+        def failing_soundtrack_run(args, **kwargs):
+            if "anullsrc" not in args:
+                return popen(args, **kwargs)
+            Path(args[-1]).write_bytes(b"partial")
+            return SimpleNamespace(
+                returncode=1, communicate=lambda: (b"", b"failure")
+            )
+
+        with patch.object(
+            movie.subprocess, "Popen", side_effect=failing_soundtrack_run
+        ):
+            ret, _, err = movie.add_empty_soundtrack(self.video_only_path)
+
+        self.assertEqual(ret, 1)
+        self.assertTrue(err)
+        self.assertFalse(
+            os.path.exists(
+                movie.get_empty_soundtrack_path(self.video_only_path)
+            )
+        )
 
     def test_soundtrack_keeps_every_frame_of_a_movie_with_b_frames(self):
         # cgwire/zou#1310: the duration of an upload can change by a
