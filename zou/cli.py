@@ -713,7 +713,7 @@ def sync_verify(source, project):
     default=False,
     help=(
         "Let the target emit events for every imported row "
-        "(api_event + Redis publish). Off by default — bulk imports "
+        "(api_event + Redis publish). Off by default: bulk imports "
         "don't need a live event storm on the target."
     ),
 )
@@ -1012,8 +1012,20 @@ def search_asset(query):
 @click.option(
     "--only-missing-tiles", is_flag=True, default=False, show_default=True
 )
-@click.option("--force", is_flag=True, default=False, show_default=True)
-@click.option("--limit", type=int, default=None, show_default=True)
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    show_default=True,
+    help="Used only with --only-missing-tiles.",
+)
+@click.option(
+    "--limit",
+    type=int,
+    default=None,
+    show_default=True,
+    help="Used only with --only-missing-tiles.",
+)
 @click.option("--progress", is_flag=True, default=False, show_default=True)
 def generate_preview_extra(
     project,
