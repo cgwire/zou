@@ -279,8 +279,8 @@ def verify_project_sync(project_name, direction="pull"):
         if direction == "pull":
             print(
                 f"{diffs} synced model(s) show a row-count delta — likely due "
-                "to IntegrityError batches caught silently by sync_entries. "
-                "Re-run with LOGLEVEL=DEBUG and grep for 'An error occured'."
+                "to IntegrityError rows skipped by the import. Grep the "
+                "sync-full logs for 'Failed to import'."
             )
         else:
             print(
