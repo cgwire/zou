@@ -43,6 +43,9 @@ def main():
     storage = get_storage(config, "movies")
 
     with tempfile.TemporaryDirectory() as tmpdir:
+        # The encoders write the movies, thumbnails and tile to the system
+        # temporary folder: point it to this job folder, removed at exit.
+        tempfile.tempdir = tmpdir
         preview_file_id = config["preview_file_id"]
         file_path = _fetch_movie_file(storage, tmpdir, preview_file_id)
         if config.get("skip_normalization", False):
