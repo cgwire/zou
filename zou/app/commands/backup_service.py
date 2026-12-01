@@ -134,7 +134,7 @@ def upload_preview(preview_file):
     prefix = "previews"
     if os.path.exists(file_path) and not exists_func(prefix, preview_file_id):
         ul_func(prefix, preview_file_id, file_path)
-    logger.info(f"{file_path} uploaded")
+        logger.info(f"{file_path} uploaded")
 
 
 def upload_entity_thumbnails_to_storage(days=None):
