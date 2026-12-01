@@ -1,15 +1,23 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
+import jwt as pyjwt
 import requests
+from flask_jwt_extended import create_access_token, decode_token
+from flask_jwt_extended.config import config as jwt_config
 from meilisearch.errors import MeilisearchApiError
 
+from tests.base import ApiDBTestCase
 from zou.app import (
     app as zou_app,
+    config,
     indexer_key_error,
     init_saml_client,
+    server_error,
     warn_about_overridden_settings,
 )
+from zou.app.models.person import Person
+from zou.app.services import persons_service
 
 
 class OverriddenSettingsWarningTestCase(unittest.TestCase):
@@ -87,3 +95,68 @@ class IndexerErrorHandlerTestCase(unittest.TestCase):
             body, status = indexer_key_error(error)
         self.assertEqual(status, 500)
         self.assertTrue(body.json["error"])
+
+
+class ServerErrorTestCase(unittest.TestCase):
+    def test_a_production_500_hides_the_exception(self):
+        """
+        The message of an unhandled error can carry SQL or paths: outside
+        DEBUG, only the log gets it.
+        """
+        with patch.object(config, "DEBUG", False):
+            with zou_app.test_request_context("/"):
+                try:
+                    raise ValueError("SELECT password FROM person")
+                except ValueError as error:
+                    body, status = server_error(error)
+        self.assertEqual(status, 500)
+        self.assertNotIn("stacktrace", body.json)
+        self.assertNotIn("password", body.get_data(as_text=True))
+
+
+class JwtCallbacksTestCase(ApiDBTestCase):
+    """
+    The blocklist check of configure_auth, through a real request.
+    """
+
+    def is_accepted(self, token):
+        # A fresh client: the login of setUp leaves cookies, and the
+        # cookies come before the header.
+        response = self.flask_app.test_client().get(
+            "auth/authenticated",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertIn(response.status_code, (200, 401))
+        return response.status_code == 200
+
+    def test_a_replaced_bot_token_is_refused(self):
+        bot = Person.create(
+            first_name="Dev",
+            last_name="Agent",
+            email="dev.agent@example.com",
+            is_bot=True,
+        )
+        old_token = persons_service.create_access_token_for_raw_person(bot)
+        new_token = persons_service.create_access_token_for_raw_person(bot)
+        self.assertTrue(self.is_accepted(new_token))
+        self.assertFalse(self.is_accepted(old_token))
+
+    def test_a_token_without_jti_is_refused(self):
+        claims = decode_token(
+            create_access_token(
+                identity=self.user["id"],
+                additional_claims={"identity_type": "person"},
+            )
+        )
+        del claims["jti"]
+        token = pyjwt.encode(
+            claims, jwt_config.encode_key, algorithm=jwt_config.algorithm
+        )
+        self.assertFalse(self.is_accepted(token))
+
+    def test_a_token_of_an_unknown_identity_type_is_refused(self):
+        token = create_access_token(
+            identity=self.user["id"],
+            additional_claims={"identity_type": "robot"},
+        )
+        self.assertFalse(self.is_accepted(token))
