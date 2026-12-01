@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -445,3 +445,16 @@ class IndexerClientTestCase(unittest.TestCase):
         with patch.dict(config.INDEXER, {"timeout": 5000}):
             client = indexing.init_client()
         self.assertEqual(client.config.timeout, 5)
+
+    def test_a_search_keeps_to_the_given_projects(self):
+        """
+        The project filter is what keeps the hits of the other projects
+        away from the user: it goes with the query to Meilisearch.
+        """
+        index = MagicMock()
+        index.search.return_value = {"hits": []}
+        indexing.search(index, "rabbit", ["project-a", "project-b"])
+        self.assertEqual(
+            index.search.call_args.args[1].get("filter"),
+            "project_id IN [project-a,project-b]",
+        )
