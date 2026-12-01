@@ -16,7 +16,8 @@ def init_client():
     return meilisearch.Client(
         f"{protocol}://{host}:{port}",
         config.INDEXER["key"],
-        timeout=config.INDEXER["timeout"],
+        # INDEXER["timeout"] is in ms, requests reads seconds.
+        timeout=config.INDEXER["timeout"] / 1000,
     )
 
 

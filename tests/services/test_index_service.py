@@ -1,9 +1,12 @@
+import unittest
 from unittest.mock import patch
 
 import pytest
 
 from tests.base import ApiDBTestCase, indexer_is_up
 from tests.services.cases import AssetsTestCase, PersonsTestCase, ShotsTestCase
+from zou.app import config
+from zou.app.indexer import indexing
 from zou.app.models.entity import Entity
 from zou.app.models.person import Person
 from zou.app.services import (
@@ -435,3 +438,10 @@ class SearchPersonsSerializationTestCase(ApiDBTestCase):
             person = self.search(minimal=minimal)
             self.assertNotIn("totp_secret", person)
             self.assertNotIn("password", person)
+
+
+class IndexerClientTestCase(unittest.TestCase):
+    def test_client_timeout_is_in_seconds(self):
+        with patch.dict(config.INDEXER, {"timeout": 5000}):
+            client = indexing.init_client()
+        self.assertEqual(client.config.timeout, 5)
