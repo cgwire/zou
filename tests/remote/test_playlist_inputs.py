@@ -155,6 +155,16 @@ class PlaylistMainTestCase(unittest.TestCase):
             (320, 180),
         )
 
+    def test_a_preview_listed_twice_is_built(self):
+        # The concat filter refuses the same input path twice.
+        code, storage = self.run_main(
+            self.make_config(["a", "a"], full="true"),
+            self.fixture_sources("a"),
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(list(storage.written), ["playlists-job"])
+
     def test_a_failed_build_exits_1_and_uploads_nothing(self):
         # libx264 refuses an odd width, so the concat filter fails.
         code, storage = self.run_main(

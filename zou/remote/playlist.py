@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 import base64
 import os
+import shutil
 import sys
 import tempfile
 import zlib
@@ -75,12 +76,22 @@ def _fetch_input(storage, outdir, input_id):
 def _fetch_inputs(storage, outdir, preview_file_ids):
     """
     Get the inputs from the object storage. Return a list of
-    (local path, file name) tuples.
+    (local path, file name) tuples. A preview that appears several times
+    gets a copy for each extra position: the concat filter refuses the
+    same input path twice.
     """
-    return [
-        _fetch_input(storage, outdir, input_id)
-        for input_id in preview_file_ids
-    ]
+    inputs = []
+    seen_paths = set()
+    for index, input_id in enumerate(preview_file_ids):
+        path, filename = _fetch_input(storage, outdir, input_id)
+        if path in seen_paths:
+            filename = f"{index}-{filename}"
+            copy_path = os.path.join(outdir, filename)
+            shutil.copyfile(path, copy_path)
+            path = copy_path
+        seen_paths.add(path)
+        inputs.append((path, filename))
+    return inputs
 
 
 def _run_build_playlist(input_paths, output_movie_path, enc_params, full):
