@@ -3,8 +3,8 @@ Realtime event stream (WebSocket) server.
 
 This process fans out Zou events and hosts the collaborative "preview
 rooms". SocketIO message delivery is shared across processes through the
-Redis message_queue, BUT the state below (socket_tokens, rooms_data,
-user_rooms, server_stats) lives in this process's memory.
+Redis message_queue, BUT the state below (socket_tokens, socket_users,
+rooms_data, user_rooms) lives in this process's memory.
 
 The API publishes its events to the whole /events namespace: each
 connected socket gets each event. If Redis is not available, the API
@@ -53,7 +53,6 @@ app = create_app()
 
 from zou.app.services.permissions_service import check_playlist_room_access
 
-server_stats = {"nb_connections": 0}
 # The access token of the connections that sent it in the socket.io auth
 # payload, by socket id. The other connections use the handshake request.
 socket_tokens = {}
@@ -214,7 +213,7 @@ def index():
 
 @app.route("/stats", methods=["GET"])
 def stats():
-    return jsonify(server_stats)
+    return jsonify({"nb_connections": len(socket_users)})
 
 
 def _set_connection_identity(token):
@@ -282,7 +281,6 @@ def connected(auth):
         app.logger.info(f"New websocket client refused: {message}")
         raise ConnectionRefusedError(message)
     socket_users[request.sid] = _connection_identity()
-    server_stats["nb_connections"] += 1
     app.logger.info("New websocket client connected")
 
 
@@ -298,21 +296,14 @@ def disconnected(_):
         _leave_room(room_id, user_id)
     socket_tokens.pop(request.sid, None)
     app.logger.info("Websocket client disconnected")
-    server_stats["nb_connections"] -= 1
-    if server_stats["nb_connections"] < 0:
-        server_stats["nb_connections"] = 0
 
 
 @socketio.on_error("/events")
 def on_error(error):
     """
-    Log the error of a socket handler and decrease the connection count.
-    The count decreases for an error in any handler of the namespace, not
-    only in the connect handler.
+    Log the error of a socket handler. The connection count does not
+    change: the connection stays open.
     """
-    server_stats["nb_connections"] -= 1
-    if server_stats["nb_connections"] < 0:
-        server_stats["nb_connections"] = 0
     app.logger.error(error)
 
 

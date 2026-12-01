@@ -154,3 +154,26 @@ class EventStreamAuthTestCase(unittest.TestCase):
             )
         self.assertNotIn("_authenticate", called_names(disconnect))
         self.assertNotIn("_connection_identity", called_names(disconnect))
+
+    def test_the_connection_count_is_the_accepted_connections(self):
+        """
+        An error in a handler does not end the connection: the count comes
+        from the accepted connections, kept from connect to disconnect.
+        """
+        self.assertIn(
+            "socket_users",
+            {
+                n.id
+                for n in ast.walk(function_node("stats"))
+                if isinstance(n, ast.Name)
+            },
+        )
+        self.assertLessEqual(
+            {
+                n.id
+                for statement in function_node("on_error").body
+                for n in ast.walk(statement)
+                if isinstance(n, ast.Name)
+            },
+            {"app", "error"},
+        )
