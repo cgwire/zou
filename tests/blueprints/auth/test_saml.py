@@ -38,6 +38,8 @@ class SamlRoutesTestCase(ApiDBTestCase):
         self._saml_enabled = config.SAML_ENABLED
         self._subject_attribute = config.SAML_SUBJECT_ATTRIBUTE
         self._protected_accounts = config.PROTECTED_ACCOUNTS
+        self._enforce_2fa = config.ENFORCE_2FA
+        self._skip_2fa = config.SAML_SKIP_2FA
         config.SAML_ENABLED = True
         self.flask_app.extensions["saml_client"] = mock.MagicMock()
 
@@ -45,6 +47,8 @@ class SamlRoutesTestCase(ApiDBTestCase):
         config.SAML_ENABLED = self._saml_enabled
         config.SAML_SUBJECT_ATTRIBUTE = self._subject_attribute
         config.PROTECTED_ACCOUNTS = self._protected_accounts
+        config.ENFORCE_2FA = self._enforce_2fa
+        config.SAML_SKIP_2FA = self._skip_2fa
         super().tearDown()
 
     def _post_sso(self, email, ava, issuer=IDP):
@@ -102,6 +106,21 @@ class SamlRoutesTestCase(ApiDBTestCase):
         # country is normalized to its canonical uppercase form.
         self.assertEqual(person["country"], "FR")
         self.assertIn("access_token_cookie", response.headers["Set-Cookie"])
+
+    def test_sso_provisions_new_user_without_names(self):
+        self._post_sso("nameless@example.com", {"country": ["fr"]})
+        person = persons_service.get_person_by_email("nameless@example.com")
+        self.assertEqual(person["first_name"], "")
+        self.assertEqual(person["last_name"], "")
+
+    def test_sso_provisions_new_user_without_names_through_the_subject(
+        self,
+    ):
+        config.SAML_SUBJECT_ATTRIBUTE = "uid"
+        person_id = self._sign_in("nameless@example.com", {"uid": ["nobody"]})
+        self.assertIsNotNone(person_id)
+        person = persons_service.get_person(person_id)
+        self.assertEqual(person["first_name"], "")
 
     def test_sso_updates_existing_user(self):
         self.generate_fixture_person(
@@ -334,3 +353,21 @@ class SamlRoutesTestCase(ApiDBTestCase):
             person_id,
         )
         self.assertIsNone(Person.get(person_id).saml_subject)
+
+    def test_an_inactive_person_gets_no_session(self):
+        self.generate_fixture_person(email="inactive@example.com")
+        self.person.update({"active": False})
+        persons_service.clear_person_cache()
+        self.assertIsNone(self._sign_in("inactive@example.com", JANE))
+
+    def test_enforced_2fa_restricts_the_session(self):
+        config.ENFORCE_2FA = True
+        config.SAML_SKIP_2FA = False
+        with mock.patch.object(
+            auth_service,
+            "create_auth_tokens",
+            wraps=auth_service.create_auth_tokens,
+        ) as create_tokens:
+            self._post_sso("needs2fa@example.com", JANE)
+        additional_claims = create_tokens.call_args.args[1]
+        self.assertTrue(additional_claims.get("requires_2fa_setup"))

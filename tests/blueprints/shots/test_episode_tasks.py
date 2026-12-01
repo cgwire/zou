@@ -1,4 +1,5 @@
 from tests.base import ApiDBTestCase
+from zou.app.services import projects_service, tasks_service
 
 
 class EpisodeTasksTestCase(ApiDBTestCase):
@@ -9,6 +10,17 @@ class EpisodeTasksTestCase(ApiDBTestCase):
         self.generate_fixture_task_type()
         self.generate_fixture_episode_task()
         self.person_id = str(self.person.id)
+
+    def test_a_vendor_gets_no_shot_or_asset_tasks_of_an_episode(self):
+        # The vendor passes the entity check through the episode task.
+        self.generate_fixture_user_vendor()
+        vendor_id = self.user_vendor["id"]
+        projects_service.add_team_member(self.project.id, vendor_id)
+        tasks_service.assign_task(self.episode_task.id, vendor_id)
+        self.log_in_vendor()
+        for route in ["shot-tasks", "asset-tasks"]:
+            with self.subTest(route=route):
+                self.get(f"data/episodes/{self.episode.id}/{route}", 403)
 
     def test_get_tasks_for_episode(self):
         tasks = self.get(f"data/episodes/{self.episode.id}/tasks")
@@ -31,6 +43,4 @@ class EpisodeTasksTestCase(ApiDBTestCase):
         self.generate_fixture_shot_task()
         task_types = self.get(f"/data/episodes/{self.episode.id}/task-types")
         self.assertEqual(len(task_types), 1)
-        self.assertDictEqual(
-            task_types[0], self.task_type_animation.serialize()
-        )
+        self.assertEqual(task_types[0]["id"], str(self.task_type_animation.id))

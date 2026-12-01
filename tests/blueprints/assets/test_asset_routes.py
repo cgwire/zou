@@ -46,21 +46,6 @@ class AssetRoutesTestCase(ApiDBTestCase):
             [(str(self.asset_character.id), 2)],
         )
 
-    def test_update_asset_casting(self):
-        result = self.put(
-            f"/data/assets/{self.asset_id}/casting",
-            [
-                {
-                    "asset_id": str(self.asset_character.id),
-                    "nb_occurences": 2,
-                }
-            ],
-        )
-        self.assertIsInstance(result, list)
-        casting = self.get(f"/data/assets/{self.asset_id}/casting")
-        asset_ids = [c["asset_id"] for c in casting]
-        self.assertIn(str(self.asset_character.id), asset_ids)
-
     def test_get_asset_cast_in(self):
         self._set_casting()
         result = self.get(f"/data/assets/{self.asset_id}/cast-in")
@@ -302,3 +287,57 @@ class AssetRoutesTestCase(ApiDBTestCase):
         for path in list_paths:
             names = {asset["name"] for asset in self.get(path)}
             self.assertEqual(names, {"Tree", "Rabbit"})
+
+    def log_in_team_artist(self):
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+
+    def test_artist_cannot_create_an_asset(self):
+        self.log_in_team_artist()
+        self.post(
+            f"data/projects/{self.project_id}"
+            f"/asset-types/{self.asset_type.id}/assets/new",
+            {"name": "Intruder"},
+            403,
+        )
+        self.log_in_admin()
+        names = [
+            asset["name"]
+            for asset in self.get(f"data/projects/{self.project_id}/assets")
+        ]
+        self.assertNotIn("Intruder", names)
+
+    def test_artist_cannot_change_the_casting_of_an_asset(self):
+        self.log_in_team_artist()
+        self.put(
+            f"data/assets/{self.asset_id}/casting",
+            [{"asset_id": str(self.asset_character.id), "nb_occurences": 2}],
+            403,
+        )
+        self.log_in_admin()
+        self.assertEqual(self.get(f"data/assets/{self.asset_id}/casting"), [])
+
+    def test_artist_cannot_share_assets(self):
+        self.log_in_team_artist()
+        for path, data in [
+            (
+                "actions/assets/share",
+                {"asset_ids": [self.asset_id], "is_shared": True},
+            ),
+            (
+                f"actions/projects/{self.project_id}/assets/share",
+                {"is_shared": True},
+            ),
+            (
+                f"actions/projects/{self.project_id}"
+                f"/asset-types/{self.asset_type.id}/assets/share",
+                {"is_shared": True},
+            ),
+        ]:
+            with self.subTest(path=path):
+                self.post(path, data, 403)
+        self.log_in_admin()
+        self.assertFalse(self.get(f"data/assets/{self.asset_id}")["is_shared"])

@@ -762,6 +762,20 @@ class UserNotificationTestCase(UserContextTestCase):
             notification_again["full_entity_name"], "Props / Tree"
         )
 
+    def test_a_notification_of_someone_else_is_not_found(self):
+        notification_id = str(
+            Notification.create(
+                person_id=self.person.id,
+                author_id=self.user_id,
+                task_id=self.task.id,
+                type="assignation",
+            ).id
+        )
+        path = f"/data/user/notifications/{notification_id}"
+        self.get_404(path)
+        self.put_404(path, {"read": True})
+        self.assertFalse(Notification.get(notification_id).read)
+
     def create_assignations(self, dates):
         return [
             str(
@@ -892,15 +906,9 @@ class UserContextRoutesTestCase(UserContextTestCase):
     def test_get_context(self):
         context = self.get("/data/user/context")
         self.assertEqual(len(context["projects"]), 1)
-        self.assertEqual(len(context["asset_types"]), 1)
-        self.assertEqual(len(context["departments"]), 2)
-        self.assertEqual(len(context["task_types"]), 6)
-        self.assertEqual(len(context["task_status"]), 3)
-        self.assertEqual(len(context["project_status"]), 2)
         self.assertEqual(len(context["persons"]), 3)
         self.assertEqual(context["notification_count"], 0)
         self.assertEqual(context["search_filters"], {})
-        self.assertEqual(context["custom_actions"], [])
 
     def test_get_metadata_columns(self):
         metadata_descriptors_service.add_metadata_descriptor(

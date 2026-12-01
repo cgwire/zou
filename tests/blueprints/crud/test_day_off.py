@@ -1,4 +1,5 @@
 from tests.base import ApiDBTestCase
+from zou.app.models.day_off import DayOff
 from zou.app.models.time_spent import TimeSpent
 from zou.app.services import (
     projects_service,
@@ -107,6 +108,24 @@ class DayOffTestCase(ApiDBTestCase):
             self.get(f"data/day-offs/{day_off['id']}")["end_date"],
             "2024-01-18",
         )
+
+    def test_artist_cannot_create_a_day_off_for_another_person(self):
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        self.day_off("2024-01-15", expected_status=403)
+        self.assertEqual(DayOff.query.count(), 0)
+
+    def test_owner_cannot_give_a_day_off_to_another_person(self):
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        self.log_in_cg_artist()
+        self.person_id = artist_id
+        day_off = self.day_off("2024-01-15")
+        self.put(
+            f"data/day-offs/{day_off['id']}",
+            {"person_id": str(self.user["id"])},
+            403,
+        )
+        self.assertEqual(str(DayOff.get(day_off["id"]).person_id), artist_id)
 
 
 class DayOffTimeSpentTestCase(ApiDBTestCase):

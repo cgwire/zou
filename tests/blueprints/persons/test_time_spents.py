@@ -156,3 +156,12 @@ class PersonTimeSpentsTestCase(ApiDBTestCase):
         self._log_time_on_another_project()
         self.log_in(self.person.email)
         self.assertEqual(len(self._get_range()), 4)
+
+    def test_a_manager_reads_the_durations_of_their_projects_only(self):
+        manager = self.generate_fixture_user_manager()
+        projects_service.add_team_member(self.project.id, manager["id"])
+        other_project = self.generate_fixture_project_standard()
+        self.log_in_manager()
+        path = f"/data/persons/{self.person_id}/time-spents/year/2018"
+        self.get(f"{path}?project_id={other_project.id}", 403)
+        self.get(f"{path}?project_id={self.project.id}")

@@ -1,6 +1,5 @@
 # -*- coding: UTF-8 -*-
 import datetime
-import unittest
 from operator import itemgetter
 from unittest import mock
 from urllib.parse import quote
@@ -12,67 +11,9 @@ from tests.base import ApiDBTestCase
 from tests.fake_dns import NO_MX_DOMAIN
 from zou.app import config
 from zou.app.models.department import Department
-from zou.app.models.person import (
-    SENSITIVE_FIELDS,
-    Person,
-    normalize_country,
-    normalize_locale,
-)
+from zou.app.models.person import SENSITIVE_FIELDS, Person
 from zou.app.services import persons_service
 from zou.app.utils import fields
-
-
-class NormalizeCountryTestCase(unittest.TestCase):
-    """
-    Unit coverage for normalize_country, the single source of truth shared
-    by the model validator, the API guard and the CSV import.
-    """
-
-    def test_valid_codes_are_trimmed_and_uppercased(self):
-        for value, expected in [("fr", "FR"), ("FR", "FR"), (" us ", "US")]:
-            self.assertEqual(normalize_country(value), (True, expected))
-
-    def test_empty_values_mean_no_country(self):
-        for value in [None, "", "   "]:
-            self.assertEqual(normalize_country(value), (True, None))
-
-    def test_malformed_values_are_rejected(self):
-        for value in ["France", "FRA", "f", "f1", "éé", 123, ["FR"], 1.5]:
-            self.assertEqual(normalize_country(value), (False, None))
-
-
-class NormalizeLocaleTestCase(unittest.TestCase):
-    """
-    Unit coverage for normalize_locale, the single source of truth shared by
-    the model validator and the API guard.
-    """
-
-    def test_valid_locales_are_trimmed_and_kept(self):
-        for value, expected in [
-            ("en_US", "en_US"),
-            ("fr_FR", "fr_FR"),
-            (" pt_BR ", "pt_BR"),
-            ("fr", "fr"),
-            ("en_us", "en_us"),  # Babel parses it back; casing is left as-is
-        ]:
-            self.assertEqual(normalize_locale(value), (True, expected))
-
-    def test_empty_values_mean_no_locale(self):
-        for value in [None, "", "   "]:
-            self.assertEqual(normalize_locale(value), (True, None))
-
-    def test_unparseable_values_are_rejected(self):
-        for value in [
-            "zz_ZZ",  # well-formed but unknown to Babel
-            "notlocale",
-            "en-US",  # wrong separator -> ValueError
-            "fr_FR_x",  # malformed identifier -> ValueError
-            "en_US_POSIX",  # valid Babel variant but too long for the column
-            123,
-            ["fr_FR"],
-            1.5,
-        ]:
-            self.assertEqual(normalize_locale(value), (False, None))
 
 
 class PersonFixtureTestCase(ApiDBTestCase):
@@ -99,23 +40,10 @@ class PersonFixtureTestCase(ApiDBTestCase):
 
 
 class PersonTestCase(PersonFixtureTestCase):
-    def test_repr(self):
-        self.assertEqual(str(self.person), "<Person John Doe>")
-        self.person.first_name = "Léon"
-        self.assertEqual(str(self.person), "<Person Léon Doe>")
-
     def test_get_persons(self):
         persons = self.get("data/persons")
         self.assertEqual(len(persons), 4)
         self.assertEqual(persons[0]["type"], "Person")
-
-    def test_present(self):
-        person = self.get_first("data/persons")
-        person_model = Person.get(person["id"])
-        person_dict = person_model.present_minimal()
-        self.assertEqual(person_dict["departments"], [])
-        person_dict = person_model.present_minimal(relations=True)
-        self.assertEqual(person_dict["departments"], [])
 
     def test_updated_at_in_present_minimal(self):
         """
@@ -528,12 +456,41 @@ class PersonTestCase(PersonFixtureTestCase):
         self.delete(f"data/persons/{self.person_id}?force=true")
         self.get(f"data/persons/{self.person_id}", 404)
 
+    def test_admin_cannot_delete_own_account(self):
+        self.delete(f"data/persons/{self.user['id']}", 403)
+        self.assertIsNotNone(Person.get(self.user["id"]))
+
+    def test_artist_cannot_raise_own_role(self):
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        self.log_in_cg_artist()
+        self.put(f"data/persons/{artist_id}", {"role": "admin"})
+        self.assertEqual(Person.get(artist_id).role.code, "user")
+
+    def test_pass_hash_comes_without_the_two_factor_secrets(self):
+        """
+        The Kitsu to Kitsu sync reads the password hashes. It must not read
+        the 2FA secrets, and only an admin gets the hashes.
+        """
+        person = Person.get_by(email="ema.doe@example.com")
+        person.update({"totp_secret": "JBSWY3DPEHPK3PXP"})
+        path = "data/persons?with_pass_hash=true"
+        persons = {entry["id"]: entry for entry in self.get(path)}
+        entry = persons[str(person.id)]
+        self.assertIsNotNone(entry["password"])
+        for field in SENSITIVE_FIELDS:
+            if field != "password":
+                self.assertNotIn(field, entry)
+
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        for entry in self.get(path):
+            self.assertNotIn("password", entry)
+
 
 class PersonCountryTestCase(PersonFixtureTestCase):
     """
-    The country a person carries. Stored as an upper case two letter
-    code, refused rather than raised on a direct write, and kept out
-    of the minimal serialization.
+    The country a person carries, stored as an upper case two letter
+    code. The model rules are in tests/models/test_person.py.
     """
 
     def test_person_country_round_trip(self):
@@ -557,22 +514,10 @@ class PersonCountryTestCase(PersonFixtureTestCase):
         )
         self.assertEqual(listed["country"], "FR")
 
-        self.put(f"data/persons/{person['id']}", {"country": "us"})
+        # Whitespace is trimmed and the value upper-cased on update.
+        self.put(f"data/persons/{person['id']}", {"country": " us "})
         person_again = self.get(f"data/persons/{person['id']}")
         self.assertEqual(person_again["country"], "US")
-
-        # Whitespace is trimmed and the value upper-cased on update.
-        self.put(f"data/persons/{person['id']}", {"country": " fr "})
-        person_again = self.get(f"data/persons/{person['id']}")
-        self.assertEqual(person_again["country"], "FR")
-
-        self.put(f"data/persons/{person['id']}", {"country": None})
-        person_again = self.get(f"data/persons/{person['id']}")
-        self.assertIsNone(person_again["country"])
-
-        self.put(f"data/persons/{person['id']}", {"country": ""})
-        person_again = self.get(f"data/persons/{person['id']}")
-        self.assertIsNone(person_again["country"])
 
     def test_create_person_without_country(self):
         data = {
@@ -593,35 +538,9 @@ class PersonCountryTestCase(PersonFixtureTestCase):
         self.post("data/persons", data, 400)
 
     def test_update_person_with_invalid_country(self):
-        # The PUT guard rejects every malformed category with a clean 400
-        # (never a 500), including non-ASCII and non-string bodies such as an
-        # int or a single-element list from a SAML assertion.
+        # A non-string body gets a clean 400, never a 500.
         person = self.get_first("data/persons")
-        for value in ["France", "f1", "éé", 123, ["FR"]]:
-            self.put(f"data/persons/{person['id']}", {"country": value}, 400)
-
-    def test_country_validator_never_raises_on_direct_write(self):
-        # Direct writes (SSO sign-in, imports, scripts) bypass the API guard,
-        # so the model validator must silently discard bad input instead of
-        # raising.
-        person = Person.get_by(email="ema.doe@example.com")
-        person.update({"country": ["FR"]})
-        self.assertIsNone(person.country)
-        person.update({"country": 123})
-        self.assertIsNone(person.country)
-        person.update({"country": "FRA"})
-        self.assertIsNone(person.country)
-        person.update({"country": " us "})
-        self.assertEqual(person.country, "US")
-
-    def test_country_not_exposed_in_present_minimal(self):
-        # The minimal representation is served to non-managers (including
-        # external client/vendor roles), so it must not leak the country.
-        person = Person.get_by(email="ema.doe@example.com")
-        person.update({"country": "FR"})
-        self.assertNotIn("country", person.present_minimal())
-        safe = person.serialize_safe()
-        self.assertEqual(safe["country"], "FR")
+        self.put(f"data/persons/{person['id']}", {"country": 123}, 400)
 
 
 class PersonLocaleTestCase(PersonFixtureTestCase):
@@ -652,10 +571,6 @@ class PersonLocaleTestCase(PersonFixtureTestCase):
         )
         self.assertEqual(listed["locale"], "fr_FR")
 
-        self.put(f"data/persons/{person['id']}", {"locale": "pt_BR"})
-        person_again = self.get(f"data/persons/{person['id']}")
-        self.assertEqual(person_again["locale"], "pt_BR")
-
         # Whitespace is trimmed on update.
         self.put(f"data/persons/{person['id']}", {"locale": " ja_JP "})
         person_again = self.get(f"data/persons/{person['id']}")
@@ -671,33 +586,9 @@ class PersonLocaleTestCase(PersonFixtureTestCase):
         self.post("data/persons", data, 400)
 
     def test_update_person_with_invalid_locale(self):
-        # The PUT guard rejects every unparseable category with a clean 400
-        # (never a 500 and never a poisoned entry): unknown locales, wrong
-        # separators, malformed identifiers and non-string bodies.
+        # A wrong separator makes Babel raise: a clean 400, never a 500.
         person = self.get_first("data/persons")
-        for value in [
-            "zz_ZZ",
-            "notlocale",
-            "en-US",
-            "fr_FR_x",
-            123,
-            ["fr_FR"],
-        ]:
-            self.put(f"data/persons/{person['id']}", {"locale": value}, 400)
-
-    def test_locale_validator_never_raises_on_direct_write(self):
-        # Direct writes (SSO sign-in, imports, scripts) bypass the API guard,
-        # so the model validator must silently discard bad input instead of
-        # persisting a value that would break later reads.
-        person = Person.get_by(email="ema.doe@example.com")
-        person.update({"locale": "zz_ZZ"})
-        self.assertIsNone(person.locale)
-        person.update({"locale": ["fr_FR"]})
-        self.assertIsNone(person.locale)
-        person.update({"locale": "en-US"})
-        self.assertIsNone(person.locale)
-        person.update({"locale": " fr_FR "})
-        self.assertEqual(str(person.locale), "fr_FR")
+        self.put(f"data/persons/{person['id']}", {"locale": "en-US"}, 400)
 
 
 class PersonColumnExposureTestCase(PersonFixtureTestCase):

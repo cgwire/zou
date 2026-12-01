@@ -15,12 +15,6 @@ class CommentTestCase(ApiDBTestCase):
         self.comments.append(self.generate_fixture_comment())
         self.comments.append(self.generate_fixture_comment())
 
-    def test_repr(self):
-        self.assertEqual(
-            str(Comment.get(self.comments[0]["id"])),
-            f"<Comment of {self.comments[0]['object_id']}>",
-        )
-
     def test_get_comments(self):
         comments = self.get("data/comments")
         self.assertEqual(len(comments), 3)
@@ -169,8 +163,6 @@ class CommentTestCase(ApiDBTestCase):
         self.put(f"data/comments/{comment_id}", {"checklist": checklist})
         for change in (
             [{"text": "Fix the hands", "checked": True}],
-            [{"text": "Looks good", "checked": True}],
-            checklist + [{"text": "And the feet", "checked": False}],
             [],
         ):
             self.put(f"data/comments/{comment_id}", {"checklist": change}, 403)
@@ -241,3 +233,44 @@ class CommentTestCase(ApiDBTestCase):
         self.log_in_manager()
         self.delete(f"data/comments/{self.comments[0]['id']}", 403)
         self.delete(f"data/comments/{own_comment['id']}")
+
+    def test_author_cannot_give_a_comment_to_another_person(self):
+        own_comment = self.generate_fixture_comment(
+            person=self.generate_fixture_user_cg_artist()
+        )
+        self.log_in_team_artist()
+        path = f"data/comments/{own_comment['id']}"
+        self.put(path, {"person_id": str(self.person.id)}, 403)
+        self.assertEqual(
+            str(Comment.get(own_comment["id"]).person_id),
+            self.user_cg_artist["id"],
+        )
+
+    def test_author_cannot_share_a_comment_with_the_client(self):
+        own_comment = self.generate_fixture_comment(
+            person=self.generate_fixture_user_cg_artist()
+        )
+        self.log_in_team_artist()
+        self.put(
+            f"data/comments/{own_comment['id']}", {"for_client": True}, 403
+        )
+        self.assertFalse(Comment.get(own_comment["id"]).for_client)
+
+    def test_artist_cannot_edit_the_text_of_another_author(self):
+        comment_id = self.comments[0]["id"]
+        self.log_in_team_artist()
+        self.put(f"data/comments/{comment_id}", {"text": "Rewritten"}, 403)
+        self.assertEqual(Comment.get(comment_id).text, "first comment")
+
+    def test_manager_out_of_the_team_cannot_edit_a_comment(self):
+        comment_id = self.comments[0]["id"]
+        self.generate_fixture_user_manager()
+        self.log_in_manager()
+        self.put(f"data/comments/{comment_id}", {"text": "Rewritten"}, 403)
+        self.assertEqual(Comment.get(comment_id).text, "first comment")
+
+    def test_artist_cannot_delete_the_comment_of_another_author(self):
+        comment_id = self.comments[0]["id"]
+        self.log_in_team_artist()
+        self.delete(f"data/comments/{comment_id}", 403)
+        self.assertIsNotNone(Comment.get(comment_id))

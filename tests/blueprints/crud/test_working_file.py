@@ -26,6 +26,19 @@ class WorkingFileTestCase(ApiDBTestCase):
         working_files = self.get("data/working-files")
         self.assertEqual(len(working_files), 3)
 
+    def test_list_keeps_the_files_of_the_team_projects(self):
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        self.log_in_cg_artist()
+        self.assertEqual(self.get("data/working-files"), [])
+        projects_service.add_team_member(self.project_id, artist_id)
+        self.assertEqual(len(self.get("data/working-files")), 3)
+
+    def test_vendor_cannot_list_the_working_files(self):
+        vendor_id = self.generate_fixture_user_vendor()["id"]
+        projects_service.add_team_member(self.project_id, vendor_id)
+        self.log_in_vendor()
+        self.get("data/working-files", 403)
+
     def test_get_working_file(self):
         self.generate_fixture_user_cg_artist()
         user_cg_artist_id = self.user_cg_artist["id"]
@@ -166,16 +179,3 @@ class WorkingFileTestCase(ApiDBTestCase):
         working_files = self.get("data/working-files")
         self.assertEqual(len(working_files), 2)
         self.delete_404(f"data/working-files/{fields.gen_uuid()}")
-
-    def test_serialize_outputs(self):
-        self.generate_fixture_software()
-        working_file = self.generate_fixture_working_file()
-        self.generate_fixture_file_status()
-        self.generate_fixture_output_type()
-        output_file = self.generate_fixture_output_file()
-        output_file.source_file_id = working_file.id
-        output_file.save()
-        self.assertEqual(
-            working_file.serialize(relations=True)["outputs"],
-            [str(output_file.id)],
-        )

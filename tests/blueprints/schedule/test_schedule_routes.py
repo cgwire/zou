@@ -45,6 +45,23 @@ class ScheduleRoutesTestCase(ApiDBTestCase):
         self.log_in_vendor()
         self.get(path, 403)
 
+    def test_task_type_schedule_items_routes_block_vendors(self):
+        base = f"/data/projects/{self.project_id}/schedule-items"
+        routes = ["task-types"] + [
+            f"{self.task_type_id}/{kind}"
+            for kind in ("asset-types", "episodes", "sequences", "edits")
+        ]
+        for route in routes:
+            self.get(f"{base}/{route}")
+        self.generate_fixture_user_vendor()
+        projects_service.add_team_member(
+            self.project_id, self.user_vendor["id"]
+        )
+        self.log_in_vendor()
+        for route in routes:
+            with self.subTest(route=route):
+                self.get(f"{base}/{route}", 403)
+
     def test_get_production_schedule_version_task_links_route(self):
         psv = ProductionScheduleVersion.create(
             name="v1", project_id=self.project.id
@@ -143,4 +160,34 @@ class ScheduleRoutesTestCase(ApiDBTestCase):
                 )
             ),
             1,
+        )
+
+    def test_copy_task_links_from_a_version_of_another_project(self):
+        """
+        The source version must belong to the project of the target one,
+        else its tasks would land in the schedule of another production.
+        """
+        other_project = self.generate_fixture_project_standard()
+        source = ProductionScheduleVersion.create(
+            name="source", project_id=other_project.id
+        )
+        ProductionScheduleVersionTaskLink.create(
+            production_schedule_version_id=source.id, task_id=self.task.id
+        )
+        target = ProductionScheduleVersion.create(
+            name="target", project_id=self.project.id
+        )
+
+        self.post(
+            f"/actions/production-schedule-versions/{target.id}"
+            f"/set-task-links-from-production-schedule-version",
+            {"production_schedule_version_id": str(source.id)},
+            400,
+        )
+
+        self.assertEqual(
+            ProductionScheduleVersionTaskLink.get_all_by(
+                production_schedule_version_id=target.id
+            ),
+            [],
         )

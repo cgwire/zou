@@ -162,6 +162,46 @@ class OpenProjectRouteTestCase(ApiDBTestCase):
         self.assertIsNone(member["project_role"])
         self.assertNotIn("password", member)
 
+    def test_an_artist_reads_the_team_without_the_private_fields(self):
+        person = self.generate_fixture_person()
+        projects_service.add_team_member(self.project_id, str(person.id))
+        artist = self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(self.project_id, artist["id"])
+        self.log_in_cg_artist()
+
+        team = self.get(f"data/projects/{self.project_id}/team")
+
+        member = next(m for m in team if m["id"] == str(person.id))
+        self.assertEqual(member["first_name"], person.first_name)
+        self.assertNotIn("email", member)
+        self.assertNotIn("phone", member)
+
+    def test_an_artist_of_the_team_cannot_change_it(self):
+        person_id = str(self.generate_fixture_person().id)
+        projects_service.add_team_member(self.project_id, person_id)
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        projects_service.add_team_member(self.project_id, artist_id)
+        newcomer_id = str(
+            self.generate_fixture_person(
+                first_name="Jane",
+                desktop_login="jane.doe",
+                email="jane.doe@example.com",
+            ).id
+        )
+        path = f"data/projects/{self.project_id}/team"
+        self.log_in_cg_artist()
+
+        self.post(path, {"person_id": newcomer_id}, 403)
+        self.put(f"{path}/{person_id}", {"role": "manager"}, 403)
+        self.delete(f"{path}/{person_id}", 403)
+
+        project = projects_service.get_project(self.project_id, relations=True)
+        self.assertEqual(
+            sorted(project["team"]), sorted([person_id, artist_id])
+        )
+        roles = projects_service.get_team_roles(self.project_id)
+        self.assertIsNone(roles.get(person_id))
+
     def test_add_team_member(self):
         self.person_id = str(self.generate_fixture_person().id)
         self.post(

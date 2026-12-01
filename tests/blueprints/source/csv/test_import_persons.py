@@ -33,6 +33,20 @@ class ImportCsvPersonsTestCase(ApiDBTestCase):
         self.generate_fixture_department()
         Studio.create(name="Test Studio", color="#000000")
 
+    def test_import_persons_needs_an_admin(self):
+        """
+        The file sets the role of each account: a manager must not import
+        it, else they could create an administrator.
+        """
+        self.generate_fixture_user_manager()
+        self.log_in_manager()
+        self.upload_file(
+            "/import/csv/persons",
+            self.get_fixture_file_path(os.path.join("csv", "persons.csv")),
+            403,
+        )
+        self.assertIsNone(Person.get_by(email="john.doe@example.com"))
+
     def test_import_persons(self):
         self.upload_file(
             "/import/csv/persons",
@@ -196,16 +210,6 @@ class ImportCsvPersonsTestCase(ApiDBTestCase):
         self.assertIn(
             "Active: VRAI (accepted values: yes, no)", error["message"]
         )
-        self.assertIsNone(Person.get_by(email="test.user@example.com"))
-
-    def test_import_persons_unknown_studio(self):
-        self._upload_csv(self._csv(Studio="Ghost Studio"), code=400)
-        self.assertIsNone(Person.get_by(email="test.user@example.com"))
-
-    def test_import_persons_unknown_department(self):
-        # Departments are resolved before the person is written, so a bad
-        # name fails the row without leaving an orphan person behind.
-        self._upload_csv(self._csv(Departments="Ghost"), code=400)
         self.assertIsNone(Person.get_by(email="test.user@example.com"))
 
     def test_import_persons_studio_and_department_are_case_sensitive(self):

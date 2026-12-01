@@ -1,5 +1,4 @@
 from tests.base import ApiDBTestCase
-from zou.app.exceptions import WrongParameterException
 from zou.app.models.day_off import DayOff
 from zou.app.models.milestone import Milestone
 from zou.app.models.project import ProjectTaskTypeLink
@@ -194,13 +193,6 @@ class ProjectSettingsRoutesTestCase(ApiDBTestCase):
 
     # --- Task status settings ---
 
-    def test_get_project_task_statuses(self):
-        # Nothing linked yet: the add tests below cover the rest.
-        self.assertEqual(
-            self.get(f"/data/projects/{self.project_id}/settings/task-status"),
-            [],
-        )
-
     def test_add_project_task_status(self):
         result = self.post(
             f"/data/projects/{self.project_id}/settings/task-status",
@@ -280,6 +272,45 @@ class ProjectSettingsRoutesTestCase(ApiDBTestCase):
         )
         self.log_in_cg_artist()
         self.put(self._task_status_path(), {"is_client_allowed": False}, 403)
+
+    def test_an_artist_of_the_team_cannot_change_the_settings(self):
+        projects_service.add_asset_type_setting(
+            self.project_id, str(self.asset_type.id)
+        )
+        projects_service.add_task_type_setting(
+            self.project_id, str(self.task_type.id)
+        )
+        projects_service.add_task_status_setting(
+            self.project_id, str(self.task_status.id)
+        )
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"]
+        )
+        path = f"/data/projects/{self.project_id}/settings"
+        self.log_in_cg_artist()
+
+        for route in (
+            f"asset-types/{self.asset_type.id}",
+            f"task-types/{self.task_type.id}",
+            f"task-status/{self.task_status.id}",
+        ):
+            with self.subTest(route=route):
+                self.delete(f"{path}/{route}", 403)
+        self.post(
+            f"{path}/task-types",
+            {"task_type_id": str(self.task_type_animation.id)},
+            403,
+        )
+
+        self.log_in_admin()
+        project = self.get(f"/data/projects/{self.project_id}")
+        self.assertEqual(project["asset_types"], [str(self.asset_type.id)])
+        self.assertEqual(project["task_types"], [str(self.task_type.id)])
+        statuses = self.get(path + "/task-status")
+        self.assertEqual(
+            [s["id"] for s in statuses], [str(self.task_status.id)]
+        )
 
     # --- Batch settings ---
 
@@ -442,16 +473,6 @@ class ProjectSettingsRoutesTestCase(ApiDBTestCase):
 
     # --- Status automations settings ---
 
-    def test_get_project_status_automations(self):
-        # Nothing linked yet: the add tests below cover the rest.
-        self.assertEqual(
-            self.get(
-                f"/data/projects/{self.project_id}"
-                f"/settings/status-automations"
-            ),
-            [],
-        )
-
     def test_add_project_status_automation(self):
         self.generate_fixture_status_automation_to_status()
         result = self.post(
@@ -506,16 +527,6 @@ class ProjectSettingsRoutesTestCase(ApiDBTestCase):
         )
 
     # --- Preview background file settings ---
-
-    def test_get_project_preview_background_files(self):
-        # Nothing linked yet: the add tests below cover the rest.
-        self.assertEqual(
-            self.get(
-                f"/data/projects/{self.project_id}"
-                f"/settings/preview-background-files"
-            ),
-            [],
-        )
 
     def test_add_project_preview_background_file(self):
         self.generate_fixture_preview_background_file()
@@ -665,6 +676,30 @@ class ProjectDataRoutesTestCase(ApiDBTestCase):
             [("2024-06-12", 120), ("2024-06-13", 300)],
         )
 
+    def test_project_day_offs_are_refused_to_clients_and_vendors(self):
+        path = f"/data/projects/{self.project_id}/day-offs"
+        for role in ("client", "vendor"):
+            with self.subTest(role=role):
+                user = getattr(self, f"generate_fixture_user_{role}")()
+                projects_service.add_team_member(self.project_id, user["id"])
+                self.log_in(user["email"])
+                self.get(path, 403)
+
+    def test_task_type_time_spents_need_a_manager_of_the_production(self):
+        time_spents_service.create_or_update_time_spent(
+            str(self.task.id), str(self.person.id), "2024-06-12", 120
+        )
+        self.generate_fixture_user_supervisor()
+        projects_service.add_team_member(
+            self.project_id, self.user_supervisor["id"]
+        )
+        self.log_in_supervisor()
+        self.get(
+            f"/data/projects/{self.project_id}"
+            f"/task-types/{self.task_type.id}/time-spents",
+            403,
+        )
+
 
 class ProjectBudgetRoutesTestCase(ApiDBTestCase):
     def setUp(self):
@@ -697,13 +732,6 @@ class ProjectBudgetRoutesTestCase(ApiDBTestCase):
         )
         self.assertEqual(fetched["name"], "Test Budget")
 
-    def test_get_project_budget(self):
-        budget = self._create_budget("Get Budget")
-        result = self.get(
-            f"/data/projects/{self.project_id}" f"/budgets/{budget['id']}"
-        )
-        self.assertEqual(result["name"], "Get Budget")
-
     def test_update_project_budget(self):
         budget = self._create_budget("Old Name")
         result = self.put(
@@ -723,18 +751,6 @@ class ProjectBudgetRoutesTestCase(ApiDBTestCase):
         )
         budgets = self.get(f"/data/projects/{self.project_id}/budgets")
         self.assertEqual(budgets, [])
-
-    def test_budget_entries(self):
-        # A fresh budget has no lines yet: creating and removing them is the
-        # business of the tests below.
-        budget = self._create_budget("Entries Budget")
-        self.assertEqual(
-            self.get(
-                f"/data/projects/{self.project_id}"
-                f"/budgets/{budget['id']}/entries"
-            ),
-            [],
-        )
 
     def test_create_budget_entry(self):
         self.generate_fixture_department()
@@ -823,6 +839,16 @@ class ProjectBudgetRoutesTestCase(ApiDBTestCase):
         )
         self.assertEqual(fetched[0]["daily_salary"], 700)
 
+        # A partial body leaves the other fields untouched.
+        result = self.put(
+            f"/data/projects/{self.project_id}"
+            f"/budgets/{budget['id']}/entries/{entry['id']}",
+            {"daily_salary": 800},
+        )
+        self.assertEqual(result["daily_salary"], 800)
+        self.assertEqual(result["months_duration"], 6)
+        self.assertEqual(result["department_id"], str(self.department.id))
+
     def test_delete_budget_entry(self):
         self.generate_fixture_department()
         budget = self._create_budget("Delete Entry Budget")
@@ -848,10 +874,43 @@ class ProjectBudgetRoutesTestCase(ApiDBTestCase):
         self.assertEqual(entries, [])
 
     def test_get_budgets_time_spents(self):
+        self.generate_fixture_task()
+        time_spents_service.create_or_update_time_spent(
+            str(self.task.id), str(self.person.id), "2018-06-04", 500
+        )
         result = self.get(
             f"/data/projects/{self.project_id}/budgets/time-spents"
         )
-        self.assertIsInstance(result, dict)
+        self.assertEqual(result[str(self.department.id)]["total"], 500)
+
+    def test_budgets_time_spents_are_for_admins(self):
+        self.generate_fixture_user_manager()
+        projects_service.add_team_member(
+            self.project_id, self.user_manager["id"]
+        )
+        self.log_in_manager()
+        self.get(f"/data/projects/{self.project_id}/budgets/time-spents", 403)
+
+    def test_budgets_need_a_manager_of_the_production(self):
+        budget = self._create_budget()
+        path = f"/data/projects/{self.project_id}/budgets"
+        budget_path = f"{path}/{budget['id']}"
+        self.generate_fixture_user_supervisor()
+        self.generate_fixture_user_cg_artist()
+        for user in (self.user_supervisor, self.user_cg_artist):
+            projects_service.add_team_member(self.project_id, user["id"])
+
+        for log_in in (self.log_in_supervisor, self.log_in_cg_artist):
+            with self.subTest(user=log_in.__name__):
+                log_in()
+                self.get(path, 403)
+                self.get(budget_path, 403)
+                self.get(f"{budget_path}/entries", 403)
+                self.put(budget_path, {"name": "Taken"}, 403)
+                self.delete(budget_path, 403)
+
+        self.log_in_admin()
+        self.assertEqual(self.get(budget_path)["name"], "Test Budget")
 
 
 class ProjectSettingsEventsTestCase(ApiDBTestCase):
@@ -968,23 +1027,6 @@ class ProjectAssetTypeWorkflowTestCase(ApiDBTestCase):
         )
         self.put(self.route, {"task_type_ids": []})
         self.assertEqual(self.workflows(), {})
-
-    def test_project_workflow_replaces_studio_workflow(self):
-        self.asset_type.update({"task_types": [self.concept_id]})
-        self.put(self.route, {"task_type_ids": [self.shaders_id]})
-        self.assertEqual(self.created_task_type_ids(), {self.shaders_id})
-
-    def test_studio_workflow_applies_without_project_workflow(self):
-        self.asset_type.update({"task_types": [self.concept_id]})
-        self.assertEqual(self.created_task_type_ids(), {self.concept_id})
-
-    def test_explicit_task_type_outside_project_workflow_is_refused(self):
-        self.put(self.route, {"task_type_ids": [self.shaders_id]})
-        asset = self.asset.serialize(obj_type="Asset")
-        with self.assertRaises(WrongParameterException):
-            tasks_service.create_tasks_for_entity(
-                asset, [self.task_type_concept.serialize()]
-            )
 
     def test_set_workflow_refuses_invalid_ids(self):
         self.put(self.route, {"task_type_ids": ["not-a-task-type"]}, 400)

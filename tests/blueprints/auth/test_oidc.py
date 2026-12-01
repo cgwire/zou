@@ -198,6 +198,14 @@ class OIDCCallbackTestCase(ApiDBTestCase):
         self.assertEqual(person["id"], existing["id"])
         self.assertEqual(person["first_name"], "Updated")
 
+    def test_an_inactive_person_gets_no_session(self):
+        self.generate_fixture_person()
+        self.person.update({"active": False})
+        persons_service.clear_person_cache()
+        self.assertIsNone(
+            self.sign_in({"email": self.person.email, "email_verified": True})
+        )
+
     def test_missing_email_returns_400(self):
         response = self.call_callback(
             {"given_name": "No", "family_name": "Mail"}
