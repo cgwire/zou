@@ -1427,6 +1427,24 @@ def validate_resolution(resolution):
         )
 
 
+def validate_fps(fps):
+    """
+    If the fps is set but is not a finite number above 0 of at most 10
+    characters (the size of the column), raise WrongParameterException.
+    Empty values (None or "") are accepted: the runtime then uses 25.
+    """
+    if fps in (None, ""):
+        return
+    try:
+        is_valid = 0 < float(fps) < float("inf") and len(str(fps)) <= 10
+    except (TypeError, ValueError):
+        is_valid = False
+    if not is_valid:
+        raise WrongParameterException(
+            f"Invalid fps {fps}. Expected a number above 0."
+        )
+
+
 def validate_movie_bitrate(bitrate):
     """
     If a movie bitrate is set but is not an integer number of Mbit/s
