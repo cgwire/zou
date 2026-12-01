@@ -165,6 +165,74 @@ class SyncEventTestCase(ApiDBTestCase):
             "metadata-descriptors", descriptor_id
         )
 
+    def replay(self, events, fetch_one):
+        with mock.patch.object(
+            sync_service.gazu.client, "fetch_all", return_value=events
+        ), mock.patch.object(
+            sync_service.gazu.client, "fetch_one", side_effect=fetch_one
+        ):
+            sync_service.run_last_events_sync()
+
+    def test_the_last_events_are_replayed_oldest_first(self):
+        """
+        The source sends the newest event first. Replayed in that order, a
+        row created then deleted on the source comes back to life here.
+        """
+        deleted_id = self.remote_project_id
+        kept_id = str(uuid.uuid4())
+
+        def fetch_one(path, instance_id):
+            self.remote_project_id = instance_id
+            return self.remote_project(name=f"Project {instance_id}")
+
+        self.replay(
+            [
+                {
+                    "id": "ev-3",
+                    "name": "project:delete",
+                    "data": {"project_id": deleted_id},
+                },
+                {
+                    "id": "ev-2",
+                    "name": "project:new",
+                    "data": {"project_id": deleted_id},
+                },
+                {
+                    "id": "ev-1",
+                    "name": "project:new",
+                    "data": {"project_id": kept_id},
+                },
+            ],
+            fetch_one,
+        )
+        self.assertIsNone(Project.get(deleted_id))
+        self.assertIsNotNone(Project.get(kept_id))
+
+    def test_a_failed_event_does_not_stop_the_replay(self):
+        failing_id = str(uuid.uuid4())
+
+        def fetch_one(path, instance_id):
+            if instance_id == failing_id:
+                raise Exception("source down")
+            return self.remote_project()
+
+        self.replay(
+            [
+                {
+                    "id": "ev-2",
+                    "name": "project:new",
+                    "data": {"project_id": self.remote_project_id},
+                },
+                {
+                    "id": "ev-1",
+                    "name": "project:new",
+                    "data": {"project_id": failing_id},
+                },
+            ],
+            fetch_one,
+        )
+        self.assertIsNotNone(Project.get(self.remote_project_id))
+
 
 class EntryCallbackTestCase(ApiDBTestCase):
     """
@@ -304,15 +372,6 @@ class ForwardEventTestCase(ApiDBTestCase):
         sync_service.forward_event("task:update")({"task_id": "test"})
         self.assertEqual(captured, [{"task_id": "test", "sync": True}])
 
-    def test_a_forwarded_event_is_flagged_as_synced(self):
-        """
-        The flag is what stops the event from being sent back to the source
-        on the next round trip.
-        """
-        captured = self.capture_events("task:assign")
-        sync_service.forward_event("task:assign")({"task_id": "test"})
-        self.assertTrue(captured[0]["sync"])
-
     def test_an_already_synced_event_is_not_forwarded_again(self):
         captured = self.capture_events("task:update")
         sync_service.forward_event("task:update")(
@@ -436,6 +495,25 @@ class SyncEntriesTestCase(ApiDBTestCase):
         self.assertEqual(params["project_id"], self.remote_project_id)
         self.assertEqual(params["relations"], "true")
 
+    def test_a_single_production_sync_skips_the_day_offs(self):
+        """
+        The day-offs of the source are not scoped to a production: one
+        production sync would import the day-offs of the whole studio.
+        """
+        with mock.patch.object(
+            sync_service.gazu.project,
+            "get_project_by_name",
+            return_value={"id": str(uuid.uuid4())},
+        ), mock.patch.object(
+            sync_service.gazu.client,
+            "fetch_all",
+            return_value={"data": [], "nb_pages": 1},
+        ) as fetch_all:
+            sync_service.run_other_sync(project="Cosmos")
+        paths = [call.args[0] for call in fetch_all.call_args_list]
+        self.assertIn("search-filters", paths)
+        self.assertNotIn("day-offs", paths)
+
     def fetch_params(self, model_name, project=None):
         """
         Run sync_entries against an empty source and return the query
@@ -538,6 +616,51 @@ class SyncProjectEntriesTestCase(ApiDBTestCase):
             sync_service.sync_entity_thumbnails(self.project, "assets")
 
 
+class SyncEntityThumbnailsTestCase(ApiDBTestCase):
+    """
+    The second pass that links the entities to their thumbnail previews.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.generate_base_context()
+        self.generate_fixture_asset()
+        self.generate_fixture_task()
+        self.generate_fixture_preview_file()
+        self.asset_id = str(self.asset.id)
+        self.preview_file_id = str(self.preview_file.id)
+
+    def test_a_refused_thumbnail_does_not_stop_the_next_ones(self):
+        """
+        A preview the import skipped makes the foreign key fail. The other
+        entities of the production must still get their thumbnail.
+        """
+        self.spare_fixtures_from_rollbacks()
+        with mock.patch.object(
+            sync_service.gazu.client,
+            "fetch_all",
+            return_value=[
+                {
+                    "id": self.asset_id,
+                    "preview_file_id": str(uuid.uuid4()),
+                    "updated_at": "2024-01-01T00:00:00",
+                },
+                {
+                    "id": self.asset_id,
+                    "preview_file_id": self.preview_file_id,
+                    "updated_at": "2024-01-01T00:00:00",
+                },
+            ],
+        ):
+            sync_service.sync_entity_thumbnails(
+                {"id": str(self.project.id)}, "assets"
+            )
+        self.assertEqual(
+            str(Entity.get(self.asset_id).preview_file_id),
+            self.preview_file_id,
+        )
+
+
 class RunMainDataSyncTestCase(ApiDBTestCase):
     """
     The pass importing everything that is not scoped to a production, the
@@ -637,6 +760,33 @@ class PushProjectDataTestCase(ApiDBTestCase):
             context.exception.message, "Project Elsewhere not found locally."
         )
 
+    def test_the_preview_files_are_pushed_without_their_source_file(self):
+        """
+        sync-push does not send the output files: a source_file_id in the
+        batch makes the whole batch fail on the foreign key of the target.
+        """
+        self.generate_base_context()
+        self.generate_fixture_asset()
+        self.generate_fixture_task()
+        self.generate_fixture_preview_file()
+        preview_file_id = str(self.preview_file.id)
+        with mock.patch.object(
+            sync_service.gazu, "set_host"
+        ), mock.patch.object(sync_service.gazu, "log_in"), mock.patch.object(
+            sync_service.gazu.client, "post"
+        ) as post:
+            sync_service.push_project_data(
+                "http://target", "login", "password", self.project.name
+            )
+        pushed = [
+            item
+            for call in post.call_args_list
+            if call.args[0].startswith("/import/kitsu/preview-files")
+            for item in call.args[1]
+        ]
+        self.assertEqual([item["id"] for item in pushed], [preview_file_id])
+        self.assertNotIn("source_file_id", pushed[0])
+
 
 class PushQueryTestCase(ApiDBTestCase):
     """
@@ -674,6 +824,38 @@ class PushQueryTestCase(ApiDBTestCase):
         self.assertCountEqual(
             pushed, [str(studio.id) for studio in Studio.get_all()]
         )
+
+    def test_a_failed_batch_does_not_stop_the_push(self):
+        for index in range(3):
+            Studio.create(name=f"Studio {index}", color="#000000")
+        with mock.patch.object(
+            sync_service.gazu.client,
+            "post",
+            side_effect=[Exception("timeout"), None, None],
+        ) as post:
+            sync_service._push_query(
+                "/import/kitsu/studios", Studio.query, batch_size=1
+            )
+        pushed = [
+            item["id"] for call in post.call_args_list for item in call.args[1]
+        ]
+        self.assertCountEqual(
+            pushed, [str(studio.id) for studio in Studio.get_all()]
+        )
+
+
+class RunListenersTestCase(unittest.TestCase):
+    def test_the_listener_starts_again_after_an_error(self):
+        """
+        The listener runs for days: a dropped connection must not end it.
+        """
+        with mock.patch.object(
+            sync_service.gazu.events,
+            "run_client",
+            side_effect=[Exception("disconnected"), None],
+        ) as run_client:
+            sync_service.run_listeners("event-client")
+        self.assertEqual(run_client.call_count, 2)
 
 
 class CheckSyncAccountTestCase(unittest.TestCase):
