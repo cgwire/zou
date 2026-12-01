@@ -257,7 +257,7 @@ def normalize_encoding(
     bitrate,
     width,
     height,
-    keyframes=1,
+    keyframes=2,
     preset=DEFAULT_ENCODING_PRESET,
     vbv_bufsize_factor=DEFAULT_VBV_BUFSIZE_FACTOR,
 ):
