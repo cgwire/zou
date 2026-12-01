@@ -1433,7 +1433,7 @@ def migrate_plugin_db(path, message):
 
     with _get_app().app_context():
         plugin_utils.migrate_plugin_db(path, message)
-    print(f"Plugin {path} database migrated.")
+    print(f"Plugin {path} migration files generated.")
 
 
 if __name__ == "__main__":
