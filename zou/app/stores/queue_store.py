@@ -23,9 +23,9 @@ if config.ENABLE_JOB_QUEUE:
         queue_store.ping()
     except redis.ConnectionError:
         if config.DEBUG:
-            # Dev convenience only: jobs enqueued on fakeredis are never
-            # executed. In production a job queue without Redis means
-            # silently losing every job, so we fail at startup instead.
+            # Use this fallback for development only: fakeredis never runs
+            # the jobs. In production, a job queue without Redis loses all
+            # the jobs silently, so the startup fails instead.
             import fakeredis
 
             logger.warning(
@@ -42,11 +42,10 @@ def count_workers():
     """
     Return the number of rq workers that listen to the job queue database.
     """
-    # Count the workers in-process rather than shelling out to `rq info
-    # --url redis://:<password>@...`: that put the Redis password in the
-    # argv of a subprocess any local user can read in ps, and the status
-    # probe is reachable without authentication, so its timing was the
-    # attacker's to choose.
+    # Do not run `rq info --url redis://:<password>@...` in a subprocess.
+    # The Redis password goes in its argv, and all local users can read
+    # it in ps. The status probe needs no authentication, so an attacker
+    # chooses when it runs.
     connection = redis_client.get_client(
         config.KV_JOB_DB_INDEX, decode_responses=False
     )
@@ -55,6 +54,7 @@ def count_workers():
 
 def count_started_jobs():
     """
-    Return the number of jobs that run now in the job queue.
+    Return the number of jobs that run now in the job queue. Enable the
+    job queue (ENABLE_JOB_QUEUE) before you call this function.
     """
     return job_queue.started_job_registry.count

@@ -1,14 +1,14 @@
 """
-Lazy, shared Redis client factory.
+Make the shared Redis clients. The clients connect lazily.
 
-redis.StrictRedis only opens a connection on the first command, so
-building a client is cheap and non-blocking; the stores used to force a
-connection at import time with a ping, which slowed startup and made the
-whole process fail when Redis was momentarily unreachable.
+redis.StrictRedis opens a connection only on the first command. Thus a
+new client costs little and does not block, and the process starts even
+when Redis is unreachable. In that case, the first command raises the
+connection error.
 
-Clients are memoized per (db index, decode_responses): a given logical
-store reuses the same client and its connection pool instead of opening
-a new one on every call.
+The module memoizes one client per (db index, decode_responses) pair.
+Each logical store uses the same client and its connection pool again,
+and does not open a new one at each call.
 """
 
 import redis
@@ -20,8 +20,8 @@ _clients = {}
 
 def get_client(db_index, decode_responses=True):
     """
-    Return a memoized Redis client for the given db index. The connection
-    is opened lazily on the first command, not here.
+    Return the memoized Redis client of the given db index. The client
+    opens its connection on the first command, not here.
     """
     key = (db_index, decode_responses)
     client = _clients.get(key)

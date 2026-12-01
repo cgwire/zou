@@ -1,3 +1,7 @@
+from unittest import mock
+
+import redis
+
 from tests.base import ApiDBTestCase
 from zou.app import config
 from zou.app.services import (
@@ -8,27 +12,6 @@ from zou.app.stores import config_store
 
 
 class ConfigStoreTestCase(ApiDBTestCase):
-    def setUp(self):
-        super().setUp()
-        for key in self._all_keys():
-            config_store.config_store.delete(key)
-
-    def tearDown(self):
-        for key in self._all_keys():
-            config_store.config_store.delete(key)
-        super().tearDown()
-
-    @staticmethod
-    def _all_keys():
-        return [
-            config_store.USER_LIMIT_KEY,
-            config_store.DEFAULT_TIMEZONE_KEY,
-            config_store.DEFAULT_LOCALE_KEY,
-            config_store.NOMAD_HOST_KEY,
-            config_store.NOMAD_NORMALIZE_JOB_KEY,
-            config_store.NOMAD_PLAYLIST_JOB_KEY,
-        ]
-
     # --- USER_LIMIT ---
 
     def test_get_user_limit_fallback(self):
@@ -326,3 +309,19 @@ class ConfigStoreTestCase(ApiDBTestCase):
             config.USER_LIMIT = original_limit
             config.DEFAULT_TIMEZONE = original_tz
             config.JOB_QUEUE_NOMAD_HOST = original_host
+
+    # --- Redis unreachable ---
+
+    def test_an_unreachable_redis_falls_back_on_the_environment(self):
+        """
+        Without Redis, the getters return the environment values and the
+        sync at startup does not fail.
+        """
+        down = mock.Mock()
+        down.get.side_effect = redis.ConnectionError("down")
+        down.set.side_effect = redis.ConnectionError("down")
+        with mock.patch.object(config_store, "config_store", down):
+            self.assertEqual(config_store.get_user_limit(), config.USER_LIMIT)
+            self.assertEqual(
+                config_store.sync_config()["user_limit"], config.USER_LIMIT
+            )

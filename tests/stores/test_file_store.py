@@ -1,5 +1,6 @@
 import os
 import unittest
+from contextlib import contextmanager
 from unittest import mock
 from unittest.mock import Mock
 
@@ -7,6 +8,7 @@ import pytest
 from flask_fs.errors import FileNotFound
 
 from zou.app import app
+from zou.app.services import stored_files_service
 from zou.app.stores import file_store
 from zou.app.utils import fs
 
@@ -65,6 +67,24 @@ class FileStoreTestCase(unittest.TestCase):
         file_name = "thumbnails-63e453f1-9655-49ad-acba-ff7f27c49e9d"
         result_path = file_store.path(file_store.pictures, file_name)
         self.assertTrue(os.path.exists(result_path))
+
+    def test_a_failed_local_write_keeps_the_previous_file(self):
+        key = "thumbnails-63e453f1-9655-49ad-acba-ff7f27c49e9d"
+        file_store.pictures.write(key, b"good")
+
+        class Broken:
+            def read(self):
+                raise OSError("disk full")
+
+        with self.assertRaises(OSError):
+            file_store.pictures.write(key, Broken())
+        file_path = file_store.path(file_store.pictures, key)
+        with open(file_path, "rb") as f:
+            self.assertEqual(f.read(), b"good")
+        self.assertEqual(os.listdir(os.path.dirname(file_path)), [key[11:]])
+        self.assertEqual(
+            os.stat(file_path).st_mode & 0o777, file_store._FILE_MODE
+        )
 
 
 class ReadGeneratorTestCase(unittest.TestCase):
@@ -574,3 +594,88 @@ class FileStoreConfirmedFileNotFoundTestCase(unittest.TestCase):
 
         with pytest.raises(fs.ConfirmedFileNotFound):
             list(file_store._measured_read(read_stream(), "tiles-some-id"))
+
+
+class SwiftError(Exception):
+    def __init__(self, http_status):
+        super().__init__(f"status {http_status}")
+        self.http_status = http_status
+
+
+class RemoveFilesTestCase(unittest.TestCase):
+    """
+    On S3 and Swift, Storage.delete also removes the keys that start with
+    the given key: the removal must delete the exact key. The registry is
+    unreachable here, so the removal runs without it.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.deleted = []
+        self.errors = {}
+        self.patch(
+            stored_files_service, "_session", side_effect=RuntimeError("db")
+        )
+
+    def delete_object(self, key):
+        if key in self.errors:
+            raise self.errors[key]
+        self.deleted.append(key)
+
+    def patch(self, *args, **kwargs):
+        patcher = mock.patch.object(*args, **kwargs)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def use_swift(self):
+        conn = Mock()
+        conn.delete_object.side_effect = lambda container, key: (
+            self.delete_object(key)
+        )
+
+        @contextmanager
+        def borrow():
+            yield conn
+
+        pictures = Mock()
+        pictures.backend._borrow = borrow
+        pictures.backend.name = "pictures"
+        self.patch(file_store, "pictures", pictures)
+        self.patch(file_store.config, "FS_BACKEND", "swift")
+
+    def test_swift_removal_deletes_the_exact_key(self):
+        self.use_swift()
+        file_store.remove_picture("thumbnails", "1", force=True)
+        self.assertEqual(self.deleted, ["thumbnails-1"])
+
+    def test_s3_removal_deletes_the_exact_key(self):
+        movies = Mock()
+        movies.backend.bucket.Object.side_effect = lambda key: Mock(
+            delete=lambda: self.delete_object(key)
+        )
+        self.patch(file_store, "movies", movies)
+        self.patch(file_store.config, "FS_BACKEND", "s3")
+        file_store.remove_movie("lowdef", "1", force=True)
+        self.assertEqual(self.deleted, ["lowdef-1"])
+
+    def test_every_object_is_tried_and_the_first_failure_raised(self):
+        """
+        A missing object counts as removed. A failure does not stop the
+        removal of the next objects.
+        """
+        self.errors = {
+            "thumbnails-1": SwiftError(404),
+            "thumbnails-2": SwiftError(503),
+        }
+        files = [("pictures", "thumbnails", i) for i in ("1", "2", "3")]
+        self.use_swift()
+        with pytest.raises(SwiftError) as error:
+            file_store.remove_files(files, force=True)
+        self.assertEqual(error.value.http_status, 503)
+        self.assertEqual(self.deleted, ["thumbnails-3"])
+
+    def test_files_stay_until_remove_files_or_force(self):
+        self.use_swift()
+        self.patch(file_store.config, "REMOVE_FILES", False)
+        file_store.remove_picture("thumbnails", "1")
+        self.assertEqual(self.deleted, [])

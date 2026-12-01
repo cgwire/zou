@@ -36,14 +36,10 @@ class CommandsTestCase(ApiDBTestCase):
         self.store = auth_tokens_store
         self.store.clear()
 
-    def test_clean_auth_tokens_revoked(self):
-        self.store.add("testkey", "false")
-        self.store.add("testkey2", "false")
-        self.assertEqual(len(self.store.keys()), 2)
-        self.store.add("testkey2", "true")
+    def test_clean_auth_tokens_keeps_the_revoked_tokens_revoked(self):
+        self.store.add("revoked-jti", "true")
         commands.clean_auth_tokens()
-        self.assertEqual(len(self.store.keys()), 1)
-        self.assertEqual(self.store.keys()[0], "testkey")
+        self.assertTrue(self.store.is_revoked("revoked-jti"))
 
     def test_init_data(self):
         commands.init_data()
