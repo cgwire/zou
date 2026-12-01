@@ -14,11 +14,18 @@ from ldap3.core.exceptions import (
 )
 
 from tests.services.cases import AuthTestCase
-from tests.services.ldap_fixtures import BASE_DN, LdapDirectoryMixin, ad_user
+from tests.services.ldap_fixtures import (
+    BASE_DN,
+    LdapDirectoryMixin,
+    ad_user,
+    openldap_group,
+    openldap_person,
+)
 from zou.app import app, config, db
 from zou.app.exceptions import (
     InactiveUserException,
     IsUserLimitReachedException,
+    LdapAmbiguousGroupException,
     LdapAmbiguousUserException,
     LdapGroupNotFoundException,
     MissingOTPException,
@@ -189,7 +196,7 @@ class LdapStrategyTestCase(AuthTestCase):
         # The connection is a mock: the entry read after the bind is
         # LdapLegacyDirectoryTestCase's business.
         patcher = mock.patch.object(
-            ldap_service, "read_legacy_user", return_value={"active": True}
+            ldap_service, "get_legacy_refusal", return_value=None
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -314,8 +321,8 @@ class LdapStrategyTestCase(AuthTestCase):
 
 class LdapLegacyDirectoryTestCase(LdapDirectoryMixin, AuthTestCase):
     """
-    The legacy login reads the entry of the person through its own
-    connection, and refuses what the sync would deactivate.
+    The legacy login looks at the bound entry through its own connection,
+    and refuses what this connection proves the sync would deactivate.
     """
 
     group = f"cn=Kitsu,ou=Groups,{BASE_DN}"
@@ -335,9 +342,20 @@ class LdapLegacyDirectoryTestCase(LdapDirectoryMixin, AuthTestCase):
             self.addCleanup(app.config.__setitem__, key, app.config[key])
             app.config[key] = value
 
+    def use_openldap(self, entries, **overrides):
+        self.use_directory(
+            entries, LDAP_IS_AD=False, LDAP_IS_AD_SIMPLE=False, **overrides
+        )
+
     def jdoe(self, **attributes):
         attributes.setdefault("userPassword", "secret")
         return f"cn=jdoe,{BASE_DN}", ad_user("jdoe", **attributes)
+
+    def openldap_jdoe(self, dn=f"uid=jdoe,{BASE_DN}", **attributes):
+        entry = openldap_person("jdoe")
+        entry["userPassword"] = "secret"
+        entry.update(attributes)
+        return dn, entry
 
     def kitsu_group(self):
         return self.group, {"objectClass": "group"}
@@ -347,12 +365,15 @@ class LdapLegacyDirectoryTestCase(LdapDirectoryMixin, AuthTestCase):
         self.assertTrue(Person.get(self.person_id).active)
         self.assertEqual(self.failed_attemps(), 0)
 
+    def assert_logs_in(self):
+        self.assertEqual(self.authenticate("secret")["id"], self.person_id)
+
     def test_an_entry_of_the_group_logs_in(self):
         self.use_directory(
             [self.kitsu_group(), self.jdoe(memberOf=self.group)],
             LDAP_GROUP=self.group,
         )
-        self.assertEqual(self.authenticate("secret")["id"], self.person_id)
+        self.assert_logs_in()
 
     def test_a_wrong_password_is_still_counted(self):
         self.use_directory([self.jdoe()])
@@ -375,12 +396,72 @@ class LdapLegacyDirectoryTestCase(LdapDirectoryMixin, AuthTestCase):
             self.assert_refused_and_kept()
         connect.assert_not_called()
 
-    def test_a_missing_group_stops_the_login(self):
+    def test_an_unreadable_group_is_skipped(self):
+        # As before the check: the legacy login stops only on a proof.
         self.use_directory([self.jdoe()], LDAP_GROUP=self.group)
-        self.assertRaises(
-            LdapGroupNotFoundException, self.authenticate, "secret"
+        self.assert_logs_in()
+
+    def test_an_unreadable_entry_logs_in(self):
+        self.use_directory([self.jdoe()], LDAP_GROUP=self.group)
+        with mock.patch.object(
+            ldap_service, "read_bound_entry", return_value=None
+        ):
+            self.assert_logs_in()
+
+    def test_an_openldap_entry_without_status_logs_in(self):
+        _, entry = self.openldap_jdoe()
+        del entry["organizationalStatus"]
+        self.use_openldap([(f"uid=jdoe,{BASE_DN}", entry)])
+        self.assert_logs_in()
+
+    def test_an_openldap_entry_without_the_person_class_logs_in(self):
+        self.use_openldap(
+            [self.openldap_jdoe(objectClass=["account", "posixAccount"])]
         )
-        self.assertTrue(Person.get(self.person_id).active)
+        self.assert_logs_in()
+
+    def test_an_openldap_entry_marked_inactive_is_refused(self):
+        self.use_openldap([self.openldap_jdoe(organizationalStatus="left")])
+        self.assert_refused_and_kept()
+
+    def test_the_group_is_checked_on_the_bound_entry(self):
+        # Another entry of the same login sits in the group: it must not
+        # let the bound entry in.
+        other = f"uid=jdoe,ou=Other,{BASE_DN}"
+        self.use_openldap(
+            [
+                self.openldap_jdoe(),
+                self.openldap_jdoe(dn=other),
+                (self.group, openldap_group("Kitsu", [other])),
+            ],
+            LDAP_GROUP=self.group,
+        )
+        self.assert_refused_and_kept()
+
+    def test_an_openldap_member_of_the_group_logs_in(self):
+        dn = f"uid=jdoe,{BASE_DN}"
+        self.use_openldap(
+            [
+                self.openldap_jdoe(),
+                (self.group, openldap_group("Kitsu", [dn])),
+            ],
+            LDAP_GROUP=self.group,
+        )
+        self.assert_logs_in()
+
+    def test_an_ambiguous_group_stops_the_login(self):
+        dn = f"uid=jdoe,{BASE_DN}"
+        self.use_openldap(
+            [
+                self.openldap_jdoe(),
+                (self.group, openldap_group("Kitsu", [dn])),
+                (f"cn=Kitsu,{BASE_DN}", openldap_group("Kitsu", [dn])),
+            ],
+            LDAP_GROUP="Kitsu",
+        )
+        self.assertRaises(
+            LdapAmbiguousGroupException, self.authenticate, "secret"
+        )
 
 
 class LdapSearchBindTestCase(LdapDirectoryMixin, AuthTestCase):
@@ -847,7 +928,7 @@ class LdapSearchBindTestCase(LdapDirectoryMixin, AuthTestCase):
         ) as open_service_connection, mock.patch(
             "ldap3.Connection"
         ), mock.patch.object(
-            ldap_service, "read_legacy_user", return_value={"active": True}
+            ldap_service, "get_legacy_refusal", return_value=None
         ):
             self.assertEqual(self.login("jdoe")["id"], person["id"])
         open_service_connection.assert_not_called()

@@ -284,9 +284,9 @@ def ldap_auth_strategy(person, password, app):
     be authenticated. If the person is not from LDAP, the default auth
     strategy can try to connect. This occurs only if the LDAP_FALLBACK
     flag is set in the configuration. The bind goes through the connection
-    of ldap_service, thus the TLS and timeout settings apply to it. As after
-    a sync, an excluded account, an entry out of LDAP_GROUP and an inactive
-    entry cannot log in: the entry is read through the bound connection.
+    of ldap_service, thus the TLS and timeout settings apply to it. An
+    excluded account is refused. So is an entry that the bound connection
+    proves out of LDAP_GROUP or inactive, as the sync would deactivate it.
     """
     if person["is_generated_from_ldap"]:
         settings = ldap_service.get_settings()
@@ -298,7 +298,7 @@ def ldap_auth_strategy(person, password, app):
             _spend_password_check_time(password)
             raise WrongUserException()
         try:
-            user = ldap_service.check_legacy_password(
+            refusal = ldap_service.check_legacy_password(
                 settings, person, password
             )
         except LDAPSocketOpenError:
@@ -319,22 +319,13 @@ def ldap_auth_strategy(person, password, app):
                     f"LDAP cannot authenticate user: {person['email']}"
                 )
             raise
-        except LdapAmbiguousUserException as exception:
-            app.logger.error(f"LDAP login refused: {exception}")
-            raise WrongUserException()
-        except (LDAPAttributeError, LDAPInvalidFilterError) as exception:
-            app.logger.error(
-                "LDAP login impossible, check LDAP_USER_FILTER and the "
-                f"LDAP_*_ATTRIBUTE settings: {exception}"
-            )
-            raise NoAuthStrategyConfigured()
-        if user is None or not user["active"]:
+        if refusal is not None:
             # The sync deactivates such a person. Its own connection may
             # not see everything the service account sees: the login is
             # refused, the person is left as it is.
             app.logger.warning(
                 f"LDAP login refused for {person['email']}: the directory "
-                "entry is missing, out of LDAP_GROUP or inactive."
+                f"entry is {refusal}."
             )
             raise WrongUserException()
         return person
