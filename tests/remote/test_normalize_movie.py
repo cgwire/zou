@@ -13,8 +13,11 @@ class FakeStorage:
     keys written to it.
     """
 
+    encryptor = None
+
     def __init__(self):
         self.written = []
+        self.backend = self
 
     def read_chunks(self, filename):
         with open("./tests/fixtures/videos/test_preview_small.mp4", "rb") as f:

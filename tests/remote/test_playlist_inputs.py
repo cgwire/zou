@@ -5,21 +5,36 @@ import unittest
 from zou.remote import playlist as remote_playlist
 
 
-class FakeStorage:
+class FakeBackend:
     """
-    A storage holding movies under the given keys only, like an instance
-    that skipped the high def normalization.
+    A storage backend holding movies under the given keys only, like an
+    instance that skipped the high def normalization. A key of `failing`
+    raises a transient error.
     """
 
-    def __init__(self, keys):
+    encryptor = None
+
+    def __init__(self, keys, failing=()):
         self.keys = keys
+        self.failing = failing
         self.reads = []
 
     def read_chunks(self, filename):
         self.reads.append(filename)
+        if filename in self.failing:
+            raise ConnectionError("503 Service Unavailable")
         if filename not in self.keys:
             raise FileNotFoundError(filename)
         yield b"movie-bytes"
+
+
+class FakeStorage:
+    def __init__(self, keys, failing=()):
+        self.backend = FakeBackend(keys, failing)
+
+    @property
+    def reads(self):
+        return self.backend.reads
 
 
 class FetchInputsTestCase(unittest.TestCase):
@@ -34,6 +49,14 @@ class FetchInputsTestCase(unittest.TestCase):
             # The failed attempt on the high def key left no empty file.
             self.assertEqual(os.listdir(outdir), [filename])
         self.assertEqual(storage.reads, ["previews-abc", "lowdef-abc"])
+
+    def test_a_transient_error_does_not_fall_back_to_a_lower_version(self):
+        storage = FakeStorage({"lowdef-abc"}, failing={"previews-abc"})
+        with tempfile.TemporaryDirectory() as outdir:
+            with self.assertRaises(ConnectionError):
+                remote_playlist._fetch_inputs(storage, outdir, ["abc"])
+            self.assertEqual(os.listdir(outdir), [])
+        self.assertEqual(storage.reads, ["previews-abc"])
 
     def test_a_movie_stored_nowhere_fails_the_fetch(self):
         storage = FakeStorage(set())

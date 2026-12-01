@@ -64,13 +64,48 @@ def make_key(prefix, file_id):
     return f"{prefix}-{file_id}"
 
 
+MISSING_OBJECT_ERROR_CODES = {"404", "NoSuchKey", "NoSuchBucket", "NotFound"}
+
+
+def is_missing_object_error(error):
+    """
+    Return True if the storage confirmed that the object does not exist: a
+    404 or a missing-object code, or a missing file of the local backend.
+    A transient failure (5xx, timeout, authentication) returns False.
+    """
+    if isinstance(error, FileNotFoundError):
+        return True
+    for attribute in ("http_status", "status", "status_code"):
+        if getattr(error, attribute, None) == 404:
+            return True
+    response = getattr(error, "response", None)
+    if isinstance(response, dict):
+        metadata = response.get("ResponseMetadata") or {}
+        code = (response.get("Error") or {}).get("Code")
+        return (
+            metadata.get("HTTPStatusCode") == 404
+            or code in MISSING_OBJECT_ERROR_CODES
+        )
+    return False
+
+
 def get_file_from_storage(storage, output_file_path, filename):
+    """
+    Download the object to the given path, unless a non-empty copy is
+    already there. Read from the backend directly: flask_fs first calls
+    exists(), which returns False for any S3 or Swift error, and so turns
+    a transient failure into a missing file.
+    """
     if (
         not os.path.isfile(output_file_path)
         or os.path.getsize(output_file_path) == 0
     ):
+        backend = storage.backend
+        chunks = backend.read_chunks(filename)
+        if backend.encryptor is not None:
+            chunks = backend.encryptor.decrypt_file_from_generator(chunks)
         with open(output_file_path, "wb") as output_file:
-            for chunk in storage.read_chunks(filename):
+            for chunk in chunks:
                 output_file.write(chunk)
     return output_file_path
 

@@ -12,6 +12,7 @@ from zou.remote.config_payload import (
     get_config_from_payload,
     get_file_from_storage,
     get_storage,
+    is_missing_object_error,
     make_key,
     put_file_to_storage,
     setup_logging,
@@ -36,8 +37,10 @@ MOVIE_PREFIXES = ["previews", "lowdef", "source"]
 def _fetch_input(storage, outdir, input_id):
     """
     Fetch one movie from the object storage, whichever version it holds.
-    Return a (local path, file name) tuple. Raise the error of the last
-    version if no version can be read.
+    Return a (local path, file name) tuple. Try the next version only if
+    the storage confirmed that this one does not exist: a transient error
+    stops the fetch, so that the playlist is not built from a lower
+    version. If no version exists, raise the error of the last one.
     """
     last_error = None
     for prefix in MOVIE_PREFIXES:
@@ -55,6 +58,8 @@ def _fetch_input(storage, outdir, input_id):
             # the next attempt must not take for a fetched movie.
             if os.path.exists(file_path):
                 os.remove(file_path)
+            if not is_missing_object_error(error):
+                raise
             logger.warning(
                 "Movie %s not read from %s (%s), trying the next version",
                 input_id,
