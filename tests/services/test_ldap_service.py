@@ -732,6 +732,26 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         self.assertFalse(os.path.exists(os.path.dirname(path)))
         self.assertTrue(Person.get(person["id"]).has_avatar)
 
+    def test_sync_goes_on_after_an_unreadable_photo(self):
+        settings = self.directory(
+            [
+                (
+                    f"cn={login},cn=Users,{BASE_DN}",
+                    ad_user(login, thumbnailPhoto=b"not a picture"),
+                )
+                for login in ["jdoe", "jroe"]
+            ]
+        )
+        with mock.patch.object(commands_service, "_ldap_alert") as alert:
+            self.sync(settings)
+        for login in ["jdoe", "jroe"]:
+            person = Person.get_by(desktop_login=login)
+            self.assertFalse(person.has_avatar)
+        messages = " ".join(call.args[0] for call in alert.call_args_list)
+        self.assertEqual(alert.call_count, 2)
+        self.assertIn("photo of jdoe", messages)
+        self.assertIn("photo of jroe", messages)
+
     def test_sync_applies_role_groups(self):
         settings = self.role_directory()
         alice = self.ldap_person_with_role("alice", "user")

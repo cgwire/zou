@@ -24,6 +24,7 @@ from ldap3.core.exceptions import (
     LDAPSSLConfigurationError,
     LDAPStartTLSError,
 )
+from PIL import Image
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.expression import not_
 from tabulate import tabulate
@@ -476,16 +477,26 @@ def _ldap_save_thumbnail(person, thumbnail):
     """
     Store the directory photo as the avatar of the given person. The files
     go into a private temporary folder, removed even when the photo cannot
-    be converted.
+    be converted. A photo that cannot be read is reported and left out: the
+    sync goes on with the next persons.
     """
     with tempfile.TemporaryDirectory() as folder:
         thumbnail_path = os.path.join(folder, "ldap_th.jpg")
         with open(thumbnail_path, "wb") as th_file:
             th_file.write(thumbnail)
-        thumbnail_png_path = thumbnail_utils.convert_jpg_to_png(thumbnail_path)
-        thumbnail_utils.turn_into_thumbnail(
-            thumbnail_png_path, size=thumbnail_utils.BIG_SQUARE_SIZE
-        )
+        try:
+            thumbnail_png_path = thumbnail_utils.convert_jpg_to_png(
+                thumbnail_path
+            )
+            thumbnail_utils.turn_into_thumbnail(
+                thumbnail_png_path, size=thumbnail_utils.BIG_SQUARE_SIZE
+            )
+        except (OSError, Image.DecompressionBombError) as exception:
+            _ldap_alert(
+                f"the photo of {person['desktop_login']} cannot be read, "
+                f"it is left out: {exception}"
+            )
+            return
         file_store.add_picture("thumbnails", person["id"], thumbnail_png_path)
     persons_service.update_person(
         person["id"], {"has_avatar": True}, bypass_protected_accounts=True
