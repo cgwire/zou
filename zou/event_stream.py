@@ -321,7 +321,6 @@ def on_open_playlist(data):
     room, room_id = _get_room_from_data(data)
     if not _check_room_access(room_id):
         return
-    rooms_data[room_id] = room
     join_room(room_id)
     _emit_people_updated(room_id, room["people"])
 

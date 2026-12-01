@@ -126,6 +126,22 @@ class EventStreamRoomAccessTestCase(unittest.TestCase):
         }
         self.assertTrue({"socket_users", "joined_rooms"} <= leave)
 
+    def test_opening_a_playlist_stores_no_room_state(self):
+        """
+        A socket that only opens the playlist page is not in the people of
+        the room: the state is stored by a join and removed by the last
+        leave. A state stored on open is never removed, one per playlist.
+        """
+        self.assertNotIn(
+            "rooms_data",
+            {
+                n.value.id
+                for n in ast.walk(function_node("on_open_playlist"))
+                if isinstance(n, ast.Subscript)
+                and isinstance(n.value, ast.Name)
+            },
+        )
+
 
 def returns_for_preview(statement):
     """
