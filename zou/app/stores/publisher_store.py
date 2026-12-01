@@ -18,8 +18,8 @@ last_attempt = 0
 def publish(event, data):
     """
     Send the event to the ``/events`` namespace through the Redis message
-    queue. If ``init`` could not connect to Redis, try again, at most once
-    every RETRY_DELAY seconds, and drop the event while Redis is down.
+    queue. If ``init`` could not connect to Redis, call it again, at most
+    once every RETRY_DELAY seconds. While Redis is down, drop the events.
     """
     if socketio is None and time.monotonic() - last_attempt > RETRY_DELAY:
         init()
@@ -29,9 +29,8 @@ def publish(event, data):
 
 def init():
     """
-    Initialize key value store that will be used for the event publishing.
-    That way the main API takes advantage of Redis pub/sub capabilities to push
-    events to the event stream API.
+    Connect to the key value store of the events. The main API uses
+    Redis pub/sub to push the events to the event stream API.
     Return the Socket.IO client. If Redis is unreachable, log a warning
     and return None: ``publish`` drops the events and tries again later.
     """

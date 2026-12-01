@@ -15,7 +15,7 @@ NOMAD_NORMALIZE_JOB_KEY = "config:nomad_normalize_job"
 NOMAD_PLAYLIST_JOB_KEY = "config:nomad_playlist_job"
 NOMAD_TILE_JOB_KEY = "config:nomad_tile_job"
 
-# Lazily connected: the pool opens on the first command, not at import.
+# The client connects on the first command, not at import.
 config_store = redis_client.get_client(config.KV_CONFIG_DB_INDEX)
 
 
@@ -110,11 +110,11 @@ def get_config_comparison():
 
 def sync_config():
     """
-    Read config values from environment variables and push them to
-    Redis if absent or different. Called at app startup and by the
-    ``reload-config`` CLI command.
-    Returns a dict of the environment values. If Redis is unreachable,
-    log a warning and return them anyway.
+    Read the config values from the environment variables. If a value
+    is absent from Redis or different, write it to Redis. The app calls
+    this function at startup, and the ``reload-config`` CLI command
+    calls it too. Return a dict of the environment values. If Redis is
+    unreachable, log a warning and return them anyway.
     """
     return {
         "user_limit": _sync(USER_LIMIT_KEY, config.USER_LIMIT),

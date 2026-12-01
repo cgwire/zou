@@ -1,15 +1,15 @@
 """
-Keystone token shared between the processes talking to Swift.
+Keystone token that all the processes connected to Swift share.
 
-A swiftclient.Connection authenticates against Keystone the first time
-it is used. RQ runs every job in a fork of its own, so each job opened
-fresh connections and asked Keystone for a token again: one identity
-call per stored file, and a job failure whenever Keystone hiccuped. The
-storage URL and token are kept here instead, for every process to reuse
-until the TTL runs out or Swift refuses the token.
+A swiftclient.Connection authenticates against Keystone at its first
+use. RQ runs each job in its own fork. Without this module, each job
+opens new connections and asks Keystone for a new token: one identity
+call for each stored file, and a failed job at each Keystone failure.
+This module keeps the storage URL and the token. All the processes use
+them again until the TTL expires or Swift refuses the token.
 
-Redis being unavailable is never an error: the connection authenticates
-as it would without the cache.
+If Redis is unavailable, it is not an error: the connection
+authenticates as it does without the cache.
 """
 
 import hashlib
@@ -25,15 +25,15 @@ logger = logging.getLogger(__name__)
 
 KEY_PREFIX = "swift:auth:"
 
-# Lazily connected: the pool opens on the first command, not at import.
+# The client connects on the first command, not at import.
 swift_auth_store = redis_client.get_client(config.KV_CONFIG_DB_INDEX)
 
 
 def make_key(authurl, user, os_options):
     """
-    Build the cache key of an identity: two storages configured with
-    different credentials or projects never share a token. Hashed so
-    that the user name does not show up in Redis.
+    Make the cache key of an identity. Two storages with different
+    credentials or projects never share a token. The key is a hash, so
+    the user name does not show in Redis.
     """
     options = os_options or {}
     identity = json.dumps(
@@ -51,8 +51,8 @@ def make_key(authurl, user, os_options):
 
 def get(key):
     """
-    Return the cached ``(storage_url, token)`` pair, or ``(None, None)``
-    when there is none or Redis cannot be read.
+    Return the cached ``(storage_url, token)`` pair. If there is no pair
+    or Redis cannot be read, return ``(None, None)``.
     """
     try:
         value = swift_auth_store.get(key)
@@ -70,8 +70,7 @@ def get(key):
 
 def add(key, url, token, ttl):
     """
-    Share a freshly obtained ``(storage_url, token)`` pair for ``ttl``
-    seconds.
+    Share a new ``(storage_url, token)`` pair for ``ttl`` seconds.
     """
     if not url or not token or ttl <= 0:
         return

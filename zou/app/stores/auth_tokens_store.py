@@ -8,7 +8,7 @@ from zou.app.stores import redis_client
 
 logger = logging.getLogger(__name__)
 
-# Lazily connected: the pool opens on the first command, not at import.
+# The client connects on the first command, not at import.
 revoked_tokens_store = redis_client.get_client(
     config.AUTH_TOKEN_BLACKLIST_KV_INDEX
 )
@@ -16,7 +16,7 @@ revoked_tokens_store = redis_client.get_client(
 
 def add(key, token, ttl=None):
     """
-    Store the given value at given key. If ttl is set (seconds or
+    Store the given value at the given key. If ttl is set (seconds or
     timedelta), the key expires after ttl.
     """
     return revoked_tokens_store.set(key, token, ex=ttl)
@@ -24,21 +24,24 @@ def add(key, token, ttl=None):
 
 def get(key):
     """
-    Return the value stored at given key, or None if there is no value.
+    Return the value stored at the given key, or None if there is no
+    value.
     """
     return revoked_tokens_store.get(key)
 
 
 def add_to_token_set(key, token, ttl, size):
     """
-    Add given token to the token set stored at given key, valid for ttl
-    seconds. Each token of the set expires on its own. The set holds size
-    tokens at most: the ones that expire first make room for the new one.
+    Add the given token to the token set stored at the given key. The
+    token is valid for ttl seconds. Each token of the set expires on its
+    own. The set holds size tokens at most: the tokens that expire first
+    make room for the new one.
 
-    The set is stored as a JSON string, so the commands that read every key
-    of the store as a string still work. Reading and writing it run in one
-    transaction: Redis refuses the write when another client changes the key
-    in between, and the transaction starts over.
+    The store keeps the set as a JSON string, so the commands that read
+    every key of the store as a string still work. One transaction reads
+    and writes the set. If another client changes the key between the
+    read and the write, Redis refuses the write and the transaction
+    starts again.
     """
 
     def add(pipe):
@@ -55,8 +58,8 @@ def add_to_token_set(key, token, ttl, size):
 
 def get_token_set(key):
     """
-    Return the valid tokens of the token set stored at given key, with the
-    seconds each one has left.
+    Return the valid tokens of the token set stored at the given key,
+    with the number of seconds that each token has left.
     """
     now = time.time()
     tokens = _read_token_set(revoked_tokens_store, key, now)
@@ -65,8 +68,9 @@ def get_token_set(key):
 
 def remove_from_token_set(key, token):
     """
-    Remove given token from the token set stored at given key. Return True
-    if the token was valid: of two calls for the same token, only one does.
+    Remove the given token from the token set stored at the given key.
+    Return True if the token was valid. If two calls remove the same
+    token, only one of them returns True.
     """
 
     def remove(pipe):
@@ -99,15 +103,15 @@ def _write_token_set(pipe, key, tokens, now):
 
 def delete(key):
     """
-    Remove the value stored at given key. Return the number of removed
-    keys: 1 or 0.
+    Remove the value stored at the given key. Return the number of
+    removed keys: 1 or 0.
     """
     return revoked_tokens_store.delete(key)
 
 
 def keys():
     """
-    Get all keys available in the store.
+    Return all the keys of the store.
     """
     return [x for x in revoked_tokens_store.keys()]
 
