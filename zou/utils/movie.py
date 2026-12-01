@@ -72,9 +72,6 @@ def generate_thumbnail(movie_path):
     file_target_path = os.path.join(tempfile.gettempdir(), file_target_name)
 
     try:
-        # `update=1` lets the image2 muxer write a single PNG to a
-        # plain (non-pattern) filename on ffmpeg ≥ 6, which otherwise
-        # refuses the path and skips the write.
         ffmpeg.input(movie_path, ss="00:00:00").output(
             file_target_path, vframes=1, update=1
         ).overwrite_output().run(quiet=True)
