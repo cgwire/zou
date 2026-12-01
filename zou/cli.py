@@ -276,13 +276,12 @@ def upgrade_db(no_telemetry=False):
 
 
 @cli.command()
-@click.option("--revision", default=None)
+@click.option("--revision", default="head", show_default=True)
 def stamp_db(revision):
-    "Set the database schema revision to --revision (default: head)."
+    "Set the database schema revision to --revision."
     from alembic import command
 
-    cfg = _get_alembic_config()
-    command.stamp(cfg, revision if revision is not None else "head")
+    command.stamp(_get_alembic_config(), revision)
 
 
 @cli.command()
@@ -945,15 +944,13 @@ def upload_files_to_cloud_storage(days):
 
 
 @cli.command()
-@click.option("--project-id")
+@click.option("--project-id", required=True)
 def clean_tasks_data(project_id):
     """
     Compute again, for the tasks of the given project, the fields that come
     from the comment history and the time spents (status, retake count,
     duration, start, end, done and last comment dates).
     """
-    if project_id is None:
-        raise click.UsageError("--project-id is required.")
     from zou.app.commands import commands_service as commands
 
     commands.reset_tasks_data(project_id)
