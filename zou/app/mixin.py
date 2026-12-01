@@ -11,7 +11,12 @@ class ArgsMixin(object):
 
     def get_args(self, descriptors, location=None):
         """
-        Retrieve arguments from GET or POST queries.
+        Return a dict of the arguments that the descriptors name. A
+        descriptor is a name, a (name, default, required, type, action)
+        tuple cut after any field, or a dict with the same keys. Read the
+        query string and form values, then the JSON body, unless location
+        names other request attributes. Raise WrongParameterException for
+        a missing required argument or a value the type refuses.
         """
         if location is None:
             location = ["values", "json"] if request.is_json else ["values"]
@@ -99,7 +104,8 @@ class ArgsMixin(object):
 
     def clear_empty_fields(self, data, ignored_fields=None):
         """
-        Remove fields set to None from data dict.
+        Remove the fields set to None from the data dict, except the
+        ignored fields. Change data in place and return it.
         """
         if ignored_fields is None:
             ignored_fields = []
@@ -110,13 +116,15 @@ class ArgsMixin(object):
 
     def get_page(self):
         """
-        Returns page requested by the user as an integer.
+        Returns page requested by the user as an integer, -1 when it is
+        not given.
         """
         return self.get_integer_parameter("page", -1)
 
     def get_limit(self):
         """
-        Returns limit requested by the user as an integer.
+        Returns limit requested by the user as an integer, 0 when it is
+        not given.
         """
         return self.get_integer_parameter("limit", 0)
 
@@ -202,18 +210,25 @@ class ArgsMixin(object):
 
     def get_bool_parameter(self, field_name, default="false"):
         """
-        Returns bool parameter value matching `field_name`.
+        Returns True when the query parameter matching `field_name` is
+        "true" (any case), False for any other value.
         """
         options = request.args
         return options.get(field_name, default).lower() == "true"
 
     def get_date_parameter(self, field_name):
         """
-        Returns date parameter value matching `field_name`.
+        Returns date parameter value matching `field_name`, parsed by
+        parse_date_parameter.
         """
         return self.parse_date_parameter(self.get_text_parameter(field_name))
 
     def parse_date_parameter(self, param):
+        """
+        Return the datetime or the date that param holds, or None when
+        param is None. Raise WrongParameterException when param is neither
+        a datetime nor a date string.
+        """
         date = None
         if param is None:
             return date
@@ -231,7 +246,8 @@ class ArgsMixin(object):
 
     def check_id_parameter(self, uuid):
         """
-        Check if the given UUID is valid.
+        Check if the given UUID is valid. Raise WrongParameterException
+        when it is not, else return True.
         """
         if not fields.is_valid_id(uuid):
             raise WrongParameterException("Wrong UUID format.")
@@ -239,7 +255,8 @@ class ArgsMixin(object):
 
     def get_id_parameter(self, field_name, default=None):
         """
-        Returns ID parameter value matching `field_name`.
+        Returns the value of the `<field_name>_id` query parameter. Raise
+        WrongParameterException when it is set and is not a valid ID.
         """
         entity_id = self.get_text_parameter(field_name + "_id", default)
         if entity_id is not None and entity_id != "":

@@ -3,8 +3,13 @@ Realtime event stream (WebSocket) server.
 
 This process fans out Zou events and hosts the collaborative "preview
 rooms". SocketIO message delivery is shared across processes through the
-Redis message_queue, BUT the presence state below (rooms_data,
+Redis message_queue, BUT the state below (socket_tokens, rooms_data,
 user_rooms, server_stats) lives in this process's memory.
+
+The API publishes its events to the whole /events namespace: each
+connected socket gets each event. If Redis is not available, the API
+events do not get here, but the preview room events of this process
+still get to their room.
 
 Consequence: run the event stream as a SINGLE process. It uses gevent
 (one process, many greenlets) and is meant to be deployed that way; do
@@ -270,6 +275,11 @@ def connected(auth):
 
 @socketio.on("disconnect", namespace="/events")
 def disconnected(_):
+    """
+    Remove the user from all the review rooms of the user and update the
+    connection count. If the token is not valid any more, the user stays
+    in the people list of the rooms.
+    """
     try:
         _authenticate()
         user_id = _connection_identity()
@@ -288,6 +298,11 @@ def disconnected(_):
 
 @socketio.on_error("/events")
 def on_error(error):
+    """
+    Log the error of a socket handler and decrease the connection count.
+    The count decreases for an error in any handler of the namespace, not
+    only in the connect handler.
+    """
     server_stats["nb_connections"] -= 1
     if server_stats["nb_connections"] < 0:
         server_stats["nb_connections"] = 0
@@ -304,10 +319,11 @@ def rooms():
 @authenticated
 def on_open_playlist(data):
     """
-    when a person opens the playlist page he immediately enters the
-    websocket room. This way he can see in live which people are in the
-    review room. The user still has to explicitly enter the review room
-    to actually be in sync with the other users.
+    When a person opens the playlist page, if the person can access the
+    playlist, the socket immediately enters the websocket room. This way
+    the person can see in live which people are in the review room. The
+    user still has to explicitly enter the review room to actually be in
+    sync with the other users.
     """
     room, room_id = _get_room_from_data(data)
     if not _check_room_access(room_id):
@@ -332,8 +348,11 @@ def on_close_playlist(data):
 @authenticated
 def on_join(data):
     """
-    When a person joins the review room, we notify all its members that a
-    new person is added to the room.
+    When a person who can access the playlist joins the review room, add
+    the person to the room and send the people list and the room state to
+    the room. If the room was empty, its state comes from the given data.
+    The socket must already be in the websocket room (open-playlist) to get
+    these messages.
     """
     user_id = _connection_identity()
     room, room_id = _get_room_from_data(data)
@@ -353,6 +372,10 @@ def on_join(data):
 @socketio.on("preview-room:leave", namespace="/events")
 @authenticated
 def on_leave(data):
+    """
+    Remove the user from the people list of the review room and send the
+    new list to the room. The socket stays in the websocket room.
+    """
     user_id = _connection_identity()
     room_id = data.get("playlist_id", "")
     _leave_room(room_id, user_id)
@@ -369,6 +392,11 @@ def _is_preview_user():
 @socketio.on("preview-room:room-updated", namespace="/events")
 @authenticated
 def on_room_updated(data, only_newcomer=False):
+    """
+    Store the playing state of the given room and send it to the room.
+    There is no access check on the room: only the preview accounts are
+    refused.
+    """
     if _is_preview_user():
         return
     room, room_id = _get_room_from_data(data)
@@ -380,6 +408,10 @@ def on_room_updated(data, only_newcomer=False):
 @socketio.on("preview-room:add-annotation", namespace="/events")
 @authenticated
 def on_add_annotation(data):
+    """
+    Send the data to the review room. There is no access check on the
+    room: only the preview accounts are refused.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
@@ -389,6 +421,10 @@ def on_add_annotation(data):
 @socketio.on("preview-room:remove-annotation", namespace="/events")
 @authenticated
 def on_remove_annotation(data):
+    """
+    Send the data to the review room. There is no access check on the
+    room: only the preview accounts are refused.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
@@ -398,6 +434,10 @@ def on_remove_annotation(data):
 @socketio.on("preview-room:update-annotation", namespace="/events")
 @authenticated
 def on_update_annotation(data):
+    """
+    Send the data to the review room. There is no access check on the
+    room: only the preview accounts are refused.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
@@ -407,6 +447,10 @@ def on_update_annotation(data):
 @socketio.on("preview-room:change-version", namespace="/events")
 @authenticated
 def on_change_version(data):
+    """
+    Send the data to the review room. There is no access check on the
+    room: only the preview accounts are refused.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
@@ -416,6 +460,10 @@ def on_change_version(data):
 @socketio.on("preview-room:panzoom-changed", namespace="/events")
 @authenticated
 def on_panzoom_changed(data):
+    """
+    Send the data to the review room. There is no access check on the
+    room: only the preview accounts are refused.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
@@ -425,6 +473,10 @@ def on_panzoom_changed(data):
 @socketio.on("preview-room:comparison-panzoom-changed", namespace="/events")
 @authenticated
 def on_comparison_panzoom_changed(data):
+    """
+    Send the data to the review room. There is no access check on the
+    room: only the preview accounts are refused.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")

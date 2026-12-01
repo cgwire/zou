@@ -10,8 +10,15 @@ exception, so pick it deliberately:
 - Exception yields a 500. Those are the ones a resource *must* catch to
   answer anything else, which several of them do (WrongDateFormatException
   is caught for a 400, MalformedFileTreeException for a 400 too).
+- Some Exception subclasses have an app-wide handler in
+  register_error_handlers (zou/app/__init__.py): WrongParameterException,
+  WrongIdFormatException, ModelWithRelationsDeletionException and
+  WrongTaskTypeForEntityException give a 400,
+  TwoFactorAuthenticationRequiredException a 403, and
+  PreviewProcessingFailedException a 500 that shows its message and dict.
 
-So a new exception inheriting Exception is a 500 until a route handles it.
+So a new exception inheriting Exception is a 500 until a route or
+register_error_handlers handles it.
 """
 
 from werkzeug.exceptions import (
@@ -372,7 +379,8 @@ class PreviewProcessingFailedException(Exception):
     """
     Raised when a preview file could not be processed server-side
     (e.g. ffmpeg normalization or file storage failure). This is an
-    internal failure, not a client error.
+    internal failure, not a client error. The app handler sends the
+    message and the dict to the client with a 500.
     """
 
     def __init__(self, message, dict=None):

@@ -39,8 +39,9 @@ BLUEPRINT_MODULES = [
 
 def configure(app, with_plugins=True):
     """
-    Turn Flask app into a REST API. It configures routes, auth and events
-    system.
+    Turn Flask app into a REST API. It registers the routes, the event
+    handlers and, if with_plugins is True, the plugins. Auth is configured
+    by the caller (see zou.app.load_api).
     """
     app.url_map.strict_slashes = False
     configure_api_routes(app)
@@ -52,7 +53,8 @@ def configure(app, with_plugins=True):
 
 def configure_api_routes(app):
     """
-    Register blueprints (modules). Each blueprint describe routes and
+    Register the blueprints listed in BLUEPRINT_MODULES, plus the admin
+    blueprint if ADMIN_TOKEN is set. Each blueprint describes routes and
     associated resources (controllers).
     """
     for module_name in BLUEPRINT_MODULES:
@@ -69,8 +71,9 @@ def configure_api_routes(app):
 
 def register_event_handlers(app):
     """
-    Load code from event handlers folder. Then it registers in the event manager
-    each event handler listed in the __init_.py.
+    Add the event handlers folder to sys.path and import its
+    `event_handlers` package, if it exists. Then register in the event
+    manager each event handler listed in its `event_map`.
     """
     sys.path.insert(0, app.config["EVENT_HANDLERS_FOLDER"])
     try:

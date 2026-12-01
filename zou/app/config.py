@@ -17,7 +17,8 @@ APP_SYSTEM_ERROR_SUBJECT_LINE = f"{APP_NAME} system error"
 SECRET_KEY = os.getenv("SECRET_KEY", "mysecretkey")
 # The default key is public: since JWT signing falls back to SECRET_KEY, an
 # unconfigured production deployment lets anyone forge admin tokens. Refuse to
-# boot the HTTP server with the default outside DEBUG. CLI commands and test
+# load the config with the default outside DEBUG: the HTTP server, the event
+# stream and the job workers do not start. CLI commands and test
 # runs (pytest) never serve tokens, so they stay exempt and keep working
 # without the variable set. The CLI reaches us three ways: the `zou` console
 # script imports zou.cli (so it lands in sys.modules), while `python zou/cli.py`
@@ -98,7 +99,8 @@ SQLALCHEMY_ENGINE_OPTIONS = {
     "pool_pre_ping": envtobool("DB_POOL_PRE_PING", True),
     # Recycle connections after this many seconds (prevents long-lived connections)
     "pool_recycle": int(os.getenv("DB_POOL_RECYCLE", 3600)),
-    # Reset connections when returning to pool (cleans up transaction state)
+    # How the pool ends the transaction left open on a connection it gets
+    # back: "commit" (default) or "rollback"
     "pool_reset_on_return": os.getenv("DB_POOL_RESET_ON_RETURN", "commit"),
 }
 
@@ -300,7 +302,7 @@ TELEMETRY_URL = os.getenv(
 
 REMOVE_FILES = envtobool("REMOVE_FILES", False)
 
-# Legacy defaults, still read by tasks_service, files_service and the
+# Legacy defaults, still read by task_types_service, files_service and the
 # Shotgun importer; kept for backwards compatibility.
 TO_REVIEW_TASK_STATUS = "To review"
 DEFAULT_FILE_STATUS = "To review"

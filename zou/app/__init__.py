@@ -41,7 +41,7 @@ from zou.app.utils.saml import saml_client_for
 
 # Extensions are created unbound and attached to an app in create_app().
 # Models are declared against `db.Model`, which is available without an
-# app, so importing this module no longer needs a fully wired app.
+# app, so importing this module does not need a fully wired app.
 db = SQLAlchemy()
 migrate = Migrate()
 jwt = JWTManager()
@@ -56,12 +56,10 @@ swagger = None
 
 def shutdown_session(exception=None):
     """
-    Clean up database session when application context is torn down.
-    This ensures connections are properly returned to the pool.
-
-    Flask-SQLAlchemy automatically commits on successful requests and rolls back
-    on exceptions, but we ensure proper cleanup here to prevent connection
-    leaks.
+    Clean up the database session when the application context ends: roll
+    it back if the context ends on an exception, then remove it so its
+    connection goes back to the pool. Flask-SQLAlchemy does not commit
+    anything here: the services commit their own writes.
     """
     try:
         if exception is not None and db.session.is_active:
@@ -99,7 +97,8 @@ def page_not_found(error):
 def http_error(error):
     """
     Return HTTP errors raised by resources (abort calls) as JSON instead
-    of the default werkzeug HTML page, as flask_restful used to do.
+    of the default werkzeug HTML page. An error that carries its own
+    response is returned as is.
     """
     if error.response is not None:
         return error.response
@@ -219,6 +218,15 @@ def register_error_handlers(app):
 
 
 def configure_auth(app):
+    """
+    Register the JWT callbacks on the `jwt` extension. The blocklist
+    check reads person tokens in the Redis token store and bot or API
+    tokens by the jti saved on the person; a token without jti or with
+    an unknown identity type counts as revoked. The user lookup rejects
+    unknown and inactive persons (an inactive person's tokens are
+    revoked), invalid preview sessions, writes from preview accounts and,
+    while the 2FA setup is pending, every route outside the auth routes.
+    """
     from zou.app.services import persons_service, preview_accounts_service
     from zou.app.services.auth_service import logout
     from zou.app.utils import permissions
@@ -288,6 +296,11 @@ def configure_auth(app):
 
 
 def load_api(app, with_plugins=True):
+    """
+    Register the API routes, the event handlers and, if with_plugins is
+    True, the plugins on the given app. Then create TMP_DIR and register
+    the JWT callbacks.
+    """
     from zou.app import api
 
     api.configure(app, with_plugins=with_plugins)
@@ -298,8 +311,11 @@ def load_api(app, with_plugins=True):
 
 def create_app(config_object=config, with_plugins=True):
     """
-    Build and wire a Zou Flask application: extensions, JSON provider,
-    error handlers, auth, storages and API routes. Nothing is built at
+    Build and wire a Zou Flask application: monitoring, media slots,
+    extensions, JSON provider, CORS, SSO and indexer clients, error
+    handlers, auth, storages and API routes. Side effects: the SAML
+    client downloads the IdP metadata (network call), the config values
+    are pushed to Redis and TMP_DIR is created. Nothing is built at
     import time: entry points call this explicitly, and legacy
     `from zou.app import app` imports get the same instance lazily via
     the module __getattr__ below.
@@ -393,7 +409,7 @@ def __getattr__(name):
     Build the default application on first access to `zou.app.app`
     (PEP 562). Keeps `from zou.app import app` and the gunicorn
     `zou.app:app` entry point working while making the boot lazy:
-    importing zou.app or its submodules no longer wires the whole API.
+    importing zou.app or its submodules does not wire the whole API.
     Once built, create_app() assigns the module global, so this hook
     only ever fires once per process.
     """

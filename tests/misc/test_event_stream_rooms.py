@@ -124,7 +124,8 @@ class EventStreamPreviewAccountTestCase(unittest.TestCase):
     def test_preview_cannot_annotate_room(self):
         for handler in self.WRITE_HANDLERS:
             with self.subTest(handler=handler):
-                first = function_node(handler).body[0]
+                node = function_node(handler)
+                first = node.body[1 if ast.get_docstring(node) else 0]
                 self.assertTrue(returns_for_preview(first))
 
     def test_preview_can_join_room(self):
