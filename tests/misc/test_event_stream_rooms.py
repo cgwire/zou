@@ -100,6 +100,32 @@ class EventStreamRoomAccessTestCase(unittest.TestCase):
                     )
                 self.assertTrue(checked)
 
+    def test_a_tab_leaving_keeps_the_other_tabs_of_the_user(self):
+        """
+        The rooms are kept by socket: when a user closes one tab, the user
+        stays in the rooms that another tab is still in.
+        """
+        join = function_node("on_join")
+        index_calls = [
+            n
+            for n in ast.walk(join)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id == "_add_to_room_index"
+        ]
+        self.assertEqual(len(index_calls), 1)
+        self.assertEqual(ast.unparse(index_calls[0].args[0]), "request.sid")
+        self.assertIn(
+            "request.sid",
+            ast.unparse(function_node("disconnected")),
+        )
+        leave = {
+            n.id
+            for n in ast.walk(function_node("_leave_room"))
+            if isinstance(n, ast.Name)
+        }
+        self.assertTrue({"socket_users", "joined_rooms"} <= leave)
+
 
 def returns_for_preview(statement):
     """

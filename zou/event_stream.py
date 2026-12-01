@@ -4,7 +4,7 @@ Realtime event stream (WebSocket) server.
 This process fans out Zou events and hosts the collaborative "preview
 rooms". SocketIO message delivery is shared across processes through the
 Redis message_queue, BUT the state below (socket_tokens, socket_users,
-rooms_data, user_rooms) lives in this process's memory.
+rooms_data, joined_rooms) lives in this process's memory.
 
 The API publishes its events to the whole /events namespace: each
 connected socket gets each event. If Redis is not available, the API
@@ -60,7 +60,8 @@ socket_tokens = {}
 # needs it when the token is not valid any more.
 socket_users = {}
 rooms_data = {}
-user_rooms = {}
+# The review rooms each socket joined, by socket id.
+joined_rooms = {}
 
 COMPARING_FIELDS = {
     "enable",
@@ -98,15 +99,15 @@ def _is_in_room(room_id):
     return room_id in socket_rooms()
 
 
-def _add_user_to_room_index(user_id, room_id):
-    user_rooms.setdefault(user_id, set()).add(room_id)
+def _add_to_room_index(sid, room_id):
+    joined_rooms.setdefault(sid, set()).add(room_id)
 
 
-def _remove_user_from_room_index(user_id, room_id):
-    if user_id in user_rooms:
-        user_rooms[user_id].discard(room_id)
-        if not user_rooms[user_id]:
-            del user_rooms[user_id]
+def _remove_from_room_index(sid, room_id):
+    if sid in joined_rooms:
+        joined_rooms[sid].discard(room_id)
+        if not joined_rooms[sid]:
+            del joined_rooms[sid]
 
 
 def _validate_comparing(data):
@@ -154,9 +155,14 @@ def _get_room_from_data(data):
 
 
 def _leave_room(room_id, user_id):
+    _remove_from_room_index(request.sid, room_id)
     room = rooms_data.get(room_id, _get_empty_room())
-    room["people"] = [p for p in room["people"] if p != user_id]
-    _remove_user_from_room_index(user_id, room_id)
+    # Another tab of the user can still be in the room.
+    if not any(
+        socket_users.get(sid) == user_id and room_id in room_ids
+        for sid, room_ids in joined_rooms.items()
+    ):
+        room["people"] = [p for p in room["people"] if p != user_id]
     if len(room["people"]) > 0:
         rooms_data[room_id] = room
     elif room_id in rooms_data:
@@ -292,7 +298,7 @@ def disconnected(_):
     may not be valid any more.
     """
     user_id = socket_users.pop(request.sid, None)
-    for room_id in list(user_rooms.get(user_id, set())):
+    for room_id in list(joined_rooms.get(request.sid, set())):
         _leave_room(room_id, user_id)
     socket_tokens.pop(request.sid, None)
     app.logger.info("Websocket client disconnected")
@@ -362,7 +368,7 @@ def on_join(data):
         room["people"].append(user_id)
     room["playlist_id"] = room_id
     rooms_data[room_id] = room
-    _add_user_to_room_index(user_id, room_id)
+    _add_to_room_index(request.sid, room_id)
     _emit_people_updated(room_id, room["people"])
     emit("preview-room:room-updated", room, room=room_id)
 
