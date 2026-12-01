@@ -34,6 +34,10 @@ EncodingParameters = namedtuple(
 
 
 def log_ffmpeg_error(e, action):
+    """
+    Log the stdout and stderr of a failed ffmpeg run. Both are empty when
+    the run did not capture them.
+    """
     logger.info(f"Error (in action {action}):")
     if e.stdout:
         logger.info(f"stdout:\n{e.stdout.decode(errors='replace')}\n======")
@@ -43,12 +47,12 @@ def log_ffmpeg_error(e, action):
 
 def save_file(tmp_folder, instance_id, file_to_save):
     """
-    Save given flask file in given path. This function should only be used for
-    temporary storage.
+    Save given flask file in tmp_folder as `<instance_id><extension>.tmp`
+    and return its path. This function should only be used for temporary
+    storage.
     """
-    # The last four characters are not the extension: "clip.webm" gave
-    # "webm" without its dot, and the path lost the extension the later
-    # steps rebuild their temporary names from.
+    # Keep the real extension with its dot: the later steps rebuild their
+    # temporary names from it.
     extension = os.path.splitext(file_to_save.filename or "")[1].lower()
     file_name = f"{instance_id}{extension}.tmp"
     file_path = os.path.join(tmp_folder, file_name)
@@ -85,8 +89,9 @@ def generate_thumbnail(movie_path):
 
 def extract_frame_from_movie(movie_path, frame_number, movie_fps):
     """
-    Extract a frame from the movie given at movie path. It
-    takes a picture at the specified time of the movie.
+    Extract a frame from the movie given at movie path. It takes a picture
+    at frame_number (1 is the first frame), timed with movie_fps, and
+    returns the path of the PNG in the temporary folder.
     """
     import opentimelineio as otio
 
@@ -180,7 +185,8 @@ def get_video_track(movie_path, action_name="get_video_track"):
 
 def get_movie_size(movie_path=None, video_track=None):
     """
-    Returns movie resolution (extract a frame and returns its size).
+    Returns movie resolution as a (width, height) tuple, read from the
+    video track. Returns (1, 1) when the movie has no video track.
     """
     if video_track is None:
         video_track = get_video_track(movie_path, "get_movie_size")
@@ -194,7 +200,8 @@ def get_movie_size(movie_path=None, video_track=None):
 
 def get_movie_fps(movie_path=None, video_track=None):
     """
-    Returns movie fps.
+    Returns movie fps as a float. Returns 25 when the movie has no video
+    track or when its frame rate is unknown.
     """
     if video_track is None:
         video_track = get_video_track(movie_path, "get_movie_fps")
@@ -230,7 +237,9 @@ def get_movie_display_aspect_ratio(movie_path=None, video_track=None):
 
 def get_movie_duration(movie_path=None, video_track=None):
     """
-    Returns movie duration in seconds.
+    Returns movie duration in seconds, read from the video track. Returns 0
+    when the movie has no video track. Raises KeyError when the track has
+    no duration (WebM and Matroska streams often have none).
     """
     if video_track is None:
         video_track = get_video_track(movie_path, "get_movie_duration")
@@ -321,10 +330,14 @@ def normalize_movie(
     vbv_bufsize_factor=DEFAULT_VBV_BUFSIZE_FACTOR,
 ):
     """
-    Normalize movie using resolution, width and height given in parameter.
+    Normalize movie using fps, width and height given in parameter. When
+    width is None, it is computed from height and the source ratio.
     Generates a high def movie and a low def movie, at given bitrates in
     Mbit/s. When skip_high_def is True, only the low def movie is generated
-    and the returned high def path is None.
+    and the returned high def path is None. A movie without a soundtrack
+    gets a silent one first, written in place over movie_path.
+    Returns (high def path, low def path, error). When the silent
+    soundtrack cannot be added, no movie is encoded and error is set.
     """
     file_source_name = os.path.basename(movie_path)
     unique_suffix = uuid.uuid4().hex
@@ -415,6 +428,12 @@ def get_empty_soundtrack_path(file_path):
 
 
 def add_empty_soundtrack(file_path, try_count=1):
+    """
+    Add a silent aac soundtrack to the movie at file_path, in place. If
+    ffmpeg fails, re-encode the video with libx264 (in place too) and try
+    again once. Returns (ffmpeg return code, stdout, stderr text). The
+    stderr text is set even when the return code is 0.
+    """
     tmp_file_path = get_empty_soundtrack_path(file_path)
 
     with contextlib.suppress(FileNotFoundError):
@@ -491,6 +510,9 @@ def add_empty_soundtrack(file_path, try_count=1):
 
 
 def has_soundtrack(file_path):
+    """
+    Returns True if the movie has at least one audio stream.
+    """
     try:
         audio = ffmpeg.probe(file_path, select_streams="a")
     except ffmpeg._run.Error as e:
@@ -503,17 +525,18 @@ def build_playlist_movie(
     concat, tmp_file_paths, movie_file_path, width, height, fps
 ):
     """
-    Build a single movie file from a playlist.
+    Build a single movie file from a playlist. Each movie without a
+    soundtrack gets a silent one first, in place. Then concat joins the
+    movies. Returns a dict with a success flag and a message.
     """
     in_files = []
     result = {"message": "", "success": False}
     if len(tmp_file_paths) > 0:
-        # Get movie dimensions
         first_movie_file_path, _ = tmp_file_paths[0]
         if width is None:
             width, height = get_movie_size(first_movie_file_path)
 
-        # Clean empty audio tracks
+        # The concatenation maps an audio stream from every movie.
         for tmp_file_path, file_name in tmp_file_paths:
             if not has_soundtrack(tmp_file_path):
                 ret, _, err = add_empty_soundtrack(tmp_file_path)
@@ -523,7 +546,6 @@ def build_playlist_movie(
                     return result
             in_files.append(tmp_file_path)
 
-        # Run concatenation
         concat_result = concat(in_files, movie_file_path, width, height, fps)
         if concat_result.get("message"):
             result["message"] += concat_result.get("message")
@@ -536,7 +558,8 @@ def concat_demuxer(in_files, output_path, *args):
     """
     Concatenate media files with exactly the same codec and codec
     parameters. Different container formats can be used and it can be used
-    with any container formats.
+    with any container formats. Returns the run_ffmpeg dict, or a failure
+    dict when the stream layouts of the files do not match.
     """
 
     first_layout = None
@@ -618,7 +641,8 @@ def concat_demuxer(in_files, output_path, *args):
 def concat_filter(in_files, output_path, width, height, *args):
     """
     Concatenate media files with different codecs or different codec
-    properties
+    properties. Each video is scaled to width x height without keeping its
+    ratio. Returns the run_ffmpeg dict.
     """
     streams = []
     for input_path in in_files:

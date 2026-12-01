@@ -36,6 +36,8 @@ MOVIE_PREFIXES = ["previews", "lowdef", "source"]
 def _fetch_input(storage, outdir, input_id):
     """
     Fetch one movie from the object storage, whichever version it holds.
+    Return a (local path, file name) tuple. Raise the error of the last
+    version if no version can be read.
     """
     last_error = None
     for prefix in MOVIE_PREFIXES:
@@ -49,8 +51,8 @@ def _fetch_input(storage, outdir, input_id):
                 filename,
             )
         except Exception as error:
-            # A failed read leaves an empty file behind, which the next
-            # attempt must not take for a fetched movie.
+            # A failed read leaves an empty or partial file behind, which
+            # the next attempt must not take for a fetched movie.
             if os.path.exists(file_path):
                 os.remove(file_path)
             logger.warning(
@@ -65,7 +67,8 @@ def _fetch_input(storage, outdir, input_id):
 
 def _fetch_inputs(storage, outdir, preview_file_ids):
     """
-    Fetch inputs from object storage, return a list of local paths
+    Fetch inputs from object storage, return a list of
+    (local path, file name) tuples.
     """
     return [
         _fetch_input(storage, outdir, input_id)
@@ -74,6 +77,12 @@ def _fetch_inputs(storage, outdir, preview_file_ids):
 
 
 def _run_build_playlist(input_paths, output_movie_path, enc_params, full):
+    """
+    Build the playlist movie. Unless full is True, try first the concat
+    demuxer, which copies the streams. If it fails, build again with the
+    concat filter, which re-encodes. Return the result dict of
+    build_playlist_movie.
+    """
     is_build_successful = False
     if not full:
         try:
@@ -110,8 +119,9 @@ def _run_build_playlist(input_paths, output_movie_path, enc_params, full):
 
 def main():
     """
-    Generate a playlist from shots, upload generated file in the object
-    storage.
+    Generate a playlist movie from the preview files listed in the payload,
+    upload generated file in the object storage. Exit with code 1 if the
+    build fails.
     We assume that this script is launched in the context of a Nomad job.
     Arguments are retrieved from a payload file at JSON format.
     Nevertheless this script can be run directly from the command line.

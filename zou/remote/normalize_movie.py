@@ -27,10 +27,13 @@ logger = setup_logging()
 
 def main():
     """
-    Normalize given preview file in two videos, generate thumbnails
-    and tiles. The payload can narrow the encoding down: skip_high_def
-    drops the 28M version, skip_normalization drops both and leaves only
-    the thumbnails and the tile to build.
+    Normalize given preview file in two videos (high def and low def) and
+    upload them to the movies storage. With a payload of version 2, also
+    build the thumbnails and the tile and upload them to the pictures
+    storage. The payload can narrow the encoding down: skip_high_def
+    drops the high def version, skip_normalization drops both and leaves
+    only the thumbnails and the tile to build.
+    Exit with code 1 if the normalization fails.
     We assume that this script is launched in the context of a Nomad
     job. Arguments are retrieved from a payload file at JSON format.
     Nevertheless this script can be run directly from the command line.
@@ -90,7 +93,8 @@ def main():
 
 def _fetch_movie_file(storage, outdir, preview_file_id):
     """
-    Download the movie file.
+    Download the source movie file to outdir, unless a non-empty copy is
+    already there. Return its local path.
     """
     prefix = "source"
     filename = f"cache-previews-{preview_file_id}.mp4"
@@ -152,7 +156,8 @@ def _generate_and_upload_thumbnails(
 
 def _generate_and_upload_tile(pictures_storage, movie_path, preview_file_id):
     """
-    Generate tile mosaic from movie and upload to pictures storage.
+    Generate tile mosaic from movie and upload to pictures storage. A
+    failure is logged, not raised: the job still succeeds without a tile.
     """
     try:
         tile_path = generate_tile(movie_path)
