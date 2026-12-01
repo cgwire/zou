@@ -193,15 +193,16 @@ def verify_project_sync(project_name, direction="pull"):
     instance and a remote one (configured via ``init(...)``).
 
     ``direction="pull"`` (default): the remote is the source of a sync-full;
-    column ``Source``=remote, ``Target``=local. Used to detect batches
-    dropped silently by ``sync_entries`` and tables not yet wired into
+    column ``Source``=remote, ``Target``=local. Used to detect rows skipped
+    by the import (logged as "Failed to import" by
+    ``create_from_import_list``) and tables not yet wired into
     ``project_events``.
 
     ``direction="push"``: the remote is the target of a sync-push;
     column ``Source``=local, ``Target``=remote. Used to detect rows that
     didn't reach the target after a sync-push.
 
-    Pure read-only.
+    Pure read-only: print the report and return None.
     """
     remote_role = "source" if direction == "pull" else "target"
 
@@ -209,10 +210,7 @@ def verify_project_sync(project_name, direction="pull"):
         remote_project = gazu.project.get_project_by_name(project_name)
     except Exception as exception:
         # gazu answers None for a production it does not know, so anything
-        # raised here is the connection itself. The clause used to name
-        # gazu.exception.ProjectNotFoundException, which does not exist:
-        # evaluating it turned every failure into an AttributeError raised
-        # while handling the first one.
+        # raised here is the connection itself.
         print(f"Could not reach the {remote_role} instance: {exception}")
         return
 
@@ -346,8 +344,8 @@ def _src_count(path):
 
 def _src_count_params(path, params):
     """
-    Same as _src_count for a route taking query parameters. Only reads the
-    first page: the routes it serves return a total.
+    Same as _src_count for a route taking query parameters. Sends no page
+    parameter, so the CRUD routes it serves return the full list.
     """
 
     def fetch():

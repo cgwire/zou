@@ -31,7 +31,8 @@ local_file = LocalBackend(
 
 def generate_db_backup(host, port, user, password, database, filename):
     """
-    Generate a Postgres dump file from the database.
+    Write a gzipped Postgres dump of the database to ``filename`` and
+    return the file name.
 
     Raises BackupFailedException when pg_dump exits non-zero: whatever it
     wrote before failing is a truncated dump, and returning the file name
@@ -62,8 +63,8 @@ def generate_db_backup(host, port, user, password, database, filename):
 
 def store_db_backup(filename, path):
     """
-    Store given file located in the same directory, inside the files bucket
-    using the `dbbackup` prefix.
+    Store the file at ``path`` in the files bucket under the `dbbackup`
+    prefix, with ``filename`` as key.
     """
     from zou.app import app
 
@@ -73,8 +74,9 @@ def store_db_backup(filename, path):
 
 def upload_preview_files_to_storage(days=None):
     """
-    Upload all thumbnail and original files for preview entries to object
-    storage.
+    Upload the thumbnail, original and preview files of the preview
+    entries to object storage, restricted to the ones updated in the last
+    *days* when set.
     """
     query = PreviewFile.query
     if days is not None:
@@ -101,7 +103,8 @@ def upload_entity_thumbnail(entity):
 
 def upload_preview(preview_file):
     """
-    Upload all files link to preview file entry: orginal file and variants.
+    Upload the files of given preview entry (preview file, original and
+    thumbnails) that exist locally and are not in the object storage yet.
     """
     logger.info(f"upload preview {preview_file.id} ({preview_file.extension})")
 

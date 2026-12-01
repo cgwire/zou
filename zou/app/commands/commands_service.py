@@ -289,7 +289,8 @@ def init_data(domain="3d"):
 def _ldap_update_persons(users):
     """
     Align the persons with the directory users: disable the ones that are
-    gone, update the ones found, create the missing active ones.
+    gone, update the ones found, create the missing active ones and store
+    their directory photos as avatars.
     """
     persons_to_update = []
     persons_to_create = []
@@ -419,7 +420,9 @@ def _ldap_save_thumbnail(person, thumbnail):
 
 def sync_with_ldap_server():
     """
-    Connect to a LDAP server, then creates all related accounts.
+    Connect to the LDAP server and align the persons with its users.
+    Exit with code 1, without changing any account, when the directory
+    returns no user.
     """
     settings = ldap_service.get_settings()
     conn = ldap_service.open_service_connection(settings)
@@ -462,8 +465,8 @@ def import_data_from_another_instance(
 def verify_project_against_source(source, login, password, project_name):
     """
     Connect to the source instance and compare row counts for every
-    project-scoped model. Prints a side-by-side report and a non-zero
-    exit code is not used — the report is informational.
+    project-scoped model. Print a side-by-side report. The exit code is
+    always 0: the report is informational.
     """
     with app.app_context():
         sync_service.init(source, login, password)
@@ -556,9 +559,9 @@ def import_last_file_changes_from_another_instance(
     source, login, password, minutes=20, limit=50, force=False
 ):
     """
-    Retrieve and save all the data related most to recent file events
+    Retrieve and save the files related to the most recent file events
     from another API instance (new previews and thumbnails).
-    It doesn't change the IDs.
+    It doesn't change the IDs. ``force`` is ignored.
     """
     with app.app_context():
         sync_service.init(source, login, password)
@@ -580,8 +583,9 @@ def import_files_from_another_instance(
     include_missing=True,
 ):
     """
-    Retrieve and save all the data related most recent events from another API
-    instance. It doesn't change the IDs.
+    Download the thumbnails and preview files of another API instance
+    into the local storage (project files restricted to given project
+    when set). Return the download errors.
     """
     with app.app_context():
         sync_service.init(
@@ -599,12 +603,21 @@ def import_files_from_another_instance(
 
 
 def download_file_from_storage():
+    """
+    Download the entity thumbnails and preview files from the object
+    storage into the local storage.
+    """
     with app.app_context():
         sync_files_service.download_entity_thumbnails_from_storage()
         sync_files_service.download_preview_files_from_storage()
 
 
 def dump_database(store=False):
+    """
+    Write a gzipped Postgres dump in the current directory, or, when
+    ``store`` is set, upload it to the files bucket and delete the local
+    copy.
+    """
     now = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     filename = f"zou-db-backup-{now}.sql.gz"
     if store:
@@ -630,17 +643,29 @@ def dump_database(store=False):
 
 
 def upload_files_to_cloud_storage(days):
+    """
+    Upload the local thumbnails and preview files to the object storage,
+    only the ones updated in the last ``days`` when set.
+    """
     with app.app_context():
         backup_service.upload_entity_thumbnails_to_storage(days)
         backup_service.upload_preview_files_to_storage(days)
 
 
 def reset_tasks_data(project_id):
+    """
+    Compute again the status, retake count and dates of the tasks of
+    given project from their comments and time spents.
+    """
     with app.app_context():
         tasks_service.reset_tasks_data(project_id)
 
 
 def remove_old_data(days_old=90):
+    """
+    Delete the events, login logs and notifications older than
+    ``days_old`` days.
+    """
     with app.app_context():
         print(f"Start removing non critical data older than {days_old}.")
         print("Removing old events...")
@@ -653,6 +678,10 @@ def remove_old_data(days_old=90):
 
 
 def reset_search_index():
+    """
+    Delete the asset, person and shot indexes and rebuild them from the
+    database.
+    """
     with app.app_context():
         print("Resetting search index.")
         index_service.reset_index()
@@ -660,6 +689,10 @@ def reset_search_index():
 
 
 def search_asset(query):
+    """
+    Search the assets in the index, print their name and ID and return
+    them.
+    """
     with app.app_context():
         assets = index_service.search_assets(query)
         if len(assets) == 0:
@@ -681,6 +714,10 @@ def generate_preview_extra(
     with_thumbnails=False,
     progress=False,
 ):
+    """
+    Build the tiles, size data and thumbnails (as the with_* flags ask)
+    of the selected previews of open projects.
+    """
     if episodes is None:
         episodes = []
     with app.app_context():
@@ -741,6 +778,9 @@ def queue_missing_tiles(
     force=False,
     progress=False,
 ):
+    """
+    Queue the tile build of the movies without tiles and print a summary.
+    """
     with app.app_context():
         summary = preview_maintenance_service.queue_missing_tiles(
             project=project,
@@ -763,11 +803,19 @@ def queue_missing_tiles(
 
 
 def reset_movie_files_metadata():
+    """
+    Compute again and save the metadata of the mp4 previews of open
+    projects.
+    """
     with app.app_context():
         preview_maintenance_service.reset_movie_files_metadata()
 
 
 def reset_picture_files_metadata():
+    """
+    Compute again and save the metadata of the png previews of open
+    projects.
+    """
     with app.app_context():
         preview_maintenance_service.reset_picture_files_metadata()
 
@@ -779,6 +827,10 @@ def probe_preview_files(
     dry_run=False,
     progress=False,
 ):
+    """
+    Probe the storage for the files of the ready previews and print the
+    number of missing files for each "bucket/prefix".
+    """
     with app.app_context():
         summary = preview_file_states_service.probe_preview_files(
             project_id=project_id,
@@ -795,6 +847,9 @@ def probe_preview_files(
 
 
 def reset_breakdown_data():
+    """
+    Compute again the casting stats of the shots of all open projects.
+    """
     with app.app_context():
         print("Resetting breakdown data for all open projects.")
         breakdown_service.refresh_all_shot_casting_stats()
@@ -807,6 +862,9 @@ def create_bot(
     expiration_date,
     role,
 ):
+    """
+    Create a bot account and print its access token.
+    """
     with app.app_context():
         # Allow "admin@example.com" to be invalid.
         if email != "admin@example.com":
@@ -840,6 +898,12 @@ def renormalize_movie_preview_files(
     hours=None,
     minutes=None,
 ):
+    """
+    Normalize again the selected movie previews from their stored source
+    movie. Mark a preview as missing when its source is gone, as broken
+    when the run fails. Exit with code 1 when no flag is given or no
+    preview matches.
+    """
     with app.app_context():
         if isinstance(preview_file_id, str):
             preview_file_id = [preview_file_id]
@@ -1022,6 +1086,10 @@ def normalize_annotation_times(project_id=None, dry_run=False):
 
 
 def list_plugins(output_format, verbose, filter_field, filter_value):
+    """
+    Print the installed plugins as a table or as JSON, optionally
+    filtered by a case-insensitive substring match on one field.
+    """
     with app.app_context():
         query = Plugin.query
 

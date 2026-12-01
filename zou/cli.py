@@ -40,7 +40,7 @@ def _get_alembic_config():
     """
     Build an Alembic config that talks directly to the DB.
 
-    Bypasses Flask/Flask-SQLAlchemy/Flask-Migrate entirely — only needs
+    Bypasses Flask/Flask-SQLAlchemy/Flask-Migrate entirely: only needs
     Alembic + the DB driver.  env.py detects the absence of a Flask app
     context and reads the URL from the Alembic config instead.
 
@@ -167,7 +167,8 @@ def migrate_db(message):
 def downgrade_db(revision):
     """
     Downgrade db to previous revision of the database schema
-    (for development only). For revision you can use an hash or a relative migration identifier.
+    (for development only). For revision you can use an hash or a relative
+    migration identifier.
     """
     from alembic import command
 
@@ -210,9 +211,11 @@ def reset_db():
 @click.option("--no-telemetry", is_flag=True, default=False)
 def upgrade_db(no_telemetry=False):
     """
-    Upgrade database schema. Send anonymized statistics to our telemetry
-    services (user and preview amounts). It allows us to size the Kitsu
-    community.
+    Upgrade database schema. When the schema revision changes on a
+    self-hosted instance (IS_SELF_HOSTED), send usage statistics to our
+    telemetry service (organisation id and name, active user, preview and
+    comment counts, Zou and Python versions), unless --no-telemetry is
+    set. It allows us to size the Kitsu community.
     """
     import traceback
 
@@ -275,7 +278,7 @@ def upgrade_db(no_telemetry=False):
 @cli.command()
 @click.option("--revision", default=None)
 def stamp_db(revision):
-    "Set the database schema revision to current one."
+    "Set the database schema revision to --revision (default: head)."
     from alembic import command
 
     cfg = _get_alembic_config()
@@ -305,6 +308,8 @@ def reset_migrations():
 def create_admin(email, password):
     """
     Create an admin user to allow usage of the API when database is empty.
+    If a user with this email exists, give it the admin role instead
+    (--password is then ignored).
     """
     from sqlalchemy.exc import IntegrityError
 
@@ -365,7 +370,7 @@ def create_admin(email, password):
 
 @cli.command()
 def clean_auth_tokens():
-    "Remove revoked and expired tokens."
+    "Remove revoked tokens."
     from zou.app.commands import commands_service as commands
 
     commands.clean_auth_tokens()
@@ -453,7 +458,7 @@ def change_password(email, password):
 @click.option("--unactive", is_flag=True, default=False)
 def set_person_as_active(email, unactive):
     """
-    Set a person as active.
+    Set a person as active, or as inactive with --unactive.
     """
     from zou.app.exceptions import (
         IsUserLimitReachedException,
@@ -487,7 +492,8 @@ def set_person_as_active(email, unactive):
 @cli.command()
 def sync_with_ldap_server():
     """
-    For each user account in your LDAP server, it creates a new user.
+    Align the users with the LDAP server accounts: create the missing
+    ones, update the existing ones and deactivate the ones that are gone.
     """
     from zou.app.commands import commands_service as commands
     from zou.app.services import persons_service
@@ -505,10 +511,10 @@ def sync_with_ldap_server():
 def reload_config():
     """
     Read USER_LIMIT, DEFAULT_TIMEZONE, DEFAULT_LOCALE,
-    JOB_QUEUE_NOMAD_HOST, JOB_QUEUE_NOMAD_NORMALIZE_JOB, and
-    JOB_QUEUE_NOMAD_PLAYLIST_JOB from environment variables and push
-    them to Redis so that all workers pick up the new values
-    immediately.
+    JOB_QUEUE_NOMAD_HOST, JOB_QUEUE_NOMAD_NORMALIZE_JOB,
+    JOB_QUEUE_NOMAD_PLAYLIST_JOB and JOB_QUEUE_NOMAD_TILE_JOB from
+    environment variables and push them to Redis so that all workers pick
+    up the new values immediately.
     """
     from zou.app.stores.config_store import sync_config
 
@@ -840,9 +846,10 @@ def sync_file_changes(event_source, source, logs_directory):
 @click.option("--page-size", default=300)
 def sync_last_events(source, minutes, page_size):
     """
-    Retrieve last events that occured on source instance and import data related
-    to them. It expects that credentials to connect to source instance are
-    given through SYNC_LOGIN and SYNC_PASSWORD environment variables.
+    Retrieve last events that occured on source instance and import data
+    related to them. It expects that credentials to connect to source
+    instance are given through SYNC_LOGIN and SYNC_PASSWORD environment
+    variables.
     """
     from zou.app.commands import commands_service as commands
 
@@ -875,8 +882,8 @@ def sync_last_files(source, minutes, page_size):
 @cli.command()
 def download_storage_files():
     """
-    Download all files from a Swift object storage and store them in a local
-    storage.
+    Download all files from the configured object storage and store them in
+    a local storage.
     """
     from zou.app.commands import commands_service as commands
 
@@ -887,8 +894,9 @@ def download_storage_files():
 @click.option("--store", is_flag=True)
 def dump_database(store=False):
     """
-    Dump database described in Zou environment variables and save it to
-    configured object storage.
+    Dump database described in Zou environment variables to a gzipped SQL
+    file in the current directory. With --store, save it to configured
+    object storage instead.
     """
     from zou.app.commands import commands_service as commands
 
@@ -899,7 +907,9 @@ def dump_database(store=False):
 @click.option("--days", default=None)
 def upload_files_to_cloud_storage(days):
     """
-    Upload all files related to previews to configured object storage.
+    Upload all files related to previews, and the project, organisation and
+    person thumbnails, to configured object storage. --days keeps only the
+    ones updated in the last given days.
     """
     from zou.app.commands import commands_service as commands
 
@@ -910,7 +920,9 @@ def upload_files_to_cloud_storage(days):
 @click.option("--project-id")
 def clean_tasks_data(project_id):
     """
-    Reset task models data (retake count, wip start date and end date)
+    Compute again, for the tasks of the given project, the fields that come
+    from the comment history and the time spents (status, retake count,
+    duration, start, end, done and last comment dates).
     """
     if project_id is None:
         raise click.UsageError("--project-id is required.")
@@ -944,7 +956,10 @@ def reset_search_index():
 @cli.command()
 @click.option("--query", default="")
 def search_asset(query):
-    """ """
+    """
+    Search the assets that match the query in the search index and print
+    their names and IDs.
+    """
     from zou.app.commands import commands_service as commands
 
     commands.search_asset(query)
@@ -988,7 +1003,8 @@ def generate_preview_extra(
     progress,
 ):
     """
-    Generate tiles, thumbnails and metadata for all previews.
+    Generate tiles, thumbnails or metadata (--with-tiles, --with-thumbnails,
+    --with-metadata) for the previews of open projects.
 
     --only-missing-tiles queues one background job per movie that has no
     tile, on Nomad when a tile job is configured, and decodes nothing
@@ -1155,7 +1171,9 @@ def renormalize_movie_preview_files(
     minutes=None,
 ):
     """
-    Renormalize all preview files.
+    Renormalize the movie preview files selected by --preview-file-id,
+    --all-broken, --all-missing or --all-processing (at least one is
+    required).
     """
     from zou.app.commands import commands_service as commands
 
@@ -1225,7 +1243,8 @@ def install_plugin(path, force=False):
 )
 def uninstall_plugin(id):
     """
-    Uninstall a plugin.
+    Uninstall a plugin: downgrade its migrations (its tables are dropped),
+    then remove its files and its database entry.
     """
     from zou.app.services import plugins_service
 
@@ -1391,7 +1410,8 @@ def list_plugins(output_format, verbose, filter_field, filter_value):
 @click.option("--message", default="")
 def migrate_plugin_db(path, message):
     """
-    Migrate plugin database.
+    Generate the migration files of a plugin from its models.py
+    (for development only).
     """
     from zou.app.utils import plugins as plugin_utils
 

@@ -2,12 +2,11 @@
 Pull-based synchronization from another Kitsu instance through gazu.
 
 The service logs in to a remote instance and mirrors its data locally,
-model by model, following the API event log to fetch only what changed
-since the last run (see _fetch_events / cursor_event_id). It is meant
-for one-way replication (a studio mirror, a backup instance); it never
-pushes local changes back. File synchronization (previews, thumbnails)
-downloads to a temporary path first and cleans it up on failure so a
-partial download never lands in the store.
+model by model. It can also replay the events of the last minutes (see
+_fetch_events / cursor_event_id) or listen to the event stream of the
+source. It never pushes local changes back, except for
+push_project_data, which sends one local project to a target instance.
+File synchronization lives in sync_files_service.
 """
 
 import datetime
@@ -195,7 +194,8 @@ def check_sync_account():
     routes are scoped to the caller's productions, so a non-admin account
     never sees the events carrying no project at all, nor the productions it
     is not a member of. Never raises: syncing a single production with a
-    manager account stays legitimate.
+    manager account stays legitimate. Return True when the account is an
+    admin, False otherwise or when its role cannot be read.
     """
     try:
         user = gazu.client.get_current_user()
@@ -220,7 +220,8 @@ def check_sync_account():
 
 def init(source, login, password, multithreaded=False, number_workers=30):
     """
-    Set parameters for the client that will retrieve data from the source.
+    Set parameters for the client that will retrieve data from the source,
+    log in to it and warn when the account is not an admin there.
     """
     if multithreaded:
         adapter = requests.adapters.HTTPAdapter(
@@ -240,7 +241,9 @@ def init(source, login, password, multithreaded=False, number_workers=30):
 
 def init_events_listener(source, event_source, login, password, logs_dir=None):
     """
-    Set parameters for the client that will listen to events from the source.
+    Set parameters for the client that will listen to events from the source,
+    log in to it and add a file log when logs_dir is given. Return the event
+    client.
     """
     gazu.set_event_host(event_source)
     gazu.set_host(source)
@@ -267,7 +270,8 @@ def set_logger(logs_dir):
 
 def run_listeners(event_client):
     """
-    Run event listener which will run all previously associated callbacks to
+    Run the event listener, which runs the callbacks added before for each
+    received event. On an error, log it and start the listener again.
     """
     try:
         gazu.events.run_client(event_client)
@@ -280,7 +284,8 @@ def run_listeners(event_client):
 
 def run_main_data_sync(project=None):
     """
-    Retrieve and import all cross-projects data from source instance.
+    Retrieve and import all cross-projects data from source instance. With
+    a project name, only that project is imported from the projects list.
     """
     for event in main_events:
         path = event_name_model_path_map[event]
@@ -290,7 +295,8 @@ def run_main_data_sync(project=None):
 
 def run_project_data_sync(project=None):
     """
-    Retrieve and import all data related to projects from source instance.
+    Retrieve and import the data of the open projects (or of the project
+    with the given name) from source instance, then the entity thumbnails.
     """
     if project:
         projects = [gazu.project.get_project_by_name(project)]
@@ -311,7 +317,9 @@ def run_project_data_sync(project=None):
 
 def run_other_sync(project=None, with_events=False):
     """
-    Retrieve and import all search filters and events from source instance.
+    Retrieve and import search filters and search filter groups from source
+    instance, the day-offs when no project is given, and the events when
+    with_events is set.
     """
     sync_entries("search-filter-groups", SearchFilterGroup, project=project)
     sync_entries("search-filters", SearchFilter, project=project)
@@ -337,15 +345,16 @@ def push_project_data(
     Push a single project's data to a target zou instance via the
     /import/kitsu/* routes. Reference data (persons, departments, task
     types/statuses, asset types, studios) is assumed to already exist on
-    the target with matching UUIDs — the routes will fail on foreign-key
-    violation if it doesn't.
+    the target with matching UUIDs: if it doesn't, the batches fail on a
+    foreign-key violation. A failed batch is logged and the push goes on.
+    Raise an Exception when the project does not exist locally.
 
     ``throttle`` is a pause (in seconds) between every batch POST. Useful
-    to spare the target instance under load — set to 0.5 or 1.0 if the
+    to spare the target instance under load: set it to 0.5 or 1.0 if the
     default rate causes timeouts or saturates request workers.
 
     ``silent`` (default True) appends ``?silent=true`` to every POST so
-    the target skips per-row ``events.emit`` — no api_event rows written
+    the target skips per-row ``events.emit``: no api_event rows written
     and no Redis broadcast per imported entry. Bulk migration is not
     something connected UIs need a live event storm for.
     """
@@ -521,10 +530,11 @@ def _push_query(
     silent=True,
 ):
     """
-    Page through a query (offset+limit) and POST one batch at a time.
-    Avoids loading the whole table into memory before the first POST,
-    which matters on high-volume tables (comments, preview-files)
-    especially with ``relations=True`` triggering joined lookups per row.
+    Page through a query (offset+limit) and POST one batch at a time. A
+    failed batch is logged and counted, not raised. Avoids loading the
+    whole table into memory before the first POST, which matters on
+    high-volume tables (comments, preview-files) especially with
+    ``relations=True`` triggering joined lookups per row.
 
     offset+limit is used rather than ``yield_per`` because several models
     define eager loaders on their collections (joinedload/subqueryload),
@@ -682,7 +692,9 @@ def sync_event(event):
 
 def sync_entries(model_name, model, project=None):
     """
-    Retrieve cross-projects data from source instance.
+    Retrieve cross-projects data from source instance, page by page, and
+    import it locally. With a project name, projects and search filters are
+    limited to that project.
     """
     instances = []
 
@@ -724,7 +736,8 @@ def sync_entries(model_name, model, project=None):
 
 def sync_project_entries(project, model_name, model):
     """
-    Retrieve all project data from source instance.
+    Retrieve the entries of one model for the given project from source
+    instance and import them locally.
     """
     instances = []
     page = 1
@@ -812,7 +825,7 @@ def add_main_sync_listeners(event_client):
 
 def add_project_sync_listeners(event_client):
     """
-    Add listeners to manage CRUD events related to open projects data.
+    Add listeners to manage CRUD events related to projects data.
     """
     for event in project_events:
         path = event_name_model_path_map[event]
@@ -830,8 +843,8 @@ def add_special_sync_listeners(event_client):
 
 def add_sync_listeners(event_client, model_name, event_name, model):
     """
-    Add Create, Update and Delete event listeners for givent model name to given
-    event client.
+    Add Create, Update and Delete event listeners for given model name to
+    given event client.
     """
     gazu.events.add_listener(
         event_client,
@@ -854,7 +867,8 @@ def create_entry(model_name, event_name, model, event_type):
     """
     Generate a function that creates a model each time a related creation event
     is retrieved. If it's an update event, it updates the model related to the
-    event. Data are retrived through the HTTP client.
+    event. Data are retrived through the HTTP client, then the event is
+    forwarded to the local broadcaster. Events flagged as sync are ignored.
     It's useful to generate callbacks for event listener.
     """
 
@@ -881,7 +895,9 @@ def create_entry(model_name, event_name, model, event_type):
 def delete_entry(model_name, event_name, model):
     """
     Generate a function that delete a model each time a related deletion event
-    is retrieved.
+    is retrieved, then forwards the event to the local broadcaster. A comment
+    goes through the deletion service and its task data is reset. Events
+    flagged as sync are ignored.
     It's useful to generate callbacks for event listener.
     """
 
@@ -927,7 +943,8 @@ def forward_event(event_name):
 
 def forward_base_event(event_name, event_type, data):
     """
-    Forward given event to current instance event queue.
+    Forward given event to current instance event queue. Flag the data as
+    sync (the caller's dict is changed) and store the event in the database.
     """
     full_event_name = f"{event_name}:{event_type}"
     data["sync"] = True

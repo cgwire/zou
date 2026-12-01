@@ -1,7 +1,8 @@
 """
 File synchronization (previews, thumbnails, attachments) from another
-Kitsu instance. Files are downloaded to a temporary path first and cleaned
-up on failure so a partial download never lands in the store.
+Kitsu instance, and copy of stored files to the local preview folder.
+Files from another instance are downloaded to a temporary path first and
+cleaned up on failure so a partial download never lands in the store.
 """
 
 import os
@@ -67,8 +68,9 @@ file_events = [
 
 def run_last_events_files(minutes=0, limit=50):
     """
-    Retrieve last events from source instance and import related data and
-    action.
+    Fetch the last file events of the source instance (all the events of
+    the last given minutes when minutes is set, else the last limit ones)
+    and download the files they point to.
     """
     path = f"events/last?only_files=true&limit={limit}"
     if minutes > 0:
@@ -97,7 +99,8 @@ def run_last_events_files(minutes=0, limit=50):
 
 def add_file_listeners(event_client):
     """
-    Add new preview event listener.
+    Add the listeners that download the preview files, preview background
+    files and thumbnails another instance adds.
     """
     gazu.events.add_listener(
         event_client, "preview-file:add-file", retrieve_preview_file
@@ -170,7 +173,7 @@ def get_retrieve_thumbnail(model_name):
         if data.get("sync", False):
             return
         try:
-            # The thumbnail of a person is stored under the person id: the
+            # The thumbnail is stored under the instance id: the
             # <model>:set-thumbnail events carry that id, never the id of a
             # preview file.
             instance_id = data[f"{model_name}_id"]
@@ -229,8 +232,8 @@ def download_entity_thumbnail(entity):
 
 def download_file(file_path, prefix, dl_func, preview_file_id):
     """
-    Download preview file for given preview from object storage and store it
-    locally.
+    Download the prefix file of given preview file from object storage to
+    file_path.
     """
     os.makedirs(os.path.dirname(file_path), exist_ok=True)
     # Written through a temporary file: a partial download would be
@@ -250,7 +253,9 @@ def download_file(file_path, prefix, dl_func, preview_file_id):
 
 def download_preview(preview_file):
     """
-    Download all files link to preview file entry: orginal file and variants.
+    Download the files of given preview file from object storage to the
+    local preview folder: the previews file, plus the thumbnails,
+    thumbnails-square and original pictures of a movie or a picture.
     """
     logger.info(
         f"download preview {preview_file.id} ({preview_file.extension})"
@@ -300,7 +305,8 @@ def download_files_from_another_instance(
     include_missing=True,
 ):
     """
-    Download all files from source instance.
+    Download all files from source instance, limited to the project with
+    given name when set. Return the errors, grouped by prefix and id.
     """
     pool = None
     if multithreaded:
@@ -416,7 +422,7 @@ def download_thumbnail_from_another_instance(
     dict_errors=None,
 ):
     """
-    Download into the local storage the thumbnail for a given model instance.
+    Download into the file store the thumbnail for a given model instance.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -448,7 +454,10 @@ def download_preview_files_from_another_instance(
     include_missing=True,
 ):
     """
-    Download all preview files and related (thumbnails and low def included).
+    Download all preview files and related (thumbnails, low def and tiles
+    included), limited to the project with given name when set. Broken and
+    missing preview files are skipped when include_broken or
+    include_missing is False.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -535,7 +544,9 @@ def download_preview_from_another_instance(
     dict_errors=None,
 ):
     """
-    Download all files link to preview file entry: orginal file and variants.
+    Download all files link to preview file entry: orginal file and
+    variants. Then probe the store and record the file states of the
+    preview file in the database.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -707,8 +718,8 @@ def download_attachment_files_from_another_instance(
     project=None, pool=None, number_attemps=3, force=False, dict_errors=None
 ):
     """
-    Download every attachment file of a project from the other instance,
-    in parallel over the given pool.
+    Download every attachment file from the other instance, limited to the
+    project with given name when set, in parallel when a pool is given.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -790,9 +801,10 @@ def download_file_from_another_instance(
     dict_errors=None,
 ):
     """
-    Download one stored file from the other instance and save it locally.
-    Skips a file already present unless force is set, and records the
-    failures in dict_errors rather than raising.
+    Download one stored file from the other instance and save it to the
+    file store. Skips a file already present unless force is set, and
+    records the failures in dict_errors rather than raising, except a 404
+    on download, which is only logged. Return path and file_path.
     """
     if dict_errors is None:
         dict_errors = {}
