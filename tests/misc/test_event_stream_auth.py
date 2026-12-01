@@ -1,6 +1,8 @@
 import ast
+import functools
 import pathlib
 import unittest
+from unittest.mock import MagicMock
 
 EVENT_STREAM = pathlib.Path(__file__).parents[2] / "zou" / "event_stream.py"
 
@@ -180,3 +182,29 @@ class EventStreamAuthTestCase(unittest.TestCase):
             },
             {"app", "error"},
         )
+
+    def test_an_event_with_a_refused_token_never_reaches_its_handler(self):
+        """
+        A token revoked or expired after the connection closes the socket:
+        the room handler must not run for it.
+        """
+
+        def refuse():
+            raise PermissionError("Token has been revoked")
+
+        namespace = {
+            "_authenticate": refuse,
+            "app": MagicMock(),
+            "auth_error_message": str,
+            "disconnect": MagicMock(),
+            "functools": functools,
+        }
+        module = ast.Module(
+            body=[function_node("authenticated")], type_ignores=[]
+        )
+        exec(compile(module, str(EVENT_STREAM), "exec"), namespace)
+        calls = []
+        handler = namespace["authenticated"](calls.append)
+        handler({"playlist_id": "playlist-id"})
+        self.assertEqual(calls, [])
+        namespace["disconnect"].assert_called_once()
