@@ -1,9 +1,16 @@
 from tests.blueprints.source.shotgun.base import ShotgunTestCase
+from zou.app import app
+from zou.app.models.comment import Comment
 from zou.app.models.person import Person
 from zou.app.models.project import Project
 from zou.app.models.task_status import TaskStatus
 from zou.app.models.task_type import TaskType
-from zou.app.services import assets_service, shots_service, tasks_service
+from zou.app.services import (
+    assets_service,
+    comments_service,
+    shots_service,
+    tasks_service,
+)
 
 
 class ImportShotgunTaskTestCase(ShotgunTestCase):
@@ -159,6 +166,30 @@ class ImportShotgunTaskTestCase(ShotgunTestCase):
         self.assertEqual(response["removed_instance_id"], task["id"])
         self.tasks = self.get(f"data/tasks?shotgun_id={self.sg_task['id']}")
         self.assertEqual(self.tasks, [])
+
+    def test_import_remove_task_with_a_note(self):
+        """
+        A task that carries a note is kept: the removal answers a failure,
+        as for any refused removal, and the note keeps its task. These
+        routes take no force, so the log does not advise it.
+        """
+        self.load_task()
+        task = self.get(f"data/tasks?shotgun_id={self.sg_task['id']}")[0]
+        person_id = self.get("data/persons")[0]["id"]
+        comment = comments_service.new_comment(
+            task["id"], task["task_status_id"], person_id, "Note"
+        )
+
+        with self.assertLogs(app.logger, "WARNING") as logs:
+            response = self.post(
+                "/import/shotgun/remove/task", {"id": self.sg_task["id"]}, 200
+            )
+
+        self.assertFalse(response["success"])
+        self.assertEqual({r.levelname for r in logs.records}, {"WARNING"})
+        self.assertNotIn("force", " ".join(logs.output))
+        self.get(f"data/tasks/{task['id']}")
+        self.assertIsNotNone(Comment.get(comment["id"]))
 
     def test_import_task_skips_unknown_assignees(self):
         sg_task = {

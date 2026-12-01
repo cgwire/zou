@@ -64,10 +64,10 @@ BaseImportShotgunResource_post:
 
 ImportRemoveShotgunAssetResource_post:
   summary: Remove a Shotgun asset
-  description: Remove an asset. If tasks of the asset have working files, the
-    asset is only canceled that was imported from Shotgun. Send the Shotgun
-    identifier of the row in the body. If no row has this identifier, the
-    response is a success. You must be an administrator.
+  description: Remove an asset that was imported from Shotgun. If tasks of
+    the asset have working files or comments, the asset is only canceled.
+    Send the Shotgun identifier of the row in the body. If no row has this
+    identifier, the response is a success. You must be an administrator.
   tags:
     - Import
   requestBody:
@@ -616,7 +616,8 @@ ImportRemoveShotgunTaskResource_post:
   summary: Remove a Shotgun task
   description: Remove a task that was imported from Shotgun. Send the Shotgun
     identifier of the row in the body. If no row has this identifier, the
-    response is a success. You must be an administrator.
+    response is a success. A task with comments is kept, and the response
+    says the removal failed. You must be an administrator.
   tags:
     - Import
   requestBody:

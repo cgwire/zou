@@ -7,6 +7,7 @@ from zou.app.blueprints.source.shotgun.base import (
     ImportRemoveShotgunBaseResource,
 )
 from zou.app.exceptions import AssetNotFoundException
+from zou.app.models.comment import Comment
 from zou.app.models.entity import Entity
 from zou.app.models.entity_type import EntityType
 from zou.app.models.project import Project
@@ -140,7 +141,9 @@ class ImportRemoveShotgunAssetResource(ImportRemoveShotgunBaseResource):
         try:
             asset = assets_service.get_asset_by_shotgun_id(asset.shotgun_id)
             tasks = tasks_service.get_tasks_for_asset(asset["id"])
-            if self.is_working_files_linked(tasks):
+            # remove_task refuses a commented task, so a removal of the
+            # tasks one by one would stop there, after the first ones.
+            if self.is_working_files_linked(tasks) or self.is_commented(tasks):
                 cascade_deletion_service.cancel_asset(asset["id"])
             else:
                 for task in tasks:
@@ -160,3 +163,8 @@ class ImportRemoveShotgunAssetResource(ImportRemoveShotgunBaseResource):
                 is_working_files = True
                 break
         return is_working_files
+
+    def is_commented(self, tasks):
+        task_ids = [task["id"] for task in tasks]
+        comment = Comment.query.filter(Comment.object_id.in_(task_ids))
+        return comment.first() is not None
