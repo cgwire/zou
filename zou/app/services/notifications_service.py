@@ -7,6 +7,7 @@ from zou.app.models.project import ProjectPersonLink
 from zou.app.models.task import Task
 from zou.app.services import (
     emails_service,
+    permissions_service,
     persons_service,
     projects_service,
     subscriptions_service,
@@ -17,8 +18,9 @@ from zou.app.utils import date_helpers, events, fields, query as query_utils
 
 def _emit_notification(notification, recipient_id, project_id):
     """
-    Tell the recipient's client that a notification landed. Not persisted:
-    the notification row is the record, the event is only the live signal.
+    Tell the client of the recipient that a notification arrived. This event is
+    not persisted: the notification row is the record, and the event is only
+    the live signal.
     """
     events.emit(
         "notification:new",
@@ -41,7 +43,7 @@ def create_notification(
     playlist_id=None,
 ):
     """
-    Create a new notification for given person and comment.
+    Create a new notification for the given person and return it as a dict.
     """
     creation_date = fields.get_default_date_object(created_at)
     notification = Notification.create(
@@ -61,8 +63,11 @@ def create_notification(
 
 def get_notification_recipients(task, replies=None):
     """
-    Get the list of notification recipients for given task: assignees and
-    every people who commented the task.
+    Return the set of the ids of the notification recipients for the given
+    task:
+    - the assignees,
+    - the people subscribed to the task or to its sequence,
+    - the authors of the given replies.
     """
     if replies is None:
         replies = []
@@ -78,16 +83,36 @@ def get_notification_recipients(task, replies=None):
     return recipients
 
 
+def _with_task_access(person_ids, task):
+    """
+    Keep only the people who can access the given task. Whatever made them a
+    recipient, nobody gets a notification about a comment on a task that the
+    API refuses to them.
+    """
+    kept = []
+    for person_id in person_ids:
+        try:
+            if permissions_service.can_access_task(person_id, task):
+                kept.append(person_id)
+        except PersonNotFoundException:
+            pass
+    return kept
+
+
 def create_notifications_for_task_and_comment(task, comment, change=False):
     """
-    For given task and comment, create a notification for every assignee
-    to the task and to every person participating to this task.
+    For the given task and comment, create a notification for each assignee and
+    subscriber of the task. Create a mention notification for each person
+    mentioned in the comment. Only the people who can access the task get a
+    notification. Send the emails, emit notification:new for each notification
+    and return the ids of the recipients that are not mentions.
     """
     recipient_ids = get_notification_recipients(task)
     if comment["person_id"] in recipient_ids:
         recipient_ids.remove(comment["person_id"])
     author_id = comment["person_id"]
     task = tasks_service.get_task(comment["object_id"])
+    recipient_ids = _with_task_access(recipient_ids, task)
 
     for recipient_id in recipient_ids:
         try:
@@ -100,15 +125,18 @@ def create_notifications_for_task_and_comment(task, comment, change=False):
                 change=change,
                 type="comment",
             )
-            emails_service.send_comment_notification(
-                recipient_id, author_id, comment, task
-            )
+            if permissions_service.can_read_comment(
+                recipient_id, comment, task["project_id"]
+            ):
+                emails_service.send_comment_notification(
+                    recipient_id, author_id, comment, task
+                )
             _emit_notification(notification, recipient_id, task["project_id"])
         except PersonNotFoundException:
             pass
 
     mentions = get_mentioned_people(task["project_id"], comment)
-    for recipient_id in mentions:
+    for recipient_id in _with_task_access(mentions, task):
         if recipient_id != comment["person_id"]:
             notification = create_notification(
                 recipient_id,
@@ -117,9 +145,12 @@ def create_notifications_for_task_and_comment(task, comment, change=False):
                 task_id=comment["object_id"],
                 type="mention",
             )
-            emails_service.send_mention_notification(
-                recipient_id, author_id, comment, task
-            )
+            if permissions_service.can_read_comment(
+                recipient_id, comment, task["project_id"]
+            ):
+                emails_service.send_mention_notification(
+                    recipient_id, author_id, comment, task
+                )
             _emit_notification(notification, recipient_id, task["project_id"])
 
     return recipient_ids
@@ -127,11 +158,11 @@ def create_notifications_for_task_and_comment(task, comment, change=False):
 
 def get_mentioned_people(project_id, comment):
     """
-    Return all people mentioned in the comment: the one listed via their name
-    and the one listed via their department.
+    Return all people mentioned in the comment: the people mentioned with their
+    name, and the people mentioned with their department.
     """
-    # Copy the list: appending in place would corrupt the comment dict,
-    # which may come from the cache or be reused by the caller.
+    # Copy the list: an append in place changes the comment dict. This dict can
+    # come from the cache, or the caller can use it again.
     mentions = list(comment["mentions"])
     for department_id in comment["department_mentions"]:
         persons = projects_service.get_department_team(
@@ -144,8 +175,15 @@ def get_mentioned_people(project_id, comment):
 
 def create_notifications_for_task_and_reply(task, comment, reply):
     """
-    For given task, comment and reply, create a notification for every assignee
-    to the task and to every person participating to this task and comment.
+    For the given task, comment and reply, create a notification for:
+    - each assignee and subscriber of the task,
+    - the author of the comment,
+    - the authors of its replies.
+
+    Create a mention notification for each person mentioned in the reply. Only
+    the people who can access the task get a notification. Send the emails,
+    emit notification:new for each notification and return the ids of the
+    recipients that are not mentions.
     """
     recipient_ids = get_notification_recipients(task, comment["replies"])
     if reply["person_id"] in recipient_ids:
@@ -154,6 +192,7 @@ def create_notifications_for_task_and_reply(task, comment, reply):
     if author_id != comment["person_id"]:
         recipient_ids.add(comment["person_id"])
     task = tasks_service.get_task(comment["object_id"])
+    recipient_ids = _with_task_access(recipient_ids, task)
     for recipient_id in recipient_ids:
         try:
             notification = create_notification(
@@ -166,15 +205,18 @@ def create_notifications_for_task_and_reply(task, comment, reply):
                 type="reply",
                 created_at=reply["created_at"],
             )
-            emails_service.send_reply_notification(
-                recipient_id, author_id, comment, task, reply
-            )
+            if permissions_service.can_read_reply(
+                recipient_id, comment, author_id, task["project_id"]
+            ):
+                emails_service.send_reply_notification(
+                    recipient_id, author_id, comment, task, reply
+                )
             _emit_notification(notification, recipient_id, task["project_id"])
         except PersonNotFoundException:
             pass
 
     mentions = get_mentioned_people(task["project_id"], reply)
-    for recipient_id in mentions:
+    for recipient_id in _with_task_access(mentions, task):
         if recipient_id != reply["person_id"]:
             notification = create_notification(
                 recipient_id,
@@ -185,41 +227,76 @@ def create_notifications_for_task_and_reply(task, comment, reply):
                 read=False,
                 type="reply-mention",
             )
-            emails_service.send_mention_notification(
-                recipient_id, author_id, comment, task
-            )
+            if permissions_service.can_read_reply(
+                recipient_id, comment, author_id, task["project_id"]
+            ):
+                emails_service.send_mention_notification(
+                    recipient_id, author_id, comment, task
+                )
             _emit_notification(notification, recipient_id, task["project_id"])
 
     return recipient_ids
 
 
-def reset_notifications_for_mentions(comment):
+def reset_notifications_for_mentions(comment, editor_id, previous_mentions):
     """
-    For given task and comment, delete all mention notifications related
-    to the comment and recreate notifications for the mentions listed in the
-    comment.
+    Align the mention notifications of the given comment with an edit of its
+    text. previous_mentions contains the mentions of the text before the edit.
+    They are read in the production as it is now, as the mentions of the new
+    text are.
+
+    - The people who are not mentioned anymore lose their notification.
+    - The people that the text did not name before get one, if they did not
+      make the edit.
+    - The other people keep their notification as it is, with its read status,
+      or still have none.
+
+    The people with no notification can be the author, an editor who named
+    themselves, or a person named before they joined the production. They can
+    also have a row that the removal of old data deleted. Return the created
+    notifications.
     """
-    # Only the mentions: they are the ones rebuilt below. The notifications
-    # raised by the replies of that comment belong to the replies, which
-    # clean up after themselves in delete_reply, and nothing here would
-    # bring them back.
-    Notification.delete_all_by(type="mention", comment_id=comment["id"])
-    notifications = []
     task = tasks_service.get_task(comment["object_id"])
+    # Use the author of the comment, also when another person adds the mention.
+    # The listing uses the role of this author to hide the text of a client
+    # comment from artists.
     author_id = comment["person_id"]
-    mentions = get_mentioned_people(task["project_id"], comment)
-    for recipient_id in mentions:
+    mentions = set(get_mentioned_people(task["project_id"], comment))
+    named_before = set(
+        get_mentioned_people(task["project_id"], previous_mentions)
+    )
+    # Delete only the mention notifications: this function aligns only them.
+    # The notifications that the replies of that comment created belong to the
+    # replies. delete_reply removes them, and nothing here can create them
+    # again.
+    Notification.delete_all_by(
+        Notification.person_id.not_in(list(mentions)),
+        type="mention",
+        comment_id=comment["id"],
+    )
+    notified_ids = {
+        str(notification.person_id)
+        for notification in Notification.get_all_by(
+            type="mention", comment_id=comment["id"]
+        )
+    }
+    notifications = []
+    for recipient_id in _with_task_access(
+        mentions - named_before - notified_ids - {str(editor_id)}, task
+    ):
         notification = create_notification(
             recipient_id,
             comment_id=comment["id"],
             author_id=author_id,
             task_id=comment["object_id"],
             type="mention",
-            created_at=comment["created_at"],
         )
-        emails_service.send_mention_notification(
-            recipient_id, author_id, comment, task
-        )
+        if permissions_service.can_read_comment(
+            recipient_id, comment, task["project_id"]
+        ):
+            emails_service.send_mention_notification(
+                recipient_id, author_id, comment, task
+            )
         notifications.append(notification)
         _emit_notification(notification, recipient_id, task["project_id"])
     return notifications
@@ -227,7 +304,9 @@ def reset_notifications_for_mentions(comment):
 
 def create_assignation_notification(task_id, person_id, author_id=None):
     """
-    Create a notification following a task assignation.
+    Create a notification after a task assignment, send the email and emit
+    notification:new. If the author assigned the task to themselves, return
+    None.
     """
     task = tasks_service.get_task_raw(task_id)
     if author_id is None:
@@ -248,8 +327,8 @@ def create_assignation_notification(task_id, person_id, author_id=None):
 
 def get_recent_notifications(notification_type=None):
     """
-    Return last notification created. This function is used mainly for testing
-    purpose.
+    Return a maximum of 100 notifications, in no specified order. This function
+    is mainly for tests.
     """
     query = Notification.query
     if notification_type is not None:
@@ -257,23 +336,31 @@ def get_recent_notifications(notification_type=None):
     return fields.serialize_value(query.limit(100).all())
 
 
-def get_notifications_for_project(project_id, page=0):
+def get_notifications_for_project(
+    project_id, page=0, limit=None, cursor_id=None
+):
     """
-    Return all notifications for given project.
+    Return all notifications of the given project, a page of them, or the
+    notifications after a cursor (see query_utils.get_paginated_results).
     """
     query = (
         Notification.query.join(Task)
         .filter(Task.project_id == project_id)
         .order_by(Notification.updated_at.desc())
     )
-    return query_utils.get_paginated_results(query, page)
+    return query_utils.get_paginated_results(
+        query, page, limit, cursor_id=cursor_id
+    )
 
 
 def notify_clients_playlist_ready(
     playlist, studio_id=None, department_id=None
 ):
     """
-    Notify clients that given playlist is ready.
+    Tell the clients that the given playlist is ready. For each client of the
+    project, create a notification, send an email and emit notification:new.
+    Skip the bots and the preview accounts. If a studio or a department is
+    given, it limits the recipients.
     """
     author = persons_service.get_current_user()
     project_id = playlist["project_id"]

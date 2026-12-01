@@ -1,4 +1,5 @@
 import copy
+import importlib
 import os
 import unittest
 from unittest.mock import MagicMock, patch
@@ -6,11 +7,15 @@ from unittest.mock import MagicMock, patch
 import requests
 from click.testing import CliRunner
 
-# Ensure ADMIN_TOKEN is set before zou.cli is imported so the command
-# is registered.
+# The command is registered only if ADMIN_TOKEN is set when zou.cli is
+# imported. Another test module can import zou.cli first: reload it then.
 os.environ.setdefault("ADMIN_TOKEN", "test-admin-token")
 
-from zou.cli import cli  # noqa: E402
+import zou.cli  # noqa: E402
+
+if "get-current-config" not in zou.cli.cli.commands:
+    importlib.reload(zou.cli)
+cli = zou.cli.cli
 
 TEST_TOKEN = "test-admin-token"
 

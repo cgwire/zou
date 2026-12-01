@@ -284,6 +284,10 @@ class WrongOTPException(Exception):
     pass
 
 
+class WrongExistingOTPException(Exception):
+    pass
+
+
 class TOTPAlreadyEnabledException(Exception):
     pass
 
@@ -305,6 +309,10 @@ class FIDOServerException(Exception):
 
 
 class FIDONotEnabledException(Exception):
+    pass
+
+
+class FIDODeviceNotFoundException(Exception):
     pass
 
 
@@ -405,6 +413,18 @@ class ScheduleItemNotFoundException(NotFound):
 
 
 class BackupFailedException(Exception):
+    pass
+
+
+class LdapGroupNotFoundException(Exception):
+    pass
+
+
+class LdapAmbiguousUserException(Exception):
+    pass
+
+
+class LdapAccountConflictException(Exception):
     pass
 
 

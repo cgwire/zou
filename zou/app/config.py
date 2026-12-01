@@ -227,6 +227,11 @@ LDAP_FALLBACK = envtobool("LDAP_FALLBACK", False)
 LDAP_IS_AD = envtobool("LDAP_IS_AD", False)
 LDAP_IS_AD_SIMPLE = envtobool("LDAP_IS_AD_SIMPLE", False)
 LDAP_SSL = envtobool("LDAP_SSL", False)
+LDAP_SEARCH_BIND = envtobool("LDAP_SEARCH_BIND", False)
+LDAP_USER = os.getenv("LDAP_USER", "")
+LDAP_PASSWORD = os.getenv("LDAP_PASSWORD", "password")
+LDAP_EXCLUDED_ACCOUNTS = os.getenv("LDAP_EXCLUDED_ACCOUNTS", "")
+EMAIL_DOMAIN = os.getenv("EMAIL_DOMAIN", "studio.local")
 
 SAML_ENABLED = envtobool("SAML_ENABLED", False)
 SAML_IDP_NAME = os.getenv("SAML_IDP_NAME", "")
@@ -264,6 +269,9 @@ PROMETHEUS_METRICS_ENABLED = envtobool("PROMETHEUS_METRICS_ENABLED", False)
 
 CRISP_TOKEN = os.getenv("CRISP_TOKEN", "")
 IS_SELF_HOSTED = envtobool("IS_SELF_HOSTED", True)
+# Unlocks edits that are off by default, such as the real dates of tasks in
+# Kitsu and in the estimations import.
+EXPERT_MODE_ENABLED = envtobool("EXPERT_MODE_ENABLED", False)
 
 DEFAULT_TIMEZONE = os.getenv("DEFAULT_TIMEZONE", "Europe/Paris")
 DEFAULT_LOCALE = os.getenv("DEFAULT_LOCALE", "en_US")

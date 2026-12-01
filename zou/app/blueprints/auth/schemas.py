@@ -24,7 +24,7 @@ class LoginSchema(BaseSchema):
 
 class ChangePasswordSchema(BaseSchema):
     """
-    Body for changing user password.
+    Body to change the password of the user.
     """
 
     old_password: str = Field(
@@ -38,7 +38,7 @@ class ChangePasswordSchema(BaseSchema):
 
 class ResetPasswordSchema(BaseSchema):
     """
-    Body for resetting password with token.
+    Body to reset the password with a token.
     """
 
     email: str = Field(..., min_length=1)
@@ -47,25 +47,26 @@ class ResetPasswordSchema(BaseSchema):
     password2: str = Field(..., min_length=1)
 
 
+class ResetPasswordCheckSchema(BaseSchema):
+    """
+    Body to check a password reset token.
+    """
+
+    email: str = Field(..., min_length=1)
+    token: str = Field(..., min_length=1)
+
+
 class SendPasswordResetSchema(BaseSchema):
     """
-    Body for requesting a password reset email.
+    Body to ask for a password reset email.
     """
 
     email: str = Field(..., min_length=1)
 
 
-class TotpSchema(BaseSchema):
-    """
-    Body for enabling TOTP.
-    """
-
-    totp: str = Field(..., min_length=1, description="TOTP verification code")
-
-
 class TwoFactorAuthSchema(BaseSchema):
     """
-    Body for two-factor authentication verification.
+    Body to verify a two-factor authentication.
     """
 
     totp: Optional[str] = None
@@ -74,9 +75,19 @@ class TwoFactorAuthSchema(BaseSchema):
     recovery_code: Optional[str] = None
 
 
-class EmailOtpSchema(BaseSchema):
+class TotpSchema(TwoFactorAuthSchema):
     """
-    Body for enabling email OTP.
+    Body to enable TOTP. The inherited fields carry a factor that is
+    already enabled. The endpoint asks for it if the account has one.
+    """
+
+    totp: str = Field(..., min_length=1, description="TOTP verification code")
+
+
+class EmailOtpSchema(TwoFactorAuthSchema):
+    """
+    Body to enable email OTP. The inherited fields carry a factor that is
+    already enabled. The endpoint asks for it if the account has one.
     """
 
     email_otp: str = Field(
@@ -84,9 +95,11 @@ class EmailOtpSchema(BaseSchema):
     )
 
 
-class FidoRegisterSchema(BaseSchema):
+class FidoRegisterSchema(TwoFactorAuthSchema):
     """
-    Body for registering a FIDO device.
+    Body to register a FIDO device. The inherited fields carry a factor
+    that is already enabled. The endpoint asks for it if the account has
+    one.
     """
 
     registration_response: dict = Field(
@@ -99,7 +112,7 @@ class FidoRegisterSchema(BaseSchema):
 
 class FidoUnregisterSchema(BaseSchema):
     """
-    Body for unregistering a FIDO device.
+    Body to unregister a FIDO device.
     """
 
     device_name: str = Field(
@@ -111,9 +124,21 @@ class FidoUnregisterSchema(BaseSchema):
     recovery_code: Optional[str] = None
 
 
+class CurrentCredentialsSchema(TwoFactorAuthSchema):
+    """
+    Body fields that prove again the identity of the caller, before a
+    change that a session alone must not allow. They are the current
+    password, and a second factor if one is enabled.
+    """
+
+    current_password: str = Field(
+        ..., min_length=1, description="Current password"
+    )
+
+
 class AppLoginCodeSchema(BaseSchema):
     """
-    Body for minting a browser login code for a desktop app or a script.
+    Body to create a browser login code for a desktop app or a script.
     """
 
     code_challenge: str = Field(
@@ -125,7 +150,7 @@ class AppLoginCodeSchema(BaseSchema):
 
 class AppLoginTokenSchema(BaseSchema):
     """
-    Body for trading a browser login code for a token pair.
+    Body to exchange a browser login code for a token pair.
     """
 
     code: str = Field(

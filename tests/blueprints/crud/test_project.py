@@ -1,7 +1,10 @@
+import json
 from unittest.mock import patch
 
 from tests.base import ApiDBTestCase
 from zou.app import config
+from zou.app.models.entity import Entity
+from zou.app.models.person import Person
 from zou.app.models.project import Project
 from zou.app.services import (
     metadata_descriptors_service,
@@ -32,12 +35,13 @@ class ProjectTestCase(ApiDBTestCase):
         self.get_404(f"data/projects/{fields.gen_uuid()}")
 
     def test_get_project_without_relations(self):
+        # The listing serves the project as a read by its id does, extra
+        # data included; relations=false keeps a lighter read by id.
         project = self.get_first("data/projects")
-        project_again = self.get(
-            f"data/projects/{project['id']}?relations=false"
-        )
-        project["project_status_name"] = "Open"
-        self.assertEqual(project, project_again)
+        self.assertEqual(project, self.get(f"data/projects/{project['id']}"))
+        light = self.get(f"data/projects/{project['id']}?relations=false")
+        self.assertEqual(light["name"], project["name"])
+        self.assertNotIn("task_types", light)
 
     def test_get_closed_project_with_the_listing_extra_data(self):
         """
@@ -230,22 +234,46 @@ class ProjectTestCase(ApiDBTestCase):
         self.delete(f"data/projects/{self.project_closed.id}")
         self.assertIsNone(Project.get(self.project_closed.id))
 
-    def test_project_status(self):
-        data = {"name": "stalled", "color": "#FFFFFF"}
-        self.open_status = self.post("data/project-status", data)
-        data = {"name": "close", "color": "#000000"}
-        self.close_status = self.post("data/project-status", data)
-        data = {
-            "name": "Cosmos Landromat 2",
-            "description": "Video game trailer.",
-            "project_status_id": self.open_status["id"],
-        }
-        self.project = self.post("data/projects", data)
-        self.assertIsNotNone(self.project["id"])
-        project_again = self.get(f"data/projects/{self.project['id']}")
-        self.assertEqual(
-            project_again["project_status_id"], self.open_status["id"]
+    def test_delete_closed_project_with_data_without_force(self):
+        """
+        Without force, the delete removed the preview account, then failed
+        on the foreign keys of the entities with a 500.
+        """
+        self.generate_fixture_project_closed()
+        project_id = str(self.project_closed.id)
+        self.generate_fixture_asset(project_id=project_id)
+        preview_account = Person.create(
+            first_name="Preview",
+            last_name="Project",
+            email="preview-0@preview.kitsu.invalid",
+            preview_project_id=project_id,
         )
+        preview_account_id = str(preview_account.id)
+        result = json.loads(self.delete(f"data/projects/{project_id}", 400))
+        self.assertIn("use the force parameter", result["message"])
+        self.assertIsNotNone(Project.get(project_id))
+        self.assertIsNotNone(Person.get(preview_account_id))
+
+    def test_force_delete_closed_project_with_data(self):
+        kept_asset_id = str(
+            self.generate_fixture_asset(project_id=str(self.project.id)).id
+        )
+        self.generate_fixture_project_closed()
+        project_id = str(self.project_closed.id)
+        asset_id = str(
+            self.generate_fixture_asset(name="Rock", project_id=project_id).id
+        )
+        self.delete(f"data/projects/{project_id}?force=true")
+        self.assertIsNone(Project.get(project_id))
+        self.assertIsNone(Entity.get(asset_id))
+        self.assertIsNotNone(Entity.get(kept_asset_id))
+
+    def test_manager_cannot_delete_closed_project(self):
+        self.generate_fixture_project_closed()
+        self.generate_fixture_user_manager()
+        self.log_in_manager()
+        self.delete(f"data/projects/{self.project_closed.id}", 403)
+        self.assertIsNotNone(Project.get(self.project_closed.id))
 
     def test_get_project_by_name(self):
         project_before = self.get("data/projects")[1]

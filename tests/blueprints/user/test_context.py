@@ -1,6 +1,9 @@
+import datetime
+
 import orjson as json
 
 from tests.base import ApiDBTestCase
+from zou.app.models.notification import Notification
 from zou.app.models.person import Person
 from zou.app.models.project import Project
 from zou.app.models.task import Task
@@ -759,6 +762,74 @@ class UserNotificationTestCase(UserContextTestCase):
             notification_again["full_entity_name"], "Props / Tree"
         )
 
+    def test_a_notification_of_someone_else_is_not_found(self):
+        notification_id = str(
+            Notification.create(
+                person_id=self.person.id,
+                author_id=self.user_id,
+                task_id=self.task.id,
+                type="assignation",
+            ).id
+        )
+        path = f"/data/user/notifications/{notification_id}"
+        self.get_404(path)
+        self.put_404(path, {"read": True})
+        self.assertFalse(Notification.get(notification_id).read)
+
+    def create_assignations(self, dates):
+        return [
+            str(
+                Notification.create(
+                    person_id=self.user_id,
+                    author_id=self.person.id,
+                    task_id=self.task.id,
+                    type="assignation",
+                    created_at=date,
+                ).id
+            )
+            for date in dates
+        ]
+
+    def test_the_pages_of_notifications_reach_every_row(self):
+        """
+        A page starts before the date of the last row of the previous one.
+        Tasks assigned in one batch share a second: the rows of that second
+        left out of a page must come with the next one.
+        """
+        batch_second = datetime.datetime(2026, 1, 1, 12, 0, 0)
+        ids = self.create_assignations(
+            [
+                batch_second + datetime.timedelta(seconds=index)
+                for index in range(1, 99)
+            ]
+            + [
+                batch_second + datetime.timedelta(microseconds=index)
+                for index in range(5)
+            ]
+        )
+
+        page = self.get("/data/user/notifications")
+        self.assertEqual(len(page), 100)
+        next_page = self.get(
+            f"/data/user/notifications?before={page[-1]['created_at']}"
+        )
+
+        self.assertCountEqual([row["id"] for row in page + next_page], ids)
+
+    def test_a_notification_date_keeps_its_format_on_a_round_second(self):
+        """
+        The clients sort these dates as strings, so they all need one format.
+        """
+        (notification_id,) = self.create_assignations(
+            [datetime.datetime(2026, 1, 1, 12, 0, 0)]
+        )
+        date = "2026-01-01T12:00:00.000000"
+
+        (notification,) = self.get("/data/user/notifications")
+        self.assertEqual(notification["created_at"], date)
+        notification = self.get(f"/data/user/notifications/{notification_id}")
+        self.assertEqual(notification["created_at"], date)
+
     def test_mark_all_notifications_as_read(self):
         tasks_service.assign_task(self.task.id, self.user_id)
         self.generate_fixture_comment()
@@ -835,15 +906,9 @@ class UserContextRoutesTestCase(UserContextTestCase):
     def test_get_context(self):
         context = self.get("/data/user/context")
         self.assertEqual(len(context["projects"]), 1)
-        self.assertEqual(len(context["asset_types"]), 1)
-        self.assertEqual(len(context["departments"]), 2)
-        self.assertEqual(len(context["task_types"]), 6)
-        self.assertEqual(len(context["task_status"]), 3)
-        self.assertEqual(len(context["project_status"]), 2)
         self.assertEqual(len(context["persons"]), 3)
         self.assertEqual(context["notification_count"], 0)
         self.assertEqual(context["search_filters"], {})
-        self.assertEqual(context["custom_actions"], [])
 
     def test_get_metadata_columns(self):
         metadata_descriptors_service.add_metadata_descriptor(

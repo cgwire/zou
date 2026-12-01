@@ -4,10 +4,10 @@ from unittest.mock import patch
 from tests.base import ApiDBTestCase
 from zou.app import db
 from zou.app.models.comment import Comment
-from zou.app.models.entity_type import EntityType
 from zou.app.models.metadata_descriptor import MetadataDescriptor
 from zou.app.models.project import ProjectTaskTypeLink
 from zou.app.models.task import Task
+from zou.app.models.task_type import TaskType
 from zou.app.services import index_service, projects_service, shots_service
 
 
@@ -89,6 +89,18 @@ class ImportCsvShotsTestCase(ApiDBTestCase):
         self.upload_file(path, file_path_fixture)
         self.assertEqual(len(shots_service.get_shots()), 4)
 
+    def test_import_is_refused_to_a_supervisor_of_the_project(self):
+        path = f"/import/csv/projects/{self.project.id}/shots"
+        self.project.update({"production_type": "tvshow"})
+        file_path_fixture = self.get_fixture_file_path(
+            os.path.join("csv", "shots.csv")
+        )
+        supervisor = self.generate_fixture_user_supervisor()
+        projects_service.add_team_member(self.project.id, supervisor["id"])
+        self.log_in_supervisor()
+        self.upload_file(path, file_path_fixture, 403)
+        self.assertEqual(shots_service.get_shots(), [])
+
     def test_import_shots(self):
         self.assertEqual(Task.query.all(), [])
         db.session.add(
@@ -115,9 +127,6 @@ class ImportCsvShotsTestCase(ApiDBTestCase):
         shots = shots_service.get_shots()
         self.assertEqual(len(shots), 4)
 
-        entity_types = EntityType.query.all()
-        self.assertEqual(len(entity_types), 4)
-
         tasks = Task.query.all()
         self.assertEqual(
             len(tasks),
@@ -143,9 +152,6 @@ class ImportCsvShotsTestCase(ApiDBTestCase):
 
         shots = shots_service.get_shots()
         self.assertEqual(len(shots), 4)
-
-        entity_types = EntityType.query.all()
-        self.assertEqual(len(entity_types), 4)
 
         # The second file has no contractor column: the update keeps them.
         self._assert_contractors(shots)
@@ -347,4 +353,36 @@ class ImportCsvShotsTestCase(ApiDBTestCase):
         index_shots.assert_called_once()
         self.assertEqual(
             [str(id) for id in index_shots.call_args.args[0]], [shot["id"]]
+        )
+
+    def test_only_a_missing_episode_gets_its_tasks(self):
+        """
+        E01 exists before the import: it keeps the tasks it has, none here,
+        so a task removed on purpose does not come back.
+        """
+        self.project.update({"production_type": "tvshow"})
+        task_type = TaskType.create(
+            name="Script",
+            short_name="sc",
+            color="#FFFFFF",
+            for_entity="Episode",
+        )
+        projects_service.add_task_type_setting(self.project.id, task_type.id)
+        shots_service.create_episode(self.project.id, "E01")
+        path = f"/import/csv/projects/{self.project.id}/shots"
+        file_path_fixture = self.get_fixture_file_path(
+            os.path.join("csv", "shots.csv")
+        )
+        self.upload_file(path, file_path_fixture)
+
+        episode_ids = {
+            episode["name"]: episode["id"]
+            for episode in shots_service.get_episodes()
+        }
+        self.assertEqual(
+            [
+                (str(task.entity_id), task.task_type_id)
+                for task in Task.query.all()
+            ],
+            [(episode_ids["E02"], task_type.id)],
         )

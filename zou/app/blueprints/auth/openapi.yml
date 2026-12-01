@@ -121,7 +121,8 @@ AuthenticatedResource_get:
 ChangePasswordResource_post:
   summary: Change the password
   description: Change the password of the current user. Give the current
-    password and the new password two times.
+    password and the new password two times. The pending password reset
+    links stop working.
   tags:
     - Authentication
   requestBody:
@@ -228,7 +229,8 @@ EmailOTPResource_post:
   summary: Enable the email OTP
   description: Enable the authentication with a one-time password (OTP) sent
     by email. Give the code that the user got by email to confirm this
-    operation.
+    operation. When the user already has a second factor, give one of them
+    too (totp, fido_authentication_response or recovery_code).
   tags:
     - Authentication
   requestBody:
@@ -242,13 +244,24 @@ EmailOTPResource_post:
               type: string
               minLength: 1
               description: One-time password that the user got by email
+            totp:
+              type: string
+              description: TOTP code from the authenticator app
+            fido_authentication_response:
+              type: object
+              description: Response of the FIDO device to the challenge
+            recovery_code:
+              type: string
+              description: One recovery code of the user
           required:
             - email_otp
   responses:
     200:
       description: The email OTP is enabled
     400:
-      description: The email OTP is already enabled, or the code is wrong
+      description: The email OTP is already enabled, the code is wrong
+        (wrong_OTP), or the second factor is missing or wrong
+        (wrong_existing_OTP)
     403:
       description: The token belongs to a bot
 
@@ -301,7 +314,8 @@ FIDOResource_delete:
     200:
       description: The FIDO device is removed
     400:
-      description: FIDO is not enabled, or the second factor is wrong
+      description: FIDO is not enabled, the device is not registered, or the
+        second factor is wrong
     403:
       description: The token belongs to a bot
 
@@ -330,7 +344,9 @@ FIDOResource_get:
 FIDOResource_post:
   summary: Register a FIDO device
   description: Register a FIDO device for the current user. First, prepare the
-    registration. Then, send the response of the device.
+    registration. Then, send the response of the device. When the user
+    already has a second factor, give one of them too (totp, email_otp,
+    fido_authentication_response or recovery_code).
   tags:
     - Authentication
   requestBody:
@@ -347,6 +363,18 @@ FIDOResource_post:
               type: string
               minLength: 1
               description: Name of the FIDO device
+            totp:
+              type: string
+              description: TOTP code from the authenticator app
+            email_otp:
+              type: string
+              description: One-time password that the user got by email
+            fido_authentication_response:
+              type: object
+              description: Response of the FIDO device to the challenge
+            recovery_code:
+              type: string
+              description: One recovery code of the user
           required:
             - registration_response
             - device_name
@@ -354,8 +382,9 @@ FIDOResource_post:
     200:
       description: The FIDO device is registered
     400:
-      description: The registration failed, or the registration is not
-        prepared
+      description: The registration failed, the registration is not
+        prepared, or the second factor is missing or wrong
+        (wrong_existing_OTP)
     403:
       description: The token belongs to a bot
 
@@ -553,11 +582,56 @@ RefreshTokenResource_get:
     403:
       description: The token belongs to a bot
 
+ResetPasswordCheckResource_post:
+  summary: Check a password reset token
+  description: Tell if a password reset token is valid for an email address.
+    The reset page asks before it shows the password form. The route does
+    not use the token and does not make it last longer. The answer is the
+    same if the address is unknown or if the token is wrong, expired or
+    used. You do not need to log in to use this route.
+  tags:
+    - Authentication
+  security: []
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            email:
+              type: string
+              format: email
+              minLength: 1
+              example: admin@example.com
+              description: Email address of the reset link
+            token:
+              type: string
+              minLength: 1
+              description: Password reset token of the reset link
+          required:
+            - email
+            - token
+  responses:
+    200:
+      description: Whether the token is valid
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              valid:
+                type: boolean
+                description: True if the token can set a new password
+    400:
+      description: The email or the token is missing, empty or not a string
+
 ResetPasswordResource_post:
   summary: Ask for a password reset
   description: Send an email with a password reset link to the user. You do
     not need a token for this route. The response is the same if the address
-    is unknown or if the user is inactive.
+    is unknown or if the user is inactive. The link is valid for 2 hours, and
+    the links of earlier emails stay valid, up to 10 per address.
   tags:
     - Authentication
   security: []
@@ -584,7 +658,8 @@ ResetPasswordResource_put:
   summary: Reset the password with a token
   description: Set a new password for a user who forgot the password. Give the
     token from the password reset email. The token proves that the user asked
-    for the reset.
+    for the reset. A token works once, and the new password cancels the other
+    pending links.
   tags:
     - Authentication
   security: []
@@ -708,6 +783,8 @@ TOTPResource_post:
   summary: Enable the TOTP
   description: Enable the authentication with a time-based one-time password
     (TOTP). Give a code from the authenticator app to confirm this operation.
+    When the user already has a second factor, give one of them too
+    (email_otp, fido_authentication_response or recovery_code).
   tags:
     - Authentication
   requestBody:
@@ -721,13 +798,24 @@ TOTPResource_post:
               type: string
               minLength: 1
               description: TOTP code from the authenticator app
+            email_otp:
+              type: string
+              description: One-time password that the user got by email
+            fido_authentication_response:
+              type: object
+              description: Response of the FIDO device to the challenge
+            recovery_code:
+              type: string
+              description: One recovery code of the user
           required:
             - totp
   responses:
     200:
       description: The TOTP is enabled. The body has the recovery codes.
     400:
-      description: The TOTP is already enabled, or the code is wrong
+      description: The TOTP is already enabled, the code is wrong
+        (wrong_OTP), or the second factor is missing or wrong
+        (wrong_existing_OTP)
     403:
       description: The token belongs to a bot
 

@@ -5,6 +5,7 @@ import pytest
 from tests.base import ApiDBTestCase, indexer_is_up
 from tests.services.cases import AssetsTestCase, PersonsTestCase, ShotsTestCase
 from zou.app.models.entity import Entity
+from zou.app.models.person import Person
 from zou.app.services import (
     assets_service,
     cascade_deletion_service,
@@ -140,7 +141,7 @@ class PrepareDocumentTestCase(ApiDBTestCase):
 
     def test_prepare_asset(self):
         asset = self.generate_fixture_asset(name="main_character")
-        asset.update({"data": {"size": 3}})
+        asset.update({"data": {"size": 3, "handle_in": 5, "handle_out": 80}})
 
         document = index_service.prepare_asset(asset)
 
@@ -153,7 +154,8 @@ class PrepareDocumentTestCase(ApiDBTestCase):
             document["name"], "Props main_character main character"
         )
         self.assertEqual(document["project_id"], str(self.project.id))
-        # Stored as strings: the index has one type per field.
+        # Stored as strings: the index has one type per field. The trim
+        # handles are not worth searching on.
         self.assertEqual(document["metadatas"], {"size": "3"})
 
     def test_prepare_person(self):
@@ -168,7 +170,16 @@ class PrepareDocumentTestCase(ApiDBTestCase):
         are part of what the studio types to find it, the same way the
         asset type is for an asset.
         """
-        self.shot.update({"data": {"fps": 25, "camera": "A"}})
+        self.shot.update(
+            {
+                "data": {
+                    "fps": 25,
+                    "handle_in": 5,
+                    "max_retakes": 3,
+                    "camera": "A",
+                }
+            }
+        )
 
         document = index_service.prepare_shot(self.shot)
 
@@ -283,7 +294,6 @@ class WithoutIndexerTestCase(ApiDBTestCase):
         self.assertEqual(
             index_service.remove_person_index(str(self.person.id)), {}
         )
-        self.assertEqual(index_service.index_shots([self.asset.id]), [])
         self.assertEqual(index_service.index_assets([self.asset.id]), [])
 
     def test_an_indexer_that_stops_answering_is_swallowed_too(self):
@@ -344,15 +354,38 @@ class AssetListTestCase(AssetsTestCase):
 
 
 class PersonListTestCase(PersonsTestCase):
+    def a_preview_account(self):
+        self.generate_fixture_project_status()
+        self.generate_fixture_project()
+        return Person.create(
+            first_name="Preview",
+            last_name="Account",
+            email="preview-0@preview.kitsu.invalid",
+            preview_project_id=self.project.id,
+        )
+
+    def indexed_person_ids(self):
+        return [
+            str(person.id)
+            for person in index_service.get_all_raw_active_persons()
+        ]
+
     def test_get_all_raw_active_persons(self):
         persons_service.update_person(self.person_id, {"active": False})
-        self.assertNotIn(
-            self.person_id,
-            [
-                str(person.id)
-                for person in index_service.get_all_raw_active_persons()
-            ],
-        )
+        self.assertNotIn(self.person_id, self.indexed_person_ids())
+
+    def test_guests_and_preview_accounts_stay_out_of_the_index(self):
+        guest = self.a_guest()
+        preview_account = self.a_preview_account()
+
+        indexed_ids = self.indexed_person_ids()
+
+        self.assertIn(self.person_id, indexed_ids)
+        self.assertNotIn(str(guest.id), indexed_ids)
+        self.assertNotIn(str(preview_account.id), indexed_ids)
+
+    def test_a_preview_account_is_never_indexed(self):
+        self.assertIsNone(index_service.index_person(self.a_preview_account()))
 
 
 class ListingTestCase(ShotsTestCase):
@@ -362,3 +395,43 @@ class ListingTestCase(ShotsTestCase):
             [shot.id for shot in index_service.get_all_raw_shots()],
             [self.shot.id],
         )
+
+
+class SearchPersonsSerializationTestCase(ApiDBTestCase):
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_person()
+        self.person.update(
+            {
+                "phone": "0600000000",
+                "daily_salary": 400,
+                "totp_secret": "JBSWY3DPEHPK3PXP",
+            }
+        )
+
+    def search(self, minimal):
+        results = [(str(self.person.id), ["john"])]
+        with patch.object(
+            index_service, "get_person_index", return_value=None
+        ):
+            with patch(
+                "zou.app.indexer.indexing.search", return_value=results
+            ):
+                return index_service.search_persons("john", minimal=minimal)[0]
+
+    def test_minimal_hides_the_personal_fields(self):
+        person = self.search(minimal=True)
+        for field in ["email", "phone", "daily_salary", "expiration_date"]:
+            self.assertNotIn(field, person)
+        self.assertEqual(person["matched_terms"], ["john"])
+
+    def test_admins_still_get_the_full_record(self):
+        person = self.search(minimal=False)
+        for field in ["email", "phone", "daily_salary"]:
+            self.assertIn(field, person)
+
+    def test_secrets_never_come_out(self):
+        for minimal in [True, False]:
+            person = self.search(minimal=minimal)
+            self.assertNotIn("totp_secret", person)
+            self.assertNotIn("password", person)

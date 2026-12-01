@@ -1,18 +1,19 @@
-import os
-import tempfile
+from unittest.mock import patch
+
+from sqlalchemy import event
 
 from tests.base import ApiDBTestCase
-from tests.services.cases import PreviewFileTestCase
+from zou.app import db
 from zou.app.exceptions import (
     ProjectNotFoundException,
     WrongParameterException,
 )
-from zou.app.models.project import Project
+from zou.app.models.project import ProjectTaskTypeSoftwareLink
 from zou.app.models.project_status import ProjectStatus
 from zou.app.services import (
-    breakdown_service,
     cascade_deletion_service,
     projects_service,
+    tasks_service,
 )
 
 
@@ -122,6 +123,50 @@ class ProjectServiceTestCase(ApiDBTestCase):
         project = projects_service.get_project(self.project.id, relations=True)
         self.assertEqual(project["team"], [])
 
+    def test_get_project_raw_leaves_the_team_alone(self):
+        """
+        The team used to come with every project row, read or not: the
+        whole person row of each member.
+        """
+        self.generate_fixture_person()
+        projects_service.add_team_member(self.project.id, self.person.id)
+        db.session.expunge_all()
+        statements = []
+
+        def record(conn, cursor, statement, parameters, context, many):
+            statements.append(statement)
+
+        event.listen(db.engine, "before_cursor_execute", record)
+        try:
+            projects_service.get_project_raw(self.project.id)
+        finally:
+            event.remove(db.engine, "before_cursor_execute", record)
+
+        self.assertEqual(len(statements), 1)
+
+    def test_get_team_person_ids(self):
+        self.generate_fixture_person()
+        project_id = str(self.project.id)
+        self.assertEqual(projects_service.get_team_person_ids(project_id), [])
+
+        projects_service.add_team_member(project_id, self.person.id)
+        self.assertEqual(
+            projects_service.get_team_person_ids(project_id),
+            [str(self.person.id)],
+        )
+
+        projects_service.remove_team_member(project_id, self.person.id)
+        self.assertEqual(projects_service.get_team_person_ids(project_id), [])
+
+    def test_get_team_person_ids_of_an_unknown_project(self):
+        unknown_id = "00000000-0000-0000-0000-000000000000"
+        for project_id in (unknown_id, "wrongid"):
+            self.assertRaises(
+                ProjectNotFoundException,
+                projects_service.get_team_person_ids,
+                project_id,
+            )
+
     def test_add_and_remove_project_settings(self):
         """
         The three settings that are plain links on the project: adding one
@@ -157,19 +202,6 @@ class ProjectServiceTestCase(ApiDBTestCase):
                     project_id, relations=True
                 )
                 self.assertEqual(project[relation], [])
-
-    def test_delete_project(self):
-        self.generate_fixture_asset_type()
-        self.generate_fixture_asset_types()
-        self.generate_assigned_task()
-        self.generate_fixture_episode()
-        self.generate_fixture_sequence()
-        self.generate_fixture_shot()
-        breakdown_service.create_casting_link(self.shot.id, self.asset.id)
-
-        project_id = str(self.project.id)
-        cascade_deletion_service.remove_project(project_id)
-        self.assertIsNone(Project.get(project_id))
 
     def test_is_tv_show(self):
         self.assertFalse(projects_service.is_tv_show(self.project.serialize()))
@@ -418,6 +450,18 @@ class ProjectServiceTestCase(ApiDBTestCase):
             [(str(self.task_type.id), 2)],
         )
 
+    def test_a_task_type_without_entity_kind_counts_as_asset(self):
+        self.link_the_same_task_type_to_both_productions(4, 9)
+        self.task_type.update({"for_entity": None})
+
+        priority_map = projects_service.get_task_type_priority_map(
+            self.project.id
+        )
+        links = projects_service.get_task_type_links(self.project.id)
+
+        self.assertEqual(priority_map, {str(self.task_type.id): 4})
+        self.assertEqual(len(links), 1)
+
     def test_get_department_team(self):
         """
         Scoped twice: the production and the department. A member of the
@@ -452,18 +496,69 @@ class ProjectServiceTestCase(ApiDBTestCase):
         self.assertEqual([person.id for person in team], [here.id])
 
 
-class PreviewFileServiceTestCase(PreviewFileTestCase):
-    def _write_temp_movie(self, size=1024):
-        """
-        Create a non-empty temp file standing in for a movie.
-        """
-        tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
-        tmp.write(b"\x00" * size)
-        tmp.close()
-        self.addCleanup(
-            lambda: os.path.exists(tmp.name) and os.remove(tmp.name)
+class MovieBitrateTestCase(ApiDBTestCase):
+    def test_a_resolution_is_two_numbers_around_an_x(self):
+        self.assertFalse(projects_service.is_valid_resolution(""))
+        self.assertFalse(projects_service.is_valid_resolution(None))
+        self.assertTrue(projects_service.is_valid_resolution("203x121"))
+        self.assertTrue(projects_service.is_valid_resolution("1920x1080"))
+        self.assertTrue(projects_service.is_valid_resolution("3840x2160"))
+        # A partial resolution is a height alone, so a full one is not one.
+        self.assertFalse(
+            projects_service.is_valid_partial_resolution("3840x2160")
         )
-        return tmp.name
+        self.assertTrue(projects_service.is_valid_partial_resolution("x2160"))
+
+    def test_movie_bitrates_cascade_from_link_to_project_to_config(self):
+        with patch.object(
+            projects_service.config, "MOVIE_HIGHDEF_BITRATE", 28
+        ), patch.object(projects_service.config, "MOVIE_LOWDEF_BITRATE", 6):
+            project = {
+                "hd_bitrate_compression": None,
+                "ld_bitrate_compression": None,
+            }
+            self.assertEqual(
+                projects_service.get_movie_bitrates(project), (28, 6)
+            )
+            project["hd_bitrate_compression"] = 20
+            self.assertEqual(
+                projects_service.get_movie_bitrates(project), (20, 6)
+            )
+            # Each version resolves on its own.
+            link = {
+                "hd_bitrate_compression": None,
+                "ld_bitrate_compression": 4,
+            }
+            self.assertEqual(
+                projects_service.get_movie_bitrates(project, link),
+                (20, 4),
+            )
+
+    def test_bitrate_validation_leaves_stored_values_to_the_encoder(self):
+        validate = projects_service.validate_movie_bitrates
+        project = {"hd_bitrate_compression": 28, "ld_bitrate_compression": 6}
+        # A link high def below the low def it inherits: the encoder caps
+        # that low def.
+        validate(
+            {"hd_bitrate_compression": 4, "ld_bitrate_compression": None},
+            inherited=project,
+        )
+        with patch.object(
+            projects_service.config, "MOVIE_HIGHDEF_BITRATE", 20
+        ):
+            # Bitrates stored above a ceiling lowered since do not lock the
+            # object, nor the links inheriting them.
+            validate({"name": "Renamed"}, current=project)
+            validate(
+                {"hd_bitrate_compression": None, "ld_bitrate_compression": 8},
+                inherited=project,
+            )
+            validate({"ld_bitrate_compression": 20}, current=project)
+            # Sent back with their stored values, they are not checked
+            # again.
+            validate(dict(project), current=project)
+        lowered = {"hd_bitrate_compression": 19, "ld_bitrate_compression": 20}
+        validate(dict(lowered), current=lowered)
 
     def test_movie_bitrate_validation(self):
         projects_service.validate_movie_bitrate(None)
@@ -519,3 +614,96 @@ class PreviewFileServiceTestCase(PreviewFileTestCase):
         self.assertEqual(
             projects_service.get_movie_bitrates(project, link), (8, 8)
         )
+
+
+class TaskTypeSoftwareLinksTestCase(ApiDBTestCase):
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_project()
+        self.generate_fixture_task_type()
+        self.generate_fixture_software()
+        self.project_id = str(self.project.id)
+        self.task_type_id = str(self.task_type.id)
+        self.software_id = str(self.software.id)
+        projects_service.add_task_type_setting(
+            self.project_id, self.task_type_id
+        )
+        self.link = {
+            "project_id": self.project_id,
+            "task_type_id": self.task_type_id,
+            "software_id": self.software_id,
+        }
+
+    def add_link(self):
+        return projects_service.add_task_type_software(
+            self.project_id, self.task_type_id, self.software_id
+        )
+
+    def test_remove_returns_the_deleted_link(self):
+        self.add_link()
+        args = (self.project_id, self.task_type_id, self.software_id)
+        removed = projects_service.remove_task_type_software(*args)
+        self.assertEqual(removed, self.link)
+        self.assertIsNone(projects_service.remove_task_type_software(*args))
+
+    def test_the_links_go_with_the_project(self):
+        self.add_link()
+        cascade_deletion_service.remove_project(self.project_id)
+        self.assertEqual(ProjectTaskTypeSoftwareLink.query.count(), 0)
+
+
+class AssetTypeWorkflowTaskCreationTestCase(ApiDBTestCase):
+    """
+    The task types tasks_service.create_tasks_for_entity creates for an
+    asset, with and without a project workflow for its asset type.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_project_status()
+        self.generate_fixture_project()
+        self.generate_fixture_asset_type()
+        self.generate_fixture_asset()
+        self.generate_fixture_department()
+        self.generate_fixture_task_type()
+        self.generate_fixture_task_status()
+        self.project_id = str(self.project.id)
+        self.asset_type_id = str(self.asset_type.id)
+        self.shaders_id = str(self.task_type.id)
+        self.concept_id = str(self.task_type_concept.id)
+        for task_type_id in [self.shaders_id, self.concept_id]:
+            projects_service.add_task_type_setting(
+                self.project_id, task_type_id
+            )
+        projects_service.add_asset_type_setting(
+            self.project_id, self.asset_type_id
+        )
+
+    def set_workflow(self, task_type_ids):
+        projects_service.set_asset_type_workflow(
+            self.project_id, self.asset_type_id, task_type_ids
+        )
+
+    def created_task_type_ids(self):
+        asset = self.asset.serialize(obj_type="Asset")
+        return {
+            task["task_type_id"]
+            for task in tasks_service.create_tasks_for_entity(asset)
+        }
+
+    def test_project_workflow_replaces_studio_workflow(self):
+        self.asset_type.update({"task_types": [self.concept_id]})
+        self.set_workflow([self.shaders_id])
+        self.assertEqual(self.created_task_type_ids(), {self.shaders_id})
+
+    def test_studio_workflow_applies_without_project_workflow(self):
+        self.asset_type.update({"task_types": [self.concept_id]})
+        self.assertEqual(self.created_task_type_ids(), {self.concept_id})
+
+    def test_explicit_task_type_outside_project_workflow_is_refused(self):
+        self.set_workflow([self.shaders_id])
+        asset = self.asset.serialize(obj_type="Asset")
+        with self.assertRaises(WrongParameterException):
+            tasks_service.create_tasks_for_entity(
+                asset, [self.task_type_concept.serialize()]
+            )

@@ -1,6 +1,9 @@
 import datetime
 from unittest import mock
 
+from freezegun import freeze_time
+from redis.commands.core import BasicKeyCommands
+
 from tests.services.cases import AuthTestCase, PersonsTestCase
 from zou.app import config, db
 from zou.app.exceptions import (
@@ -15,6 +18,7 @@ from zou.app.services import (
     persons_service,
     time_spents_service,
 )
+from zou.app.stores import auth_tokens_store
 from zou.app.utils import auth, fields
 
 
@@ -500,6 +504,19 @@ class PersonWriteTestCase(PersonsTestCase):
             "Updated",
         )
 
+    def test_update_person_drops_the_cached_email_lookup(self):
+        person = persons_service.get_person_by_email("john.doe@example.com")
+        person_raw = Person.get(person["id"])
+        person_raw.update({"email": "jhon.doe.bis@example.com"})
+        person = persons_service.get_person_by_email("john.doe@example.com")
+
+        person = persons_service.update_person(
+            person["id"], {"email": "john.doe2@example.com"}
+        )
+        with self.assertRaises(PersonNotFoundException):
+            persons_service.get_person_by_email("john.doe@example.com")
+        person = persons_service.get_person_by_email("john.doe2@example.com")
+
     def test_update_person_expiration_date_in_past(self):
         self.assertRaises(
             WrongParameterException,
@@ -516,16 +533,24 @@ class PersonWriteTestCase(PersonsTestCase):
             {"expiration_date": "not-a-date"},
         )
 
-    def test_update_person_expiration_date_rotates_the_token(self):
+    def test_update_person_expiration_date_rotates_the_token_of_a_bot(self):
         """
         The expiration date is baked into the token, so setting one hands
-        back a fresh token and stores its id.
+        a bot a fresh token and stores its id. A person gets none: it would
+        be a token issued without their password.
         """
-        result = persons_service.update_person(
-            self.person_id, {"expiration_date": "2100-01-01"}
+        data = {"expiration_date": "2100-01-01"}
+        bot = persons_service.create_person(
+            "bot@example.com", None, "Bot", "One", is_bot=True
         )
+        jti = Person.get(bot["id"]).jti
+        result = persons_service.update_person(bot["id"], data)
         self.assertIn("access_token", result)
-        self.assertIsNotNone(Person.get(self.person_id).jti)
+        self.assertNotEqual(Person.get(bot["id"]).jti, jti)
+
+        result = persons_service.update_person(self.person_id, data)
+        self.assertNotIn("access_token", result)
+        self.assertIsNone(Person.get(self.person_id).jti)
 
     def test_a_protected_account_cannot_be_disabled_nor_demoted(self):
         """
@@ -540,7 +565,12 @@ class PersonWriteTestCase(PersonsTestCase):
         )
         config.PROTECTED_ACCOUNTS = [self.person_email]
 
-        for data in ({"active": False}, {"role": "user"}):
+        for data in (
+            {"active": False},
+            {"active": 0},
+            {"active": None},
+            {"role": "user"},
+        ):
             with self.subTest(data=data):
                 self.assertRaises(
                     PersonInProtectedAccounts,
@@ -548,8 +578,50 @@ class PersonWriteTestCase(PersonsTestCase):
                     self.person_id,
                     data,
                 )
+        # Keeping them active passes.
+        persons_service.update_person(self.person_id, {"active": True})
         # Anything else about them stays editable.
         persons_service.update_person(self.person_id, {"phone": "0123"})
+
+    def test_a_protected_account_keeps_its_email(self):
+        self.addCleanup(
+            setattr,
+            config,
+            "PROTECTED_ACCOUNTS",
+            config.PROTECTED_ACCOUNTS,
+        )
+        config.PROTECTED_ACCOUNTS = [self.person_email]
+
+        self.assertRaises(
+            PersonInProtectedAccounts,
+            persons_service.update_person,
+            self.person_id,
+            {"email": "new.address@example.com"},
+        )
+        # Sending the current address back passes.
+        persons_service.update_person(
+            self.person_id, {"email": self.person_email, "phone": "0123"}
+        )
+
+    def test_a_protected_account_keeps_its_bot_flag(self):
+        self.addCleanup(
+            setattr,
+            config,
+            "PROTECTED_ACCOUNTS",
+            config.PROTECTED_ACCOUNTS,
+        )
+        config.PROTECTED_ACCOUNTS = [self.person_email]
+
+        self.assertRaises(
+            PersonInProtectedAccounts,
+            persons_service.update_person,
+            self.person_id,
+            {"is_bot": True},
+        )
+        # Sending the current flag back passes.
+        persons_service.update_person(
+            self.person_id, {"is_bot": False, "phone": "0123"}
+        )
 
     def test_the_protected_accounts_guard_can_be_bypassed(self):
         """
@@ -887,3 +959,191 @@ class TokenTestCase(AuthTestCase):
         token = persons_service.generate_reset_token()
         self.assertEqual(len(token), 64)
         self.assertNotEqual(token, persons_service.generate_reset_token())
+
+    def is_valid(self, token, email=None):
+        return persons_service.is_reset_token_valid(email or self.email, token)
+
+    def test_create_reset_token(self):
+        """
+        Each email gets a token of its own, and the tokens of earlier emails
+        stay valid, whatever the case of the address in the link.
+        """
+        first = persons_service.create_reset_token(self.email, 3600)
+        second = persons_service.create_reset_token(self.email, 3600)
+
+        self.assertNotEqual(first, second)
+        self.assertTrue(self.is_valid(first))
+        self.assertTrue(self.is_valid(second, self.email.upper()))
+        self.assertFalse(self.is_valid("wrong-token"))
+        self.assertFalse(self.is_valid(first, "nobody@example.com"))
+
+    def test_reset_tokens_expire_on_their_own(self):
+        with freeze_time("2026-11-16T10:00:00") as frozen:
+            short_token = persons_service.create_reset_token(self.email, 3600)
+            long_token = persons_service.create_reset_token(self.email, 7200)
+            frozen.tick(datetime.timedelta(seconds=3601))
+
+            self.assertFalse(self.is_valid(short_token))
+            self.assertTrue(self.is_valid(long_token))
+
+    def test_reset_tokens_make_room_for_the_new_one(self):
+        """
+        An address keeps 10 tokens at most: the ones that expire first make
+        room for the new one, even when it expires before all of them.
+        """
+        week = 3600 * 24 * 7
+        invitation = persons_service.create_reset_token(self.email, week)
+        tokens = [
+            persons_service.create_reset_token(self.email, 3600)
+            for _ in range(10)
+        ]
+
+        self.assertTrue(self.is_valid(invitation))
+        self.assertFalse(self.is_valid(tokens[0]))
+        self.assertTrue(all(self.is_valid(token) for token in tokens[1:]))
+
+        invitations = [
+            persons_service.create_reset_token(self.email, week)
+            for _ in range(9)
+        ]
+        token = persons_service.create_reset_token(self.email, 3600)
+
+        self.assertTrue(self.is_valid(token))
+        self.assertFalse(self.is_valid(invitation))
+        self.assertTrue(all(self.is_valid(other) for other in invitations))
+
+    def test_use_reset_token(self):
+        """
+        A token works once, and the other tokens of the address stay valid.
+        """
+        first = persons_service.create_reset_token(self.email, 3600)
+        second = persons_service.create_reset_token(self.email, 3600)
+
+        self.assertTrue(
+            persons_service.use_reset_token(self.email.upper(), first)
+        )
+        self.assertFalse(persons_service.use_reset_token(self.email, first))
+        self.assertFalse(self.is_valid(first))
+        self.assertTrue(self.is_valid(second))
+        self.assertFalse(
+            persons_service.use_reset_token("nobody@example.com", second)
+        )
+
+    def act_during_read(self, action):
+        """
+        Run given action, as another request would, right after the next
+        read of the reset tokens of the person: that read still gives what
+        was stored before the action.
+        """
+        key = f"reset-tokens-{self.email}"
+        read = BasicKeyCommands.get
+        actions = [action]
+
+        def read_then_act(client, name):
+            value = read(client, name)
+            if name == key and actions:
+                actions.pop()()
+            return value
+
+        return mock.patch.object(BasicKeyCommands, "get", read_then_act)
+
+    def test_use_reset_token_once_for_two_requests(self):
+        """
+        Of two requests with the same token, only one uses it, even when
+        the second one reads the token before the first removes it.
+        """
+        token = persons_service.create_reset_token(self.email, 3600)
+        first_request = []
+
+        with self.act_during_read(
+            lambda: first_request.append(
+                persons_service.use_reset_token(self.email, token)
+            )
+        ):
+            used = persons_service.use_reset_token(self.email, token)
+
+        self.assertEqual(first_request, [True])
+        self.assertFalse(used)
+
+    def test_create_reset_token_keeps_a_token_stored_meanwhile(self):
+        """
+        A token that another request stores between the read and the write
+        stays, for its whole lifetime.
+        """
+        week = 3600 * 24 * 7
+        other_request = []
+
+        with self.act_during_read(
+            lambda: other_request.append(
+                persons_service.create_reset_token(self.email, week)
+            )
+        ):
+            token = persons_service.create_reset_token(self.email, 3600)
+
+        self.assertTrue(self.is_valid(token))
+        self.assertTrue(self.is_valid(other_request[0]))
+        self.assertGreater(
+            auth_tokens_store.revoked_tokens_store.ttl(
+                f"reset-tokens-{self.email}"
+            ),
+            week - 100,
+        )
+
+    def test_reset_token_stored_by_a_former_version(self):
+        """
+        The single token that former versions stored under the address of
+        the link, as typed for a recovery email, stays valid until it is
+        used.
+        """
+        for email in [self.email, self.email.upper()]:
+            with self.subTest(email=email):
+                key = f"reset-token-{email}"
+                auth_tokens_store.add(key, "former-token", ttl=3600)
+
+                self.assertFalse(self.is_valid("former-tokén", email))
+                self.assertTrue(self.is_valid("former-token", email))
+                self.assertTrue(
+                    persons_service.use_reset_token(email, "former-token")
+                )
+                self.assertFalse(
+                    persons_service.use_reset_token(email, "former-token")
+                )
+                self.assertIsNone(auth_tokens_store.get(key))
+
+    def test_update_password_cancels_the_reset_links(self):
+        """
+        A new password, whoever sets it, cancels the pending reset links.
+        """
+        auth_tokens_store.add(
+            f"reset-token-{self.email}", "former-token", ttl=3600
+        )
+        tokens = [
+            persons_service.create_reset_token(self.email, 3600)
+            for _ in range(2)
+        ]
+
+        persons_service.update_password(
+            self.email.upper(), auth.encrypt_password("new-password-123")
+        )
+
+        for token in tokens + ["former-token"]:
+            self.assertFalse(self.is_valid(token))
+
+    def test_update_password_without_redis_changes_nothing(self):
+        """
+        Without Redis, the password stays as it was.
+        """
+        person = persons_service.get_person_by_email_raw(self.email)
+        before = person.password
+        with mock.patch.object(
+            auth_tokens_store,
+            "delete",
+            side_effect=ConnectionError("Redis is down"),
+        ):
+            self.assertRaises(
+                ConnectionError,
+                persons_service.update_password,
+                self.email,
+                auth.encrypt_password("new-password-123"),
+            )
+        self.assertEqual(Person.get(person.id).password, before)

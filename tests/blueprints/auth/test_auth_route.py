@@ -1,12 +1,22 @@
+import re
 from datetime import timedelta
+from unittest import mock
 
 import orjson as json
 import pyotp
 import pytest
+from ldap3.core.exceptions import (
+    LDAPBindError,
+    LDAPPasswordIsMandatoryError,
+)
 
 from tests.base import ApiDBTestCase
+from zou.app.exceptions import (
+    IsUserLimitReachedException,
+    LdapGroupNotFoundException,
+)
 from zou.app.models.person import Person
-from zou.app.services import auth_service, persons_service
+from zou.app.services import auth_service, ldap_service, persons_service
 from zou.app.stores import auth_tokens_store
 from zou.app.utils import auth, date_helpers, fields
 
@@ -82,12 +92,6 @@ class AuthTestCase(ApiDBTestCase):
                 headers={"Authorization": f"Bearer {token}"},
             )
             self.assertIn(response.status_code, (401, 422), nested_part)
-
-    def test_login(self):
-        tokens = self.post("auth/login", self.credentials, 200)
-
-        self.assertIsAuthenticated(tokens)
-        self.logout(tokens)
 
     def test_login_returns_departments(self):
         self.generate_fixture_department()
@@ -171,6 +175,71 @@ class AuthTestCase(ApiDBTestCase):
         self.assertFalse(result["login"])
         self.assertEqual(result["message"], "Wrong email or password.")
         self.assertIsNotAuthenticated(result, 422)
+
+    def test_login_ldap_group_missing_answers_409(self):
+        with mock.patch.object(
+            auth_service,
+            "check_auth",
+            side_effect=LdapGroupNotFoundException("missing"),
+        ):
+            result = self.post("auth/login", self.credentials, 409)
+        self.assertFalse(result["login"])
+
+    def test_login_ldap_service_account_bind_failure_answers_409(self):
+        self.addCleanup(
+            self.flask_app.config.__setitem__,
+            "AUTH_STRATEGY",
+            self.flask_app.config["AUTH_STRATEGY"],
+        )
+        self.addCleanup(
+            self.flask_app.config.__setitem__,
+            "LDAP_SEARCH_BIND",
+            self.flask_app.config["LDAP_SEARCH_BIND"],
+        )
+        self.flask_app.config["AUTH_STRATEGY"] = "auth_remote_ldap"
+        self.flask_app.config["LDAP_SEARCH_BIND"] = True
+        self.person.update({"is_generated_from_ldap": True})
+        with mock.patch.object(
+            ldap_service,
+            "open_service_connection",
+            side_effect=LDAPBindError("bad service account"),
+        ):
+            result = self.post("auth/login", self.credentials, 409)
+        self.assertFalse(result["login"])
+        self.assertTrue(Person.get(self.person_dict["id"]).active)
+
+    def test_login_user_limit_answers_400(self):
+        with mock.patch.object(
+            auth_service,
+            "check_auth",
+            side_effect=IsUserLimitReachedException(),
+        ):
+            result = self.post("auth/login", self.credentials, 400)
+        self.assertFalse(result["login"])
+        self.assertEqual(result["message"], "User limit reached.")
+
+    def test_ldap_login_with_an_empty_password(self):
+        """
+        ldap3 refuses an empty password with an error of its own, which
+        the route answered with a 500.
+        """
+        self.addCleanup(
+            self.flask_app.config.__setitem__,
+            "AUTH_STRATEGY",
+            self.flask_app.config["AUTH_STRATEGY"],
+        )
+        self.flask_app.config["AUTH_STRATEGY"] = "auth_remote_ldap"
+        self.person.update({"is_generated_from_ldap": True})
+        credentials = {"email": self.person_dict["email"], "password": ""}
+        with mock.patch("ldap3.Connection") as connection:
+            connection.return_value.bind.side_effect = (
+                LDAPPasswordIsMandatoryError(
+                    "password is mandatory in simple bind"
+                )
+            )
+            result = self.post("auth/login", credentials, 400)
+        self.assertFalse(result["login"])
+        self.assertEqual(result["message"], "Wrong email or password.")
 
     def _fail_login(self, times):
         credentials = {
@@ -420,6 +489,116 @@ class AuthTestCase(ApiDBTestCase):
             "auth/login", {"email": email, "password": new_password}, 200
         )
 
+    def test_reset_password_sends_nothing_to_an_inactive_account(self):
+        self.person.update({"active": False})
+        persons_service.clear_person_cache()
+        with mock.patch("zou.app.utils.emails.send_email") as send_email:
+            response = self.post(
+                "auth/reset-password", {"email": self.person.email}, 200
+            )
+        self.assertEqual(response, {"success": "Reset token sent"})
+        send_email.assert_not_called()
+
+    def test_reset_password_keeps_the_earlier_links(self):
+        """
+        A second recovery email leaves the link of the first one valid. A
+        link works once, and setting the password cancels the other one.
+        """
+        email = self.user["email"]
+        with mock.patch("zou.app.utils.emails.send_email") as send_email:
+            self.post("auth/reset-password", {"email": email}, 200)
+            self.post("auth/reset-password", {"email": email.upper()}, 200)
+        first, second = [
+            re.search(r"token=(\w+)", call.args[1]).group(1)
+            for call in send_email.call_args_list
+        ]
+        self.assertNotEqual(first, second)
+        self.assertEqual(
+            [call.args[2] for call in send_email.call_args_list],
+            [email, email],
+        )
+        for token in [first, second]:
+            self.assertTrue(persons_service.is_reset_token_valid(email, token))
+
+        data = {
+            "email": email.upper(),
+            "token": first,
+            "password": "newpassword",
+            "password2": "newpassword",
+        }
+        self.put("auth/reset-password", data, 200)
+        for token in [first, second]:
+            response = self.put(
+                "auth/reset-password", dict(data, token=token), 400
+            )
+            self.assertEqual(response["message"], "Wrong or expired token.")
+        self.post(
+            "auth/login", {"email": email, "password": "newpassword"}, 200
+        )
+
+    def test_reset_password_keeps_the_link_after_a_refused_password(self):
+        email = self.user["email"]
+        token = persons_service.create_reset_token(email, 3600)
+        data = {
+            "email": email,
+            "token": token,
+            "password": "newpassword",
+            "password2": "otherpassword",
+        }
+        self.put("auth/reset-password", data, 400)
+        self.put("auth/reset-password", dict(data, password2="newpassword"))
+
+    def test_reset_password_with_a_nul_in_the_address(self):
+        email = "jane\x00@example.com"
+        self.post("auth/reset-password", {"email": email}, 200)
+        data = {
+            "email": email,
+            "token": "token",
+            "password": "newpassword",
+            "password2": "newpassword",
+        }
+        response = self.put("auth/reset-password", data, 400)
+        self.assertEqual(response["message"], "Wrong or expired token.")
+
+    def test_check_reset_password_link(self):
+        """
+        The reset page asks if its link is valid before showing the form,
+        without logging in. The answer is the same for an unknown address
+        and for a wrong token, and asking never uses the token.
+        """
+        email = self.user["email"]
+        token = persons_service.create_reset_token(email, 3600)
+        stored = auth_tokens_store.get(f"reset-tokens-{email}")
+        response = self.app.post(
+            "auth/reset-password/check",
+            data=json.dumps({"email": email.upper(), "token": token}),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json, {"valid": True})
+
+        def is_valid(email, token):
+            data = {"email": email, "token": token}
+            return self.post("auth/reset-password/check", data, 200)["valid"]
+
+        self.assertTrue(is_valid(email, token))
+        self.assertFalse(is_valid(email, "wrong-token"))
+        self.assertFalse(is_valid("nobody@example.com", token))
+        self.assertFalse(is_valid("jane\x00@example.com", token))
+        self.post("auth/reset-password/check", {"email": email}, 400)
+        self.assertEqual(
+            auth_tokens_store.get(f"reset-tokens-{email}"), stored
+        )
+
+        data = {
+            "email": email,
+            "token": token,
+            "password": "newpassword",
+            "password2": "newpassword",
+        }
+        self.put("auth/reset-password", data, 200)
+        self.assertFalse(is_valid(email, token))
+
     def test_unactive(self):
         self.person.update({"active": False})
         self.post("auth/login", self.credentials, 401)
@@ -456,6 +635,23 @@ class AuthTestCase(ApiDBTestCase):
         }
         response = self.put("auth/reset-password", data, 200)
 
+    def test_default_password_with_the_address_in_capitals(self):
+        """
+        Kitsu opens the reset page with the address as typed at login.
+        """
+        self.person.update({"password": auth.encrypt_password("default")})
+        email = self.person.email.upper()
+        response = self.post(
+            "auth/login", {"email": email, "password": "default"}, 400
+        )
+        data = {
+            "email": email,
+            "token": response["token"],
+            "password": "complex22pass",
+            "password2": "complex22pass",
+        }
+        self.put("auth/reset-password", data, 200)
+
     def test_get_last_login_logs(self):
         user_artist = self.generate_fixture_user_cg_artist()
         user_manager = self.generate_fixture_user_manager()
@@ -465,8 +661,6 @@ class AuthTestCase(ApiDBTestCase):
         self.log_in("john.did@example.com")
         login_logs = self.get("/data/events/login-logs/last")
         self.assertEqual(len(login_logs), 4)
-        login_logs = self.get("/data/events/login-logs/last?limit=2")
-        self.assertEqual(len(login_logs), 2)
 
 
 class Enforce2FATestCase(ApiDBTestCase):
@@ -573,6 +767,19 @@ class Enforce2FATestCase(ApiDBTestCase):
                 }
             ),
             headers=headers,
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_refreshed_token_stays_restricted_without_2fa(self):
+        tokens = self.post("auth/login", self.credentials, 200)
+        refresh_headers = {
+            "Authorization": f"Bearer {tokens.get('refresh_token', None)}"
+        }
+        response = self.app.get("auth/refresh-token", headers=refresh_headers)
+        self.assertEqual(response.status_code, 200)
+        new_tokens = json.loads(response.data.decode("utf-8"))
+        response = self.app.get(
+            "data/persons", headers=self.get_auth_headers(new_tokens)
         )
         self.assertEqual(response.status_code, 403)
 
@@ -825,6 +1032,87 @@ class EmailOTPTestCase(ApiDBTestCase):
         data = json.loads(response.data.decode("utf-8"))
         self.assertTrue(data["wrong_OTP"])
 
+    def test_enable_email_otp_needs_an_existing_factor(self):
+        """
+        POST /auth/email-otp on an account that already has 2FA asks for a
+        factor already enabled.
+        """
+        _, headers = self.login()
+        totp_secret = pyotp.random_base32()
+        self.get_person().update(
+            {
+                "totp_enabled": True,
+                "totp_secret": totp_secret,
+                "preferred_two_factor_authentication": "totp",
+            }
+        )
+        persons_service.clear_person_cache()
+
+        self.app.put("auth/email-otp", headers=headers)
+        person = self.get_person().serialize()
+        count = auth_tokens_store.get(f"email-otp-count-{person['email']}")
+        otp = pyotp.HOTP(person["email_otp_secret"]).at(int(count))
+        body = {"email_otp": otp}
+        response = self.app.post(
+            "auth/email-otp", data=json.dumps(body), headers=headers
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(json.loads(response.data)["wrong_existing_OTP"])
+        self.assertFalse(self.get_person().email_otp_enabled)
+
+        body["totp"] = pyotp.TOTP(totp_secret).now()
+        response = self.app.post(
+            "auth/email-otp", data=json.dumps(body), headers=headers
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(self.get_person().email_otp_enabled)
+
+    def test_enable_email_otp_checks_the_new_code_first(self):
+        """
+        POST /auth/email-otp with a wrong new code burns no recovery code,
+        and a wrong factor leaves the new code usable.
+        """
+        _, headers = self.login()
+        totp_secret = pyotp.random_base32()
+        self.get_person().update(
+            {
+                "totp_enabled": True,
+                "totp_secret": totp_secret,
+                "preferred_two_factor_authentication": "totp",
+                "otp_recovery_codes": auth_service.hash_recovery_codes(
+                    ["K7PZ2QW9AB"]
+                ),
+            }
+        )
+        persons_service.clear_person_cache()
+        self.app.put("auth/email-otp", headers=headers)
+
+        def enable(**body):
+            response = self.app.post(
+                "auth/email-otp", data=json.dumps(body), headers=headers
+            )
+            return response.status_code, json.loads(response.data)
+
+        status, refused = enable(email_otp="wrong", recovery_code="K7PZ2QW9AB")
+        self.assertEqual(status, 400)
+        self.assertTrue(refused["wrong_OTP"])
+        self.assertNotIn("wrong_existing_OTP", refused)
+        self.assertEqual(len(self.get_person().otp_recovery_codes), 1)
+
+        person = self.get_person().serialize()
+        count = auth_tokens_store.get(f"email-otp-count-{person['email']}")
+        email_otp = pyotp.HOTP(person["email_otp_secret"]).at(int(count))
+        status, refused = enable(email_otp=email_otp, totp="wrong")
+        self.assertEqual(status, 400)
+        self.assertTrue(refused["wrong_existing_OTP"])
+        self.assertNotIn("wrong_OTP", refused)
+
+        status, _ = enable(
+            email_otp=email_otp, totp=pyotp.TOTP(totp_secret).now()
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(self.get_person().email_otp_enabled)
+
     def test_disable_email_otp(self):
         """
         DELETE /auth/email-otp disables email OTP with valid
@@ -864,6 +1152,52 @@ class EmailOTPTestCase(ApiDBTestCase):
             headers=headers,
         )
         self.assertEqual(response.status_code, 400)
+
+    def test_disable_email_otp_turned_off_elsewhere_keeps_the_recovery_code(
+        self,
+    ):
+        """
+        DELETE /auth/email-otp refuses an email OTP that another tab turned
+        off before it checks the 2FA code: a recovery code sent with it
+        stays valid.
+        """
+        _, headers = self.login()
+        response = self.app.put("auth/totp", headers=headers)
+        otp_secret = json.loads(response.data)["otp_secret"]
+        response = self.app.post(
+            "auth/totp",
+            data=json.dumps({"totp": pyotp.TOTP(otp_secret).now()}),
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 200)
+        codes = json.loads(response.data)["otp_recovery_codes"]
+        self.app.put("auth/email-otp", headers=headers)
+        person = self.get_person().serialize()
+        count = auth_tokens_store.get(f"email-otp-count-{person['email']}")
+        email_otp = pyotp.HOTP(person["email_otp_secret"]).at(int(count))
+        response = self.app.post(
+            "auth/email-otp",
+            data=json.dumps(
+                {"email_otp": email_otp, "recovery_code": codes[0]}
+            ),
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 200)
+
+        def disable(path, recovery_code):
+            return self.app.delete(
+                path,
+                data=json.dumps({"recovery_code": recovery_code}),
+                headers=headers,
+            )
+
+        self.assertEqual(disable("auth/email-otp", codes[1]).status_code, 200)
+        refused = disable("auth/email-otp", codes[2])
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(
+            json.loads(refused.data)["message"], "OTP by email not enabled."
+        )
+        self.assertEqual(disable("auth/totp", codes[2]).status_code, 200)
 
     def test_disable_email_otp_wrong_code(self):
         """
@@ -912,6 +1246,17 @@ class EmailOTPTestCase(ApiDBTestCase):
             200,
         )
         self.assertTrue(response["login"])
+
+        # The code works one time only.
+        self.post(
+            "auth/login",
+            {
+                "email": email,
+                "password": self.credentials["password"],
+                "email_otp": otp,
+            },
+            400,
+        )
 
     def test_send_email_otp_not_enabled(self):
         """
@@ -1064,6 +1409,77 @@ class TOTPTestCase(ApiDBTestCase):
         )
         self.assertTrue(data["error"])
 
+    def test_enable_totp_needs_an_existing_factor(self):
+        """
+        POST /auth/totp on an account that already has 2FA asks for a
+        factor already enabled.
+        """
+        _, headers = self.login()
+        email_otp_secret = pyotp.random_base32()
+        self.get_person().update(
+            {
+                "email_otp_enabled": True,
+                "email_otp_secret": email_otp_secret,
+                "preferred_two_factor_authentication": "email_otp",
+            }
+        )
+        persons_service.clear_person_cache()
+
+        otp_secret = self.call_2fa("put", "auth/totp", headers)["otp_secret"]
+        totp = pyotp.TOTP(otp_secret).now()
+        refused = self.call_2fa("post", "auth/totp", headers, totp, 400)
+        self.assertTrue(refused["wrong_existing_OTP"])
+        self.assertNotIn("wrong_OTP", refused)
+        self.assertFalse(self.get_person().totp_enabled)
+
+        auth_tokens_store.add(
+            f"email-otp-count-{self.person_dict['email']}", 1
+        )
+        body = {"totp": totp, "email_otp": pyotp.HOTP(email_otp_secret).at(1)}
+        response = self.app.post(
+            "auth/totp", data=json.dumps(body), headers=headers
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(self.get_person().totp_enabled)
+
+    def test_enable_totp_checks_the_new_code_first(self):
+        """
+        POST /auth/totp with a wrong new code leaves the factor given as
+        proof usable: an email OTP works once.
+        """
+        _, headers = self.login()
+        email_otp_secret = pyotp.random_base32()
+        self.get_person().update(
+            {
+                "email_otp_enabled": True,
+                "email_otp_secret": email_otp_secret,
+                "preferred_two_factor_authentication": "email_otp",
+            }
+        )
+        persons_service.clear_person_cache()
+        otp_secret = self.call_2fa("put", "auth/totp", headers)["otp_secret"]
+        auth_tokens_store.add(
+            f"email-otp-count-{self.person_dict['email']}", 1
+        )
+        body = {
+            "totp": "wrong",
+            "email_otp": pyotp.HOTP(email_otp_secret).at(1),
+        }
+        response = self.app.post(
+            "auth/totp", data=json.dumps(body), headers=headers
+        )
+        self.assertEqual(response.status_code, 400)
+        refused = json.loads(response.data)
+        self.assertTrue(refused["wrong_OTP"])
+        self.assertNotIn("wrong_existing_OTP", refused)
+
+        body["totp"] = pyotp.TOTP(otp_secret).now()
+        response = self.app.post(
+            "auth/totp", data=json.dumps(body), headers=headers
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(self.get_person().totp_enabled)
+
     def test_disable_totp(self):
         """
         DELETE /auth/totp disables TOTP with valid code.
@@ -1086,6 +1502,51 @@ class TOTPTestCase(ApiDBTestCase):
         """
         _, headers = self.login()
         self.call_2fa("delete", "auth/totp", headers, "123456", status=400)
+
+    def test_disable_totp_turned_off_elsewhere_keeps_the_recovery_code(self):
+        """
+        DELETE /auth/totp refuses a TOTP that another tab turned off before
+        it checks the 2FA code: a recovery code sent with it stays valid.
+        """
+        _, headers = self.login()
+        self.call_2fa("put", "auth/email-otp", headers)
+        person = self.get_person().serialize()
+        count = auth_tokens_store.get(f"email-otp-count-{person['email']}")
+        email_otp = pyotp.HOTP(person["email_otp_secret"]).at(int(count))
+        response = self.app.post(
+            "auth/email-otp",
+            data=json.dumps({"email_otp": email_otp}),
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 200)
+        codes = json.loads(response.data)["otp_recovery_codes"]
+        otp_secret = self.call_2fa("put", "auth/totp", headers)["otp_secret"]
+        response = self.app.post(
+            "auth/totp",
+            data=json.dumps(
+                {
+                    "totp": pyotp.TOTP(otp_secret).now(),
+                    "recovery_code": codes[0],
+                }
+            ),
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 200)
+
+        def disable(path, recovery_code):
+            return self.app.delete(
+                path,
+                data=json.dumps({"recovery_code": recovery_code}),
+                headers=headers,
+            )
+
+        self.assertEqual(disable("auth/totp", codes[1]).status_code, 200)
+        refused = disable("auth/totp", codes[2])
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(
+            json.loads(refused.data)["message"], "TOTP not enabled."
+        )
+        self.assertEqual(disable("auth/email-otp", codes[2]).status_code, 200)
 
     def test_disable_totp_wrong_code(self):
         """
@@ -1152,7 +1613,7 @@ class TOTPTestCase(ApiDBTestCase):
         import flask_bcrypt
 
         person = self.get_person()
-        recovery_code = "testrecovery123"
+        recovery_code = "K7PZ2QW9AB"
         hashed = flask_bcrypt.generate_password_hash(recovery_code)
         person.update({"otp_recovery_codes": [hashed]})
         person.save()

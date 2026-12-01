@@ -1,6 +1,11 @@
 from tests.base import ApiDBTestCase
+from zou.app.models.entity import EntityLink
 from zou.app.models.person import Person
-from zou.app.services import breakdown_service
+from zou.app.services import (
+    breakdown_service,
+    projects_service,
+    tasks_service,
+)
 
 
 class AssetRoutesTestCase(ApiDBTestCase):
@@ -40,21 +45,6 @@ class AssetRoutesTestCase(ApiDBTestCase):
             [(cast["asset_id"], cast["nb_occurences"]) for cast in result],
             [(str(self.asset_character.id), 2)],
         )
-
-    def test_update_asset_casting(self):
-        result = self.put(
-            f"/data/assets/{self.asset_id}/casting",
-            [
-                {
-                    "asset_id": str(self.asset_character.id),
-                    "nb_occurences": 2,
-                }
-            ],
-        )
-        self.assertIsInstance(result, list)
-        casting = self.get(f"/data/assets/{self.asset_id}/casting")
-        asset_ids = [c["asset_id"] for c in casting]
-        self.assertIn(str(self.asset_character.id), asset_ids)
 
     def test_get_asset_cast_in(self):
         self._set_casting()
@@ -215,6 +205,66 @@ class AssetRoutesTestCase(ApiDBTestCase):
             [asset["id"] for asset in result], [str(elsewhere.id)]
         )
 
+    def test_a_vendor_lists_only_their_assets_of_an_episode(self):
+        """
+        The character is cast in the episode but the vendor holds no task
+        on it: it stays out of their list, like the assets of the episode
+        they are not assigned to.
+        """
+        self.generate_fixture_episode()
+        self.asset.update({"source_id": self.episode.id})
+        EntityLink.create(
+            entity_in_id=self.episode.id,
+            entity_out_id=self.asset_character.id,
+        )
+        vendor_id = self.generate_fixture_user_vendor()["id"]
+        projects_service.add_team_member(self.project_id, vendor_id)
+        tasks_service.assign_task(self.task.id, vendor_id)
+        path = f"/data/projects/{self.project_id}/assets"
+        path = f"{path}?episode_id={self.episode.id}"
+        self.assertEqual(len(self.get(path)), 2)
+
+        self.log_in_vendor()
+        self.assertEqual(
+            [asset["id"] for asset in self.get(path)], [self.asset_id]
+        )
+
+    def test_assets_are_listed_by_cursor_or_by_page(self):
+        for path in [
+            "/data/assets/all",
+            f"/data/projects/{self.project_id}/assets",
+        ]:
+            with self.subTest(path=path):
+                expected = self.get(path)
+                self.assertEqual(len(expected), 2)
+                self.assertCountEqual(self.get_by_cursor(path, 1), expected)
+                page = self.get(f"{path}?page=2&limit=1")
+                self.assertEqual(page["total"], 2)
+                self.assertEqual(len(page["data"]), 1)
+                self.assertEqual(page["data"][0]["type"], "Asset")
+                # Pages come by name: the rabbit, then the tree.
+                self.assertEqual(page["data"][0]["name"], "Tree")
+
+    def test_assets_of_a_type_are_listed_by_cursor_or_by_page(self):
+        self.generate_fixture_asset("Bush")
+        self.assert_listed_by_cursor_or_by_page(
+            f"/data/projects/{self.project_id}"
+            f"/asset-types/{self.asset_type.id}/assets"
+        )
+
+    def test_shared_assets_cast_in_two_shots_are_walked_once(self):
+        elsewhere = self.share_an_asset_of_another_production_in_this_shot()
+        other = self.generate_fixture_asset(
+            "Stone", project_id=self.project_standard.id
+        )
+        other.update({"is_shared": True})
+        second_shot = self.generate_fixture_shot("P02")
+        for asset in [elsewhere, other]:
+            breakdown_service.create_casting_link(second_shot.id, asset.id)
+        path = f"/data/projects/{self.project_id}/assets/shared-used"
+        self.assertEqual(len(self.get(path)), 2)
+        self.assert_listed_by_cursor_or_by_page(path)
+
     def test_list_routes_scope_to_user_projects(self):
         list_paths = ["data/assets/all", "data/assets/with-tasks"]
         self.generate_fixture_project_standard()
@@ -237,3 +287,57 @@ class AssetRoutesTestCase(ApiDBTestCase):
         for path in list_paths:
             names = {asset["name"] for asset in self.get(path)}
             self.assertEqual(names, {"Tree", "Rabbit"})
+
+    def log_in_team_artist(self):
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+
+    def test_artist_cannot_create_an_asset(self):
+        self.log_in_team_artist()
+        self.post(
+            f"data/projects/{self.project_id}"
+            f"/asset-types/{self.asset_type.id}/assets/new",
+            {"name": "Intruder"},
+            403,
+        )
+        self.log_in_admin()
+        names = [
+            asset["name"]
+            for asset in self.get(f"data/projects/{self.project_id}/assets")
+        ]
+        self.assertNotIn("Intruder", names)
+
+    def test_artist_cannot_change_the_casting_of_an_asset(self):
+        self.log_in_team_artist()
+        self.put(
+            f"data/assets/{self.asset_id}/casting",
+            [{"asset_id": str(self.asset_character.id), "nb_occurences": 2}],
+            403,
+        )
+        self.log_in_admin()
+        self.assertEqual(self.get(f"data/assets/{self.asset_id}/casting"), [])
+
+    def test_artist_cannot_share_assets(self):
+        self.log_in_team_artist()
+        for path, data in [
+            (
+                "actions/assets/share",
+                {"asset_ids": [self.asset_id], "is_shared": True},
+            ),
+            (
+                f"actions/projects/{self.project_id}/assets/share",
+                {"is_shared": True},
+            ),
+            (
+                f"actions/projects/{self.project_id}"
+                f"/asset-types/{self.asset_type.id}/assets/share",
+                {"is_shared": True},
+            ),
+        ]:
+            with self.subTest(path=path):
+                self.post(path, data, 403)
+        self.log_in_admin()
+        self.assertFalse(self.get(f"data/assets/{self.asset_id}")["is_shared"])

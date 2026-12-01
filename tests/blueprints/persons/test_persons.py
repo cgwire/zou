@@ -1,7 +1,11 @@
+import re
 import urllib.parse
 from unittest import mock
 
+import pytest
+
 from tests.base import ApiDBTestCase
+from zou.app import config
 from zou.app.models.day_off import DayOff
 from zou.app.models.person import Person
 from zou.app.services import (
@@ -9,7 +13,6 @@ from zou.app.services import (
     projects_service,
     tasks_service,
 )
-from zou.app.stores import auth_tokens_store
 from zou.app.utils import auth, fields
 
 
@@ -113,7 +116,7 @@ class PersonRoutesTestCase(ApiDBTestCase):
         result = self.get(
             f"/data/persons/{self.person_id}/day-offs/2024-06-10"
         )
-        self.assertIsNotNone(result)
+        self.assertEqual(result["date"], "2024-06-10")
 
     def test_reading_the_day_offs_of_somebody_else(self):
         """
@@ -399,6 +402,7 @@ class PersonRoutesTestCase(ApiDBTestCase):
 
     # --- Actions ---
 
+    @pytest.mark.real_bcrypt
     def test_change_password(self):
         result = self.post(
             f"/actions/persons/{self.person_id}/change-password",
@@ -406,6 +410,11 @@ class PersonRoutesTestCase(ApiDBTestCase):
             200,
         )
         self.assertTrue(result.get("success"))
+        self.post(
+            "auth/login",
+            {"email": self.person.email, "password": "newpassword123"},
+            200,
+        )
 
     def test_change_password_for_new_admin(self):
         new_admin = self.another_admin()
@@ -415,6 +424,11 @@ class PersonRoutesTestCase(ApiDBTestCase):
             200,
         )
         self.assertTrue(result.get("success"))
+        self.post(
+            "auth/login",
+            {"email": new_admin.email, "password": "newpassword123"},
+            200,
+        )
 
     def another_admin(self, **overrides):
         """
@@ -454,6 +468,24 @@ class PersonRoutesTestCase(ApiDBTestCase):
             {"password": "newpassword123", "password_2": "newpassword123"},
         )
 
+    def test_a_protected_account_keeps_its_password(self):
+        self.addCleanup(
+            setattr, config, "PROTECTED_ACCOUNTS", config.PROTECTED_ACCOUNTS
+        )
+        config.PROTECTED_ACCOUNTS = [self.person.email]
+        password_before = Person.get(self.person_id).password
+
+        result = self.post(
+            f"/actions/persons/{self.person_id}/change-password",
+            {"password": "newpassword123", "password_2": "newpassword123"},
+            400,
+        )
+
+        self.assertEqual(
+            result.get("message"), "This user is in protected accounts."
+        )
+        self.assertEqual(Person.get(self.person_id).password, password_before)
+
     def test_get_reset_password_link(self):
         email = self.person.email
         result = self.post(
@@ -467,11 +499,8 @@ class PersonRoutesTestCase(ApiDBTestCase):
         query = urllib.parse.urlparse(reset_link).query
         params = dict(urllib.parse.parse_qsl(query))
         self.assertEqual(params["email"], email)
-        # The link carries the very token stored for the reset flow, so it
-        # can be used to set a new password just like the emailed link.
-        self.assertEqual(
-            params["token"], auth_tokens_store.get(f"reset-token-{email}")
-        )
+        # The link carries a token of the reset flow, so it can be used to
+        # set a new password just like the emailed link.
         new_password = "newpassword123"
         self.put(
             "auth/reset-password",
@@ -494,6 +523,50 @@ class PersonRoutesTestCase(ApiDBTestCase):
         # A pending token is reused so a previously shared link stays valid.
         self.assertEqual(first, second)
 
+    def reset_link_token(self):
+        result = self.post(
+            f"/actions/persons/{self.person_id}/reset-password-link",
+            {},
+            200,
+        )
+        query = urllib.parse.urlparse(result["reset_password_link"]).query
+        return dict(urllib.parse.parse_qsl(query))["token"]
+
+    def test_get_reset_password_link_gives_time_to_use_it(self):
+        """
+        A token with less than an hour left is not given again: the link
+        gets a new one, and the former token stays valid until it expires.
+        """
+        email = self.person.email
+        token = persons_service.create_reset_token(email, 3500)
+
+        link_token = self.reset_link_token()
+
+        self.assertNotEqual(link_token, token)
+        self.assertTrue(persons_service.is_reset_token_valid(email, token))
+        self.assertTrue(
+            persons_service.is_reset_token_valid(email, link_token)
+        )
+
+    def test_get_reset_password_link_reuses_the_token_that_expires_last(self):
+        email = self.person.email
+        persons_service.create_reset_token(email, 3500)
+        token = persons_service.create_reset_token(email, 3700)
+        persons_service.create_reset_token(email, 3650)
+
+        self.assertEqual(self.reset_link_token(), token)
+
+    def test_get_reset_password_link_of_a_pending_invitation(self):
+        """
+        The link gives again the token of a pending invitation.
+        """
+        with mock.patch("zou.app.utils.emails.send_email") as send_email:
+            self.get(f"/actions/persons/{self.person.id}/invite")
+
+        self.assertIn(
+            f"token={self.reset_link_token()}", send_email.call_args.args[1]
+        )
+
     def test_get_reset_password_link_for_new_admin(self):
         new_admin = self.another_admin()
         result = self.post(
@@ -507,6 +580,10 @@ class PersonRoutesTestCase(ApiDBTestCase):
         self.assert_the_route_refuses_another_admin("reset-password-link", {})
 
     def test_clear_avatar(self):
+        persons_service.update_person(self.person_id, {"has_avatar": True})
+        self.assertTrue(
+            persons_service.get_person(self.person_id)["has_avatar"]
+        )
         self.delete(f"/actions/persons/{self.person_id}/clear-avatar")
         person = self.get(f"/data/persons/{self.person_id}")
         self.assertFalse(person.get("has_avatar", False))
@@ -519,6 +596,30 @@ class PersonRoutesTestCase(ApiDBTestCase):
         )
         person = self.get(f"/data/persons/{self.person_id}")
         self.assertFalse(person.get("totp_enabled", False))
+
+    def test_an_admin_cannot_disable_the_2fa_of_another_admin(self):
+        other_admin = self.another_admin(totp_enabled=True)
+        result = self.delete(
+            f"/actions/persons/{other_admin.id}"
+            f"/disable-two-factor-authentication",
+            400,
+        )
+        self.assertIn(b"other admins", result)
+        self.assertTrue(Person.get(other_admin.id).totp_enabled)
+
+    def test_admin_person_actions_refuse_a_manager(self):
+        Person.get(self.person_id).update({"totp_enabled": True})
+        persons_service.clear_person_cache()
+        self.generate_fixture_user_manager()
+        self.log_in_manager()
+        path = f"/actions/persons/{self.person_id}"
+        with self.subTest(route="reset-password-link"):
+            self.post(f"{path}/reset-password-link", {}, 403)
+        with self.subTest(route="presence-logs"):
+            self.get("/data/persons/presence-logs/2024-06", 403)
+        with self.subTest(route="disable-two-factor-authentication"):
+            self.delete(f"{path}/disable-two-factor-authentication", 403)
+        self.assertTrue(Person.get(self.person_id).totp_enabled)
 
     def test_invite_person(self):
         """
@@ -542,3 +643,19 @@ class PersonRoutesTestCase(ApiDBTestCase):
         self.generate_fixture_user_manager()
         self.log_in_manager()
         self.get(path, 403)
+
+    def test_invite_person_again_keeps_the_first_link(self):
+        path = f"/actions/persons/{self.person.id}/invite"
+        with mock.patch("zou.app.utils.emails.send_email") as send_email:
+            self.get(path)
+            self.get(path)
+        first, second = [
+            re.search(r"token=(\w+)", call.args[1]).group(1)
+            for call in send_email.call_args_list
+        ]
+
+        self.assertNotEqual(first, second)
+        for token in [first, second]:
+            self.assertTrue(
+                persons_service.is_reset_token_valid(self.person.email, token)
+            )

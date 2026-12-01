@@ -9,7 +9,6 @@ from zou.app.exceptions import (
     WrongParameterException,
 )
 from zou.app.models.person import Person
-from zou.app.models.task import Task
 from zou.app.services import (
     cascade_deletion_service,
     comments_service,
@@ -65,6 +64,42 @@ class PreviewAccountsServiceTestCase(ApiDBTestCase):
         self.assertIsNone(person.preview_open_until)
         self.assertIsNone(person.preview_opened_at)
         self.assertTrue(auth.check_password(person.password, new_password))
+
+    def test_reset_cancels_the_reset_links(self):
+        service = preview_accounts_service
+        account, _ = service.create_or_reset_preview_account(self.project.id)
+        token = persons_service.create_reset_token(account["email"], 3600)
+        self.assertTrue(
+            persons_service.is_reset_token_valid(account["email"], token)
+        )
+
+        service.create_or_reset_preview_account(self.project.id)
+
+        self.assertFalse(
+            persons_service.is_reset_token_valid(account["email"], token)
+        )
+
+    def test_reset_without_redis_changes_nothing(self):
+        service = preview_accounts_service
+        account, password = service.create_or_reset_preview_account(
+            self.project.id
+        )
+        service.set_preview_account_open(self.project.id, True)
+
+        with patch.object(
+            persons_service,
+            "revoke_reset_tokens",
+            side_effect=ConnectionError("Redis is down"),
+        ):
+            self.assertRaises(
+                ConnectionError,
+                service.create_or_reset_preview_account,
+                self.project.id,
+            )
+
+        person = Person.get(account["id"])
+        self.assertTrue(auth.check_password(person.password, password))
+        self.assertIsNotNone(person.preview_open_until)
 
     def test_create_when_unavailable(self):
         self.flask_app.config["AUTH_STRATEGY"] = "auth_remote_ldap"
@@ -217,44 +252,3 @@ class PreviewAccountsServiceTestCase(ApiDBTestCase):
         )
         with self.assertRaises(WrongParameterException):
             tasks_service.assign_task(self.task.id, account["id"])
-
-    def test_preview_not_assignable_through_routes(self):
-        self.generate_base_context()
-        self.generate_fixture_asset()
-        self.generate_fixture_task()
-        account, _ = preview_accounts_service.create_or_reset_preview_account(
-            self.project.id
-        )
-        preview_id = account["id"]
-        self.post(
-            "data/tasks",
-            {
-                "name": "Other",
-                "project_id": str(self.project.id),
-                "task_type_id": str(self.task_type.id),
-                "task_status_id": str(self.task_status.id),
-                "entity_id": str(self.asset.id),
-                "assignees": [preview_id],
-            },
-            400,
-        )
-        self.assertEqual(
-            Task.query.filter(Task.assignees.any(id=preview_id)).count(), 0
-        )
-        self.assertEqual(Task.query.count(), 1)
-        self.put(
-            f"data/tasks/{self.task.id}", {"assignees": [preview_id]}, 400
-        )
-        self.put(
-            f"actions/tasks/{self.task.id}/assign",
-            {"person_id": preview_id},
-            400,
-        )
-        self.put(
-            f"actions/persons/{preview_id}/assign",
-            {"task_ids": [str(self.task.id)]},
-            400,
-        )
-        self.assertEqual(
-            Task.query.filter(Task.assignees.any(id=preview_id)).count(), 0
-        )

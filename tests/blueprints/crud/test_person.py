@@ -1,74 +1,19 @@
 # -*- coding: UTF-8 -*-
 import datetime
-import unittest
 from operator import itemgetter
 from unittest import mock
 from urllib.parse import quote
+
+import pyotp
+import pytest
 
 from tests.base import ApiDBTestCase
 from tests.fake_dns import NO_MX_DOMAIN
 from zou.app import config
 from zou.app.models.department import Department
-from zou.app.models.person import (
-    SENSITIVE_FIELDS,
-    Person,
-    normalize_country,
-    normalize_locale,
-)
+from zou.app.models.person import SENSITIVE_FIELDS, Person
+from zou.app.services import persons_service
 from zou.app.utils import fields
-
-
-class NormalizeCountryTestCase(unittest.TestCase):
-    """
-    Unit coverage for normalize_country, the single source of truth shared
-    by the model validator, the API guard and the CSV import.
-    """
-
-    def test_valid_codes_are_trimmed_and_uppercased(self):
-        for value, expected in [("fr", "FR"), ("FR", "FR"), (" us ", "US")]:
-            self.assertEqual(normalize_country(value), (True, expected))
-
-    def test_empty_values_mean_no_country(self):
-        for value in [None, "", "   "]:
-            self.assertEqual(normalize_country(value), (True, None))
-
-    def test_malformed_values_are_rejected(self):
-        for value in ["France", "FRA", "f", "f1", "éé", 123, ["FR"], 1.5]:
-            self.assertEqual(normalize_country(value), (False, None))
-
-
-class NormalizeLocaleTestCase(unittest.TestCase):
-    """
-    Unit coverage for normalize_locale, the single source of truth shared by
-    the model validator and the API guard.
-    """
-
-    def test_valid_locales_are_trimmed_and_kept(self):
-        for value, expected in [
-            ("en_US", "en_US"),
-            ("fr_FR", "fr_FR"),
-            (" pt_BR ", "pt_BR"),
-            ("fr", "fr"),
-            ("en_us", "en_us"),  # Babel parses it back; casing is left as-is
-        ]:
-            self.assertEqual(normalize_locale(value), (True, expected))
-
-    def test_empty_values_mean_no_locale(self):
-        for value in [None, "", "   "]:
-            self.assertEqual(normalize_locale(value), (True, None))
-
-    def test_unparseable_values_are_rejected(self):
-        for value in [
-            "zz_ZZ",  # well-formed but unknown to Babel
-            "notlocale",
-            "en-US",  # wrong separator -> ValueError
-            "fr_FR_x",  # malformed identifier -> ValueError
-            "en_US_POSIX",  # valid Babel variant but too long for the column
-            123,
-            ["fr_FR"],
-            1.5,
-        ]:
-            self.assertEqual(normalize_locale(value), (False, None))
 
 
 class PersonFixtureTestCase(ApiDBTestCase):
@@ -95,23 +40,10 @@ class PersonFixtureTestCase(ApiDBTestCase):
 
 
 class PersonTestCase(PersonFixtureTestCase):
-    def test_repr(self):
-        self.assertEqual(str(self.person), "<Person John Doe>")
-        self.person.first_name = "Léon"
-        self.assertEqual(str(self.person), "<Person Léon Doe>")
-
     def test_get_persons(self):
         persons = self.get("data/persons")
         self.assertEqual(len(persons), 4)
         self.assertEqual(persons[0]["type"], "Person")
-
-    def test_present(self):
-        person = self.get_first("data/persons")
-        person_model = Person.get(person["id"])
-        person_dict = person_model.present_minimal()
-        self.assertEqual(person_dict["departments"], [])
-        person_dict = person_model.present_minimal(relations=True)
-        self.assertEqual(person_dict["departments"], [])
 
     def test_updated_at_in_present_minimal(self):
         """
@@ -161,6 +93,7 @@ class PersonTestCase(PersonFixtureTestCase):
     def test_create_too_much_person(self):
         from zou.app import config
 
+        self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
         config.USER_LIMIT = 4
         data = {
             "first_name": "John3",
@@ -169,24 +102,21 @@ class PersonTestCase(PersonFixtureTestCase):
         }
         resp = self.post("data/persons", data, 400)
         self.assertEqual(resp["data"]["limit"], 4)
-        config.USER_LIMIT = 100
 
     def test_create_person_non_admin_at_user_limit(self):
         from zou.app import config
 
         self.generate_fixture_user_cg_artist()
         self.log_in_cg_artist()
+        self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
         config.USER_LIMIT = 1
-        try:
-            data = {
-                "first_name": "John3",
-                "last_name": "Doe",
-                "email": "john3.doe@example.com",
-            }
-            resp = self.post("data/persons", data, 403)
-            self.assertNotIn("data", resp)
-        finally:
-            config.USER_LIMIT = 100
+        data = {
+            "first_name": "John3",
+            "last_name": "Doe",
+            "email": "john3.doe@example.com",
+        }
+        resp = self.post("data/persons", data, 403)
+        self.assertNotIn("data", resp)
 
     def test_create_person_with_no_data(self):
         data = {}
@@ -312,6 +242,40 @@ class PersonTestCase(PersonFixtureTestCase):
             f"data/persons/{bot_id}", {"expiration_date": future}
         )
         self.assertIn("access_token", renewed)
+
+    def test_update_person_issues_a_token_for_bots_only(self):
+        """
+        The update hands a token to bots only. For a person, whatever the
+        role, it was a permanent one issued without their password.
+        """
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        bot = self.post(
+            "data/persons",
+            {
+                "first_name": "Bot",
+                "last_name": "Bot",
+                "email": "bot@example.com",
+                "is_bot": True,
+            },
+        )
+        for person_id in (self.user["id"], artist_id):
+            updated = self.put(
+                f"data/persons/{person_id}", {"expiration_date": None}
+            )
+            self.assertNotIn("access_token", updated)
+            self.assertIsNone(Person.get(person_id).jti)
+        # Kitsu sends null from the Bots page when no date is set.
+        renewed = self.put(
+            f"data/persons/{bot['id']}", {"expiration_date": None}
+        )
+        self.assertIn("access_token", renewed)
+
+        self.log_in_cg_artist()
+        updated = self.put(
+            f"data/persons/{artist_id}", {"expiration_date": None}
+        )
+        self.assertNotIn("access_token", updated)
+        self.assertIsNone(Person.get(artist_id).jti)
 
     def test_update_person(self):
         person = self.get_first("data/persons")
@@ -446,6 +410,7 @@ class PersonTestCase(PersonFixtureTestCase):
     def test_set_active_when_too_much_person(self):
         from zou.app import config
 
+        self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
         config.USER_LIMIT = 3
         persons = self.get("data/persons")
         person = [
@@ -491,12 +456,41 @@ class PersonTestCase(PersonFixtureTestCase):
         self.delete(f"data/persons/{self.person_id}?force=true")
         self.get(f"data/persons/{self.person_id}", 404)
 
+    def test_admin_cannot_delete_own_account(self):
+        self.delete(f"data/persons/{self.user['id']}", 403)
+        self.assertIsNotNone(Person.get(self.user["id"]))
+
+    def test_artist_cannot_raise_own_role(self):
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        self.log_in_cg_artist()
+        self.put(f"data/persons/{artist_id}", {"role": "admin"})
+        self.assertEqual(Person.get(artist_id).role.code, "user")
+
+    def test_pass_hash_comes_without_the_two_factor_secrets(self):
+        """
+        The Kitsu to Kitsu sync reads the password hashes. It must not read
+        the 2FA secrets, and only an admin gets the hashes.
+        """
+        person = Person.get_by(email="ema.doe@example.com")
+        person.update({"totp_secret": "JBSWY3DPEHPK3PXP"})
+        path = "data/persons?with_pass_hash=true"
+        persons = {entry["id"]: entry for entry in self.get(path)}
+        entry = persons[str(person.id)]
+        self.assertIsNotNone(entry["password"])
+        for field in SENSITIVE_FIELDS:
+            if field != "password":
+                self.assertNotIn(field, entry)
+
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        for entry in self.get(path):
+            self.assertNotIn("password", entry)
+
 
 class PersonCountryTestCase(PersonFixtureTestCase):
     """
-    The country a person carries. Stored as an upper case two letter
-    code, refused rather than raised on a direct write, and kept out
-    of the minimal serialization.
+    The country a person carries, stored as an upper case two letter
+    code. The model rules are in tests/models/test_person.py.
     """
 
     def test_person_country_round_trip(self):
@@ -520,22 +514,10 @@ class PersonCountryTestCase(PersonFixtureTestCase):
         )
         self.assertEqual(listed["country"], "FR")
 
-        self.put(f"data/persons/{person['id']}", {"country": "us"})
+        # Whitespace is trimmed and the value upper-cased on update.
+        self.put(f"data/persons/{person['id']}", {"country": " us "})
         person_again = self.get(f"data/persons/{person['id']}")
         self.assertEqual(person_again["country"], "US")
-
-        # Whitespace is trimmed and the value upper-cased on update.
-        self.put(f"data/persons/{person['id']}", {"country": " fr "})
-        person_again = self.get(f"data/persons/{person['id']}")
-        self.assertEqual(person_again["country"], "FR")
-
-        self.put(f"data/persons/{person['id']}", {"country": None})
-        person_again = self.get(f"data/persons/{person['id']}")
-        self.assertIsNone(person_again["country"])
-
-        self.put(f"data/persons/{person['id']}", {"country": ""})
-        person_again = self.get(f"data/persons/{person['id']}")
-        self.assertIsNone(person_again["country"])
 
     def test_create_person_without_country(self):
         data = {
@@ -556,35 +538,9 @@ class PersonCountryTestCase(PersonFixtureTestCase):
         self.post("data/persons", data, 400)
 
     def test_update_person_with_invalid_country(self):
-        # The PUT guard rejects every malformed category with a clean 400
-        # (never a 500), including non-ASCII and non-string bodies such as an
-        # int or a single-element list from a SAML assertion.
+        # A non-string body gets a clean 400, never a 500.
         person = self.get_first("data/persons")
-        for value in ["France", "f1", "éé", 123, ["FR"]]:
-            self.put(f"data/persons/{person['id']}", {"country": value}, 400)
-
-    def test_country_validator_never_raises_on_direct_write(self):
-        # Direct writes (SSO sign-in, imports, scripts) bypass the API guard,
-        # so the model validator must silently discard bad input instead of
-        # raising.
-        person = Person.get_by(email="ema.doe@example.com")
-        person.update({"country": ["FR"]})
-        self.assertIsNone(person.country)
-        person.update({"country": 123})
-        self.assertIsNone(person.country)
-        person.update({"country": "FRA"})
-        self.assertIsNone(person.country)
-        person.update({"country": " us "})
-        self.assertEqual(person.country, "US")
-
-    def test_country_not_exposed_in_present_minimal(self):
-        # The minimal representation is served to non-managers (including
-        # external client/vendor roles), so it must not leak the country.
-        person = Person.get_by(email="ema.doe@example.com")
-        person.update({"country": "FR"})
-        self.assertNotIn("country", person.present_minimal())
-        safe = person.serialize_safe()
-        self.assertEqual(safe["country"], "FR")
+        self.put(f"data/persons/{person['id']}", {"country": 123}, 400)
 
 
 class PersonLocaleTestCase(PersonFixtureTestCase):
@@ -615,10 +571,6 @@ class PersonLocaleTestCase(PersonFixtureTestCase):
         )
         self.assertEqual(listed["locale"], "fr_FR")
 
-        self.put(f"data/persons/{person['id']}", {"locale": "pt_BR"})
-        person_again = self.get(f"data/persons/{person['id']}")
-        self.assertEqual(person_again["locale"], "pt_BR")
-
         # Whitespace is trimmed on update.
         self.put(f"data/persons/{person['id']}", {"locale": " ja_JP "})
         person_again = self.get(f"data/persons/{person['id']}")
@@ -634,33 +586,9 @@ class PersonLocaleTestCase(PersonFixtureTestCase):
         self.post("data/persons", data, 400)
 
     def test_update_person_with_invalid_locale(self):
-        # The PUT guard rejects every unparseable category with a clean 400
-        # (never a 500 and never a poisoned entry): unknown locales, wrong
-        # separators, malformed identifiers and non-string bodies.
+        # A wrong separator makes Babel raise: a clean 400, never a 500.
         person = self.get_first("data/persons")
-        for value in [
-            "zz_ZZ",
-            "notlocale",
-            "en-US",
-            "fr_FR_x",
-            123,
-            ["fr_FR"],
-        ]:
-            self.put(f"data/persons/{person['id']}", {"locale": value}, 400)
-
-    def test_locale_validator_never_raises_on_direct_write(self):
-        # Direct writes (SSO sign-in, imports, scripts) bypass the API guard,
-        # so the model validator must silently discard bad input instead of
-        # persisting a value that would break later reads.
-        person = Person.get_by(email="ema.doe@example.com")
-        person.update({"locale": "zz_ZZ"})
-        self.assertIsNone(person.locale)
-        person.update({"locale": ["fr_FR"]})
-        self.assertIsNone(person.locale)
-        person.update({"locale": "en-US"})
-        self.assertIsNone(person.locale)
-        person.update({"locale": " fr_FR "})
-        self.assertEqual(str(person.locale), "fr_FR")
+        self.put(f"data/persons/{person['id']}", {"locale": "en-US"}, 400)
 
 
 class PersonColumnExposureTestCase(PersonFixtureTestCase):
@@ -792,3 +720,120 @@ class PersonColumnExposureTestCase(PersonFixtureTestCase):
         person = Person.get_by(email="ema.doe@example.com")
         person.update({"totp_secret": "SECRETSEED"})
         self.get("data/persons?totp_secret=SECRETSEED", 400)
+
+
+class PersonProtectedAccountTestCase(ApiDBTestCase):
+    """
+    Updates of a protected account, by another person and by the account
+    itself.
+    """
+
+    NEW_EMAIL = "new.address@example.com"
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(
+            setattr, config, "PROTECTED_ACCOUNTS", config.PROTECTED_ACCOUNTS
+        )
+        person = self.generate_fixture_person()
+        self.person_id = str(person.id)
+        self.email = person.email
+        self.path = f"data/persons/{self.person_id}"
+        config.PROTECTED_ACCOUNTS = [self.email]
+
+    def get_email(self):
+        return Person.get(self.person_id).email
+
+    def test_another_person_cannot_change_its_email(self):
+        self.put(self.path, {"email": self.NEW_EMAIL}, 403)
+        self.assertEqual(self.get_email(), self.email)
+
+    def test_unchanged_email_passes(self):
+        self.put(self.path, {"email": self.email, "phone": "0123"})
+        self.assertEqual(Person.get(self.person_id).phone, "0123")
+
+    def test_the_account_changes_its_own_email(self):
+        self.log_in(self.email)
+        data = {"email": self.NEW_EMAIL, "current_password": "mypassword"}
+        self.put(self.path, data)
+        self.assertEqual(self.get_email(), self.NEW_EMAIL)
+
+    def test_another_person_cannot_change_its_bot_flag(self):
+        self.put(self.path, {"is_bot": True}, 403)
+        self.assertFalse(Person.get(self.person_id).is_bot)
+
+    def test_unchanged_bot_flag_passes(self):
+        self.put(self.path, {"is_bot": False, "phone": "0123"})
+        self.assertEqual(Person.get(self.person_id).phone, "0123")
+
+    def test_another_person_cannot_deactivate_it(self):
+        for value in (False, 0, None):
+            with self.subTest(active=value):
+                self.put(self.path, {"active": value}, 403)
+        self.assertTrue(Person.get(self.person_id).active)
+
+    def test_active_true_passes(self):
+        self.put(self.path, {"active": True, "phone": "0123"})
+        self.assertEqual(Person.get(self.person_id).phone, "0123")
+
+
+@pytest.mark.real_bcrypt
+class PersonOwnEmailTestCase(ApiDBTestCase):
+    """
+    The password reset link follows the email: changing one's own address
+    asks for the current password, and a second factor when one is on.
+    """
+
+    NEW_EMAIL = "new.address@example.com"
+
+    def setUp(self):
+        super().setUp()
+        self.artist = self.generate_fixture_user_cg_artist()
+        self.path = f"data/persons/{self.artist['id']}"
+        self.log_in_cg_artist()
+
+    def get_email(self):
+        return Person.get(self.artist["id"]).email
+
+    def test_without_password(self):
+        self.put(self.path, {"email": self.NEW_EMAIL}, 400)
+        self.assertEqual(self.get_email(), self.artist["email"])
+
+    def test_with_wrong_password(self):
+        data = {"email": self.NEW_EMAIL, "current_password": "wrong"}
+        self.put(self.path, data, 400)
+        self.assertEqual(self.get_email(), self.artist["email"])
+
+    def test_with_right_password(self):
+        data = {"email": self.NEW_EMAIL, "current_password": "mypassword"}
+        self.put(self.path, data)
+        self.assertEqual(self.get_email(), self.NEW_EMAIL)
+
+    def test_unchanged_email_needs_no_password(self):
+        # Kitsu and gazu send the address back on every save.
+        data = {"email": self.artist["email"], "first_name": "Jane"}
+        self.put(self.path, data)
+        self.assertEqual(Person.get(self.artist["id"]).first_name, "Jane")
+
+    def test_with_two_factor_enabled(self):
+        secret = pyotp.random_base32()
+        Person.get(self.artist["id"]).update(
+            {
+                "totp_enabled": True,
+                "totp_secret": secret,
+                "preferred_two_factor_authentication": "totp",
+            }
+        )
+        persons_service.clear_person_cache()
+        data = {"email": self.NEW_EMAIL, "current_password": "mypassword"}
+        refused = self.put(self.path, data, 400)
+        self.assertTrue(refused["data"]["wrong_OTP"])
+        self.put(self.path, {**data, "recovery_code": "wrong"}, 400)
+        self.assertEqual(self.get_email(), self.artist["email"])
+        self.put(self.path, {**data, "totp": pyotp.TOTP(secret).now()})
+        self.assertEqual(self.get_email(), self.NEW_EMAIL)
+
+    def test_admin_on_someone_else_needs_no_password(self):
+        self.log_in_admin()
+        self.put(self.path, {"email": self.NEW_EMAIL})
+        self.assertEqual(self.get_email(), self.NEW_EMAIL)

@@ -12,7 +12,7 @@ from zou.app.services import (
     preview_files_service,
     user_service,
 )
-from zou.app.utils import fields, permissions
+from zou.app.utils import events, fields, permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/playlist.yml")
@@ -20,13 +20,31 @@ SPECS = load_specs(__file__, "openapi/playlist.yml")
 
 def _check_for_entity(data):
     """
-    Reject unknown for_entity values at the CRUD boundary.
+    Reject unknown for_entity values at the CRUD level.
     """
     if "for_entity" in data and data["for_entity"] is not None:
         if data["for_entity"] not in playlists_service.VALID_FOR_ENTITY_VALUES:
             raise WrongParameterException(
                 f'for_entity must be one of {", ".join(playlists_service.VALID_FOR_ENTITY_VALUES)}'
             )
+
+
+def emit_playlist_event(event, playlist):
+    """
+    Every user connected to the event stream hears of the event, while a
+    client can read only the playlists shared with clients: with the flag,
+    as it stands after the change, Kitsu skips reloading the others. A
+    playlist without the flag is internal, as for
+    check_playlist_read_access.
+    """
+    return events.emit(
+        event,
+        {
+            "playlist_id": playlist["id"],
+            "for_client": bool(playlist.get("for_client")),
+        },
+        project_id=playlist.get("project_id"),
+    )
 
 
 class PlaylistsResource(BaseModelsResource):
@@ -43,11 +61,11 @@ class PlaylistsResource(BaseModelsResource):
     def add_project_permission_filter(self, query):
         if permissions.has_admin_permissions():
             return query
-        # Each playlist follows the role held on its own project: on the
-        # ones where the user is a client, only the playlists shared with
-        # clients are listed, as the playlists route of a production does,
-        # and on the ones where they are a vendor, none, as a playlist read
-        # refuses them there.
+        # Each playlist uses the role of the user on its project. On projects
+        # where the user is a client, the list has only the playlists shared
+        # with clients, as in the playlists route of a production. On projects
+        # where the user is a vendor, the list has no playlists, as the
+        # playlist read refuses them there.
         project_roles = user_service.get_team_project_roles()
         client_project_ids = [
             project_id
@@ -94,6 +112,9 @@ class PlaylistsResource(BaseModelsResource):
         permissions_service.check_supervisor_project_access(
             playlist["project_id"]
         )
+
+    def emit_create_event(self, instance_dict):
+        return emit_playlist_event("playlist:new", instance_dict)
 
     def update_data(self, data):
         data = super().update_data(data)
@@ -147,11 +168,14 @@ class PlaylistResource(BaseModelResource):
     def check_update_permissions(self, playlist, data):
         return permissions_service.check_playlist_update_access(playlist)
 
+    def emit_update_event(self, instance_dict):
+        return emit_playlist_event("playlist:update", instance_dict)
+
     def pre_update(self, instance_dict, data):
         _check_for_entity(data)
         if "shots" in data:
-            # An entry without preview is served without the key, and the
-            # client saves it back that way: keep it, with no preview.
+            # The API sends an entry with no preview without the key, and the
+            # client saves it again that way. Keep the entry, with no preview.
             shots = [
                 {
                     "entity_id": shot.get("entity_id") or shot.get("id"),

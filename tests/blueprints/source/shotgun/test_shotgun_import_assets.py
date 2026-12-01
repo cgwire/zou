@@ -2,6 +2,7 @@
 from tests.blueprints.source.shotgun.base import ShotgunTestCase
 from zou.app.models.entity import Entity
 from zou.app.models.project import Project
+from zou.app.models.task import Task
 from zou.app.services import assets_service
 
 
@@ -109,6 +110,32 @@ class ImportShotgunAssetTestCase(ShotgunTestCase):
         self.assert_the_import_can_be_undone(
             parents=[{"type": "Asset", "id": 1}]
         )
+
+    def test_remove_asset_with_tasks(self):
+        """
+        Tasks without working files do not hold the asset back: the removal
+        deletes them with the asset.
+        """
+        self.load_fixture("projects")
+        self.load_fixture("assets")
+        sg_asset = self.sg_asset()
+
+        imported = self.import_assets(sg_asset)[0]
+        # generate_fixture_task() hangs the task off self.asset.
+        self.asset = Entity.get(imported["id"])
+        self.generate_fixture_project_status()
+        self.generate_fixture_person()
+        self.generate_fixture_assigner()
+        self.generate_fixture_project()
+        self.generate_fixture_task_type()
+        self.generate_fixture_task_status()
+        task_id = self.generate_fixture_task().id
+
+        self.remove_asset(sg_asset)
+
+        self.get(f"data/assets/{imported['id']}", 404)
+        self.assertIsNone(Task.get(task_id))
+        self.assertEqual(len(self.all_assets()), 2)
 
     def test_remove_asset_with_working_files(self):
         """

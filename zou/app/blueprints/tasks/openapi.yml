@@ -48,8 +48,8 @@ AddExtraPreviewResource_delete:
     400:
       description: An identifier is not valid
     403:
-      description: You cannot do actions on this task, or you use force and
-        you are not a manager
+      description: You cannot do actions on this task, you cannot read the
+        comment, or you use force and you are not a manager
     404:
       description: The task, the comment or the preview does not exist, or
         they are not linked
@@ -59,12 +59,14 @@ AddExtraPreviewResource_post:
   tags:
     - Tasks
   description: Create another preview entry on a comment, in the same revision
-    as the preview preview_file_id. A comment can have several previews in the
-    same revision. The route creates the metadata only. Upload the file after,
-    with the preview file upload route. Administrators and the managers of the
+    as the preview preview_file_id. That preview must be on the comment, and
+    both must be on the task. A comment can have several previews in the same
+    revision. The route creates the metadata only. Upload the file after, with
+    the preview file upload route. Administrators and the managers of the
     project can use this route. Other users must be assignees of the task,
-    supervisors of its department, or creators of its entity. A client of the
-    project cannot use this route.
+    supervisors of its department, or creators of its entity. You must also
+    be able to read the comment. A client of the project cannot use this
+    route.
   parameters:
     - in: path
       name: task_id
@@ -118,23 +120,25 @@ AddExtraPreviewResource_post:
                 format: uuid
                 example: d24a6ea4-ce75-4665-a070-57453082c250
     400:
-      description: The project allows one preview per revision, or the
-        revision already exists
+      description: The project allows one preview per revision
     403:
-      description: You cannot do actions on this task
+      description: You cannot do actions on this task, or you cannot read the
+        comment
     404:
-      description: The task, the comment or the preview file does not exist
+      description: The task, the comment or the preview file does not exist,
+        or they are not linked
 
 AddPreviewResource_post:
   summary: Add a preview to a comment
   tags:
     - Tasks
-  description: Create a preview file for a comment of a task. Upload the file
-    of the preview after. If you do not give the revision, the route uses the
-    last revision plus 1. Administrators and the managers of the project can
-    use this route. Other users must be assignees of the task, supervisors of
-    its department, or creators of its entity. A client of the project cannot
-    use this route.
+  description: Create a preview file for a comment of a task. The comment must
+    be on the task. Upload the file of the preview after. If you do not give
+    the revision, the route uses the last revision plus 1. Administrators and
+    the managers of the project can use this route. Other users must be
+    assignees of the task, supervisors of its department, or creators of its
+    entity. You must also be able to read the comment. A client of the
+    project cannot use this route.
   parameters:
     - in: path
       name: task_id
@@ -198,9 +202,11 @@ AddPreviewResource_post:
       description: The body is not valid, the revision already exists on this
         task, or the project allows one preview per revision
     403:
-      description: You cannot do actions on this task
+      description: You cannot do actions on this task, or you cannot read the
+        comment
     404:
-      description: The task or the comment does not exist
+      description: The task or the comment does not exist, or the comment is
+        on another task
 
 AddTimeSpentResource_post:
   summary: Add time to a time spent
@@ -793,8 +799,8 @@ DeleteTasksResource_post:
           description: List of task identifiers to delete
   responses:
     200:
-      description: The identifiers you sent. The tasks of another project are
-        not deleted but stay in the list.
+      description: The identifiers of the deleted tasks. The tasks of another
+        project are not deleted and are not in the list.
       content:
         application/json:
           schema:
@@ -1512,12 +1518,19 @@ ProjectCommentsResource_get:
         default: 100
       description: Number of rows in a page
     - in: query
+      name: cursor_id
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: Without page, id of the last row of the previous request. With limit, it walks the whole list from the newest created row to the oldest, request after request, until one returns fewer rows than limit
+    - in: query
       name: page
       required: false
       schema:
         type: integer
-      description: Page to get. Without page, the route returns all the comments
-        in a list and ignores limit.
+      description: Page to get. Without page nor limit, the route returns all
+        the comments in a list.
   responses:
     200:
       description: Without page, the list of comments. With page, an object
@@ -1580,6 +1593,20 @@ ProjectNotificationsResource_get:
         type: integer
       description: Page to get. Without page, the route returns the full
         list.
+    - in: query
+      name: limit
+      required: false
+      example: 100
+      schema:
+        type: integer
+      description: Number of rows in a page, or in a request of a cursor walk
+    - in: query
+      name: cursor_id
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: Without page, id of the last row of the previous request. With limit, it walks the whole list from the newest created row to the oldest, request after request, until one returns fewer rows than limit
   responses:
     200:
       description: Without page, the list of notifications. With page, an object
@@ -1660,6 +1687,20 @@ ProjectPreviewFilesResource_get:
         type: integer
       description: Page to get. Without page, the route returns the full
         list.
+    - in: query
+      name: limit
+      required: false
+      example: 100
+      schema:
+        type: integer
+      description: Number of rows in a page, or in a request of a cursor walk
+    - in: query
+      name: cursor_id
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: Without page, id of the last row of the previous request. With limit, it walks the whole list from the newest created row to the oldest, request after request, until one returns fewer rows than limit
   responses:
     200:
       description: Without page, the list of preview files. With page, an object
@@ -1783,6 +1824,20 @@ ProjectTasksResource_get:
       schema:
         type: integer
       description: Page to get
+    - in: query
+      name: limit
+      required: false
+      example: 100
+      schema:
+        type: integer
+      description: Number of rows in a page, or in a request of a cursor walk
+    - in: query
+      name: cursor_id
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: Without page, id of the last row of the previous request. With limit, it walks the whole list from the newest created row to the oldest, request after request, until one returns fewer rows than limit
     - in: query
       name: task_type_id
       required: false

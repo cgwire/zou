@@ -3,6 +3,7 @@ from zou.app.models.entity import Entity
 from zou.app.services import (
     assets_service,
     entity_types_service,
+    projects_service,
 )
 from zou.app.utils import events
 
@@ -48,16 +49,6 @@ class AssetsTestCase(ApiDBTestCase):
         self.assertEqual(len(assets), 1)
         self.assertEqual(assets[0]["type"], "Asset")
 
-    def test_get_shot_assets(self):
-        assets = self.get(f"data/shots/{self.shot.id}/assets")
-        self.assertEqual(assets, [])
-
-        self.shot.entities_out = [self.asset]
-        self.shot.save()
-        assets = self.get(f"data/shots/{self.shot.id}/assets")
-        self.assertEqual(len(assets), 1)
-        self.assertEqual(assets[0]["type"], "Asset")
-
     def test_get_project_and_type_assets(self):
         asset_type = entity_types_service.get_or_create_asset_type("VFX")
         Entity.create(
@@ -70,8 +61,9 @@ class AssetsTestCase(ApiDBTestCase):
             f"{self.asset_type.id}/assets"
         )
         assets = self.get(path)
-        self.assertEqual(len(assets), 1)
-        self.assertDictEqual(assets[0], self.asset_dict)
+        self.assertEqual(
+            [asset["id"] for asset in assets], [self.asset_dict["id"]]
+        )
 
     def test_create_asset(self):
         events.register("asset:new", "handle_event", self)
@@ -82,6 +74,7 @@ class AssetsTestCase(ApiDBTestCase):
         }
         path = f"data/projects/{self.project.id}/asset-types/{self.asset_type.id}/assets/new"
         asset = self.post(path, self.asset_data)
+        self.assertTrue(self.is_event_fired)
         assets = assets_service.get_assets()
         self.assertIsNotNone(asset.get("id", None))
         self.assertEqual(len(assets), 2)
@@ -120,3 +113,14 @@ class AssetsTestCase(ApiDBTestCase):
         assets = assets_service.get_assets()
         self.assertEqual(len(assets), 1)
         self.assertEqual(assets[0]["canceled"], True)
+
+    def test_artist_cannot_delete_an_asset_of_another(self):
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project.id, self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+        path = f"data/assets/{self.asset_dict['id']}"
+        self.delete(path, 403)
+        self.log_in_admin()
+        self.assertFalse(self.get(path)["canceled"])

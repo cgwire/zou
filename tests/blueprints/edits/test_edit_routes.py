@@ -1,4 +1,5 @@
 from tests.blueprints.edits.base import BaseEditTestCase
+from zou.app.services import projects_service, tasks_service
 
 
 class EditRoutesTestCase(BaseEditTestCase):
@@ -24,13 +25,14 @@ class EditRoutesTestCase(BaseEditTestCase):
         )
 
     def test_get_edit_versions(self):
-        # Nothing has been published on this edit yet.
-        self.assertEqual(self.get(f"/data/edits/{self.edit_id}/versions"), [])
+        path = f"/data/edits/{self.edit_id}/versions"
+        self.assertEqual(self.get(path), [])
 
-    def test_get_edits_with_tasks(self):
-        result = self.get("/data/edits/with-tasks")
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]["name"], "Edit")
+        self.put(f"data/entities/{self.edit_id}", {"name": "Edit v2"})
+
+        versions = self.get(path)
+        self.assertEqual(len(versions), 1)
+        self.assertEqual(versions[0]["name"], "Edit")
 
     def test_get_edits_with_tasks_include_task_data(self):
         self.task.update({"data": {"render_layer": "bg"}})
@@ -62,6 +64,16 @@ class EditRoutesTestCase(BaseEditTestCase):
             sorted(task["entity_id"] for task in tasks),
             sorted([str(self.edit_id)] * 2),
         )
+
+    def test_a_vendor_gets_no_edit_tasks_of_an_episode(self):
+        # The vendor passes the entity check through the episode task.
+        episode_task = self.generate_fixture_episode_task()
+        self.generate_fixture_user_vendor()
+        vendor_id = self.user_vendor["id"]
+        projects_service.add_team_member(self.project.id, vendor_id)
+        tasks_service.assign_task(episode_task.id, vendor_id)
+        self.log_in_vendor()
+        self.get(f"/data/episodes/{self.episode_id}/edit-tasks", 403)
 
     def test_get_edits_with_tasks_wrong_id_format(self):
         self.get("/data/edits/with-tasks?project_id=not-a-uuid", 400)

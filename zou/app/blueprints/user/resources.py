@@ -26,7 +26,6 @@ from zou.app.services import (
     projects_service,
     search_filters_service,
     shots_service,
-    tasks_service,
     time_spents_service,
     todos_service,
     user_service,
@@ -72,7 +71,7 @@ class ShotTaskTypesResource(MethodView):
 
 class SceneTaskTypesResource(MethodView):
     """
-    Return tasks related to given scene for current user.
+    Return the task types of the given scene for the current user.
     """
 
     @swag_from(SPECS["SceneTaskTypesResource_get"])
@@ -275,7 +274,7 @@ class DoneResource(MethodView):
         return todos_service.get_done_tasks()
 
 
-class FiltersResource(MethodView, ArgsMixin):
+class FiltersResource(MethodView):
 
     @swag_from(SPECS["FiltersResource_get"])
     def get(self):
@@ -306,7 +305,7 @@ class FiltersResource(MethodView, ArgsMixin):
         )
 
 
-class FilterResource(MethodView, ArgsMixin):
+class FilterResource(MethodView):
 
     @swag_from(SPECS["FilterResource_put"])
     def put(self, filter_id):
@@ -317,6 +316,10 @@ class FilterResource(MethodView, ArgsMixin):
         data = body.model_dump(exclude_none=True)
         if "search_filter_group_id" in (body.model_fields_set or set()):
             data["search_filter_group_id"] = body.search_filter_group_id
+        if "department_id" in (body.model_fields_set or set()):
+            data["department_id"] = body.department_id
+        if "position" in (body.model_fields_set or set()):
+            data["position"] = body.position
         user_filter = search_filters_service.update_filter(filter_id, data)
         return user_filter, 200
 
@@ -329,7 +332,7 @@ class FilterResource(MethodView, ArgsMixin):
         return "", 204
 
 
-class FilterGroupsResource(MethodView, ArgsMixin):
+class FilterGroupsResource(MethodView):
 
     @swag_from(SPECS["FilterGroupsResource_get"])
     def get(self):
@@ -358,7 +361,7 @@ class FilterGroupsResource(MethodView, ArgsMixin):
         )
 
 
-class FilterGroupResource(MethodView, ArgsMixin):
+class FilterGroupResource(MethodView):
 
     @swag_from(SPECS["FilterGroupResource_get"])
     def get(self, filter_group_id):
@@ -374,6 +377,10 @@ class FilterGroupResource(MethodView, ArgsMixin):
         """
         body = validation.validate_request_body(UpdateSearchFilterGroupSchema)
         data = body.model_dump(exclude_none=True)
+        if "department_id" in (body.model_fields_set or set()):
+            data["department_id"] = body.department_id
+        if "position" in (body.model_fields_set or set()):
+            data["position"] = body.position
         user_filter = search_filters_service.update_filter_group(
             filter_group_id, data
         )
@@ -461,7 +468,7 @@ class NotificationsResource(MethodView, ArgsMixin):
         )
 
 
-class NotificationResource(MethodView, ArgsMixin):
+class NotificationResource(MethodView):
 
     @swag_from(SPECS["NotificationResource_get"])
     def get(self, notification_id):
@@ -507,8 +514,7 @@ class TaskSubscribeResource(MethodView):
         """
         Subscribe to task
         """
-        task = tasks_service.get_task(task_id)
-        permissions_service.check_project_access(task["project_id"])
+        permissions_service.check_task_access(task_id)
         return user_service.subscribe_to_task(task_id), 201
 
 
@@ -532,8 +538,7 @@ class TasksSubscribeResource(MethodView):
         """
         body = validation.validate_request_body(SubscribeTasksSchema)
         for task_id in body.task_ids:
-            task = tasks_service.get_task(task_id)
-            permissions_service.check_project_access(task["project_id"])
+            permissions_service.check_task_access(task_id)
         return [
             user_service.subscribe_to_task(task_id)
             for task_id in body.task_ids
@@ -593,8 +598,8 @@ class SequenceUnsubscribeResource(MethodView):
 
 class TimeSpentsResource(MethodView, ArgsMixin):
     """
-    Get all time spents for the current user.
-    Optionnaly can accept date range parameters.
+    Return all the time spents of the current user. It can also take date
+    range parameters.
     """
 
     @swag_from(SPECS["TimeSpentsResource_get"])

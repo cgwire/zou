@@ -3,7 +3,8 @@ from unittest.mock import patch
 
 from tests.base import ApiDBTestCase, ApiTestCase
 from zou import __version__
-from zou.app import app, config
+from zou.app import app, config, db
+from zou.app.models.project_status import ProjectStatus
 
 
 class VersionTestCase(ApiTestCase):
@@ -39,6 +40,15 @@ class VersionTestCase(ApiTestCase):
             subprocess.Popen = original_popen
 
         self.assertEqual(spawned, [])
+
+
+class StatusRouteDBTestCase(ApiDBTestCase):
+    def test_status_route_writes_nothing(self):
+        ProjectStatus.query.delete()
+        db.session.commit()
+        data = self.get("/status")
+        self.assertTrue(data["database-up"])
+        self.assertEqual(ProjectStatus.query.count(), 0)
 
 
 class StatsRouteTestCase(ApiDBTestCase):
@@ -81,3 +91,14 @@ class ConfigRouteTestCase(ApiDBTestCase):
             conf = self.get("config")
         self.assertEqual(conf["movie_highdef_bitrate"], 40)
         self.assertEqual(conf["movie_lowdef_bitrate"], 8)
+
+    def test_config_route_gives_the_expert_mode(self):
+        """
+        Kitsu unlocks the edits of the expert mode, such as the real dates
+        of the tasks, only on an instance that enables it.
+        """
+        with patch.object(config, "EXPERT_MODE_ENABLED", False):
+            self.assertIs(self.get("config")["expert_mode_enabled"], False)
+        with patch.object(config, "EXPERT_MODE_ENABLED", True):
+            conf = self.get("config")
+        self.assertIs(conf["expert_mode_enabled"], True)

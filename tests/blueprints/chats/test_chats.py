@@ -1,7 +1,8 @@
 import os
 
 from tests.base import ApiDBTestCase
-from zou.app.services import chats_service
+from zou.app.models.chat_message import ChatMessage
+from zou.app.services import chats_service, projects_service
 from zou.app.stores import file_store
 from zou.app.utils import thumbnail
 
@@ -93,3 +94,31 @@ class EventsRoutesTestCase(ApiDBTestCase):
             chats_service.get_chat_message,
             chat_message["id"],
         )
+
+    def test_post_chat_message_refuses_a_non_participant(self):
+        path = f"/data/entities/{self.asset.id}/chat/messages"
+        self.post(path, {"message": "Hello, World!"}, 400)
+        self.assertEqual(self.get(path), [])
+
+    def test_a_message_is_reached_through_its_own_chat_only(self):
+        chat_message = self.generate_fixture_chat_message()
+        other_asset = self.generate_fixture_asset(name="Other")
+        path = (
+            f"/data/entities/{other_asset.id}/chat/messages"
+            f"/{chat_message['id']}"
+        )
+        self.get(path, 403)
+        self.delete(path, 403)
+        self.assertIsNotNone(ChatMessage.get(chat_message["id"]))
+
+    def test_delete_chat_message_of_someone_else_is_refused(self):
+        chat_message = self.generate_fixture_chat_message()
+        artist = self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(self.project.id, artist["id"])
+        self.log_in_cg_artist()
+        self.delete(
+            f"/data/entities/{self.asset.id}/chat/messages"
+            f"/{chat_message['id']}",
+            403,
+        )
+        self.assertIsNotNone(ChatMessage.get(chat_message["id"]))

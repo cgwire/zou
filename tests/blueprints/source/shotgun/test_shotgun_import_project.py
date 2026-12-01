@@ -1,5 +1,6 @@
 from tests.blueprints.source.shotgun.base import ShotgunTestCase
 from zou.app.config import DEFAULT_FILE_TREE
+from zou.app.models.project import Project
 from zou.app.models.project_status import ProjectStatus
 from zou.app.services import file_tree_service
 
@@ -32,6 +33,28 @@ class ImportShotgunProjectTestCase(ShotgunTestCase):
 
         self.projects = self.get("data/projects")
         self.assertEqual(len(self.projects), 2)
+
+    def test_remove_project(self):
+        self.load_fixture("projects")
+        project_id = Project.get_by(shotgun_id=2).id
+        result = self.post("/import/shotgun/remove/project", {"id": 2}, 200)
+        self.assertTrue(result["success"])
+        self.assertIsNone(Project.get(project_id))
+        self.assertIsNotNone(Project.get_by(shotgun_id=1))
+
+    def test_remove_project_with_assets(self):
+        """
+        The removal does not delete a project that holds assets: it keeps
+        the project and its assets, and reports the failure.
+        """
+        self.load_fixture("projects")
+        self.load_fixture("assets")
+        self.spare_fixtures_from_rollbacks()
+        project_id = Project.get_by(shotgun_id=1).id
+        result = self.post("/import/shotgun/remove/project", {"id": 1}, 200)
+        self.assertFalse(result["success"])
+        self.assertIsNotNone(Project.get(project_id))
+        self.assertEqual(len(self.get("data/assets/all")), 2)
 
     def test_import_project(self):
         sg_project = {

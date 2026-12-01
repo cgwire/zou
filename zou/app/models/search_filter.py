@@ -8,20 +8,23 @@ from zou.app.models.serializer import SerializerMixin
 
 class SearchFilter(db.Model, BaseMixin, SerializerMixin):
     """
-    Filters allow to store quick search on a list: asset list, shot list,
-    sequence list, todo-list...
+    A filter stores a quick search on a list: the asset list, the shot list,
+    the sequence list, the todo list...
     """
 
     list_type = db.Column(db.String(80), nullable=False, index=True)
     entity_type = db.Column(db.String(80))
     name = db.Column(db.String(200), nullable=False, default="")
-    search_query = db.Column(db.String(500), nullable=False, default="")
+    search_query = db.Column(db.String(5000), nullable=False, default="")
     is_shared = db.Column(
         db.Boolean,
         server_default=expression.false(),
         default=False,
         nullable=False,
     )
+    # The rank of the row among the rows that its owner ordered. A row with
+    # no position comes after them.
+    position = db.Column(db.Integer(), nullable=True)
 
     department_id = db.Column(
         UUIDType(binary=False),

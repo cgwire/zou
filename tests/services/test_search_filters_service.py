@@ -58,8 +58,7 @@ class SearchFilterTestCase(SavedSearchTestCase):
     """
     The saved searches of the side panel. A filter belongs to one person
     unless a manager of the production shares it with the team, and the
-    listing is memoized per person, so who may see what and when the cache
-    is dropped are the same question.
+    listing is memoized per person, so any change drops it for everyone.
     """
 
     def test_get_filters_groups_by_list_type_and_production(self):
@@ -203,6 +202,29 @@ class SearchFilterTestCase(SavedSearchTestCase):
 
         self.assertEqual(updated["name"], "renamed")
 
+    def test_an_update_keeps_a_filter_or_a_group_in_its_project(self):
+        """
+        The routes drop project_id from the body: a caller of the service
+        gets the same answer.
+        """
+        # The fixture moves self.project_id onto the new project.
+        project_id = self.project_id
+        other_project_id = str(self.generate_fixture_project("Other").id)
+        self.assertNotEqual(project_id, other_project_id)
+        with self.as_user():
+            search_filter = self.a_filter(project_id=project_id)
+            group = self.a_group(project_id=project_id)
+
+            search_filter = search_filters_service.update_filter(
+                search_filter["id"], {"project_id": other_project_id}
+            )
+            group = search_filters_service.update_filter_group(
+                group["id"], {"project_id": other_project_id}
+            )
+
+        self.assertEqual(search_filter["project_id"], project_id)
+        self.assertEqual(group["project_id"], project_id)
+
     def test_update_filter_cannot_share_without_manager_access(self):
         with self.as_user(self.user_cg_artist):
             search_filter = self.a_filter()
@@ -339,8 +361,7 @@ class SearchFilterGroupTestCase(SavedSearchTestCase):
             group = self.a_group()
 
             shared = search_filters_service.update_filter_group(
-                group["id"],
-                {"is_shared": True, "project_id": self.project_id},
+                group["id"], {"is_shared": True}
             )
         self.assertFalse(shared["is_shared"])
 
@@ -353,8 +374,7 @@ class SearchFilterGroupTestCase(SavedSearchTestCase):
             )
 
             search_filters_service.update_filter_group(
-                group["id"],
-                {"is_shared": True, "project_id": self.project_id},
+                group["id"], {"is_shared": True}
             )
         self.assertEqual(self.sharings(group, search_filter), (True, True))
 
@@ -419,3 +439,15 @@ class SearchFilterGroupTestCase(SavedSearchTestCase):
         cascade_deletion_service.remove_person(self.user_manager["id"])
 
         self.assertEqual(self.filters_of(self.user), {})
+
+    def test_removing_the_owner_of_a_group_drops_it_everywhere(self):
+        with self.as_user(self.user_manager):
+            self.a_group(is_shared=True)
+        # Warm the admin's listing before the removal.
+        with self.as_user():
+            self.assertIn("shot", search_filters_service.get_filter_groups())
+
+        cascade_deletion_service.remove_person(self.user_manager["id"])
+
+        with self.as_user():
+            self.assertEqual(search_filters_service.get_filter_groups(), {})

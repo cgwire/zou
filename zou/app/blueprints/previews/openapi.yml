@@ -6,8 +6,10 @@ AddTaskBatchCommentResource_post:
     also send a JSON body with a comments list. Each comment sets the status
     of its task. To attach files to the comment at index i, name the form
     fields attachment_file-i for attachments and preview_file-i for previews.
-    Only a manager can set person_id and created_at. You must be able to do
-    actions on each task.
+    A picture that cannot be read, an empty or incomplete movie, or a file
+    whose format is not valid is left out of its comment. Only a manager
+    can set person_id and created_at. You must be able to do actions on
+    each task.
   tags:
     - Comments
   parameters:
@@ -67,9 +69,11 @@ AddTasksBatchCommentResource_post:
     task_status_id and text, and optional checklist, links, person_id and
     created_at. You can also send a JSON body with a comments list. Each
     comment sets the status of its task. To attach files to the comment at
-    index i, name the form fields attachment_file-i and preview_file-i. Only
-    a manager can set person_id and created_at. You must be able to do
-    actions on each task.
+    index i, name the form fields attachment_file-i and preview_file-i. A
+    picture that cannot be read, an empty or incomplete movie, or a file
+    whose format is not valid is left out of its comment. Only a manager
+    can set person_id and created_at. You must be able to do actions on
+    each task.
   tags:
     - Comments
   requestBody:
@@ -336,8 +340,10 @@ CreatePreviewFilePictureResource_post:
     form. For a picture, the route makes a square thumbnail, a rectangle
     thumbnail and a preview picture. For a movie, the route normalizes the
     movie and makes the thumbnails. Use normalize=false to keep the movie as
-    it is. You cannot upload a file again for a preview that already has a
-    file. You must be able to do actions on the task. A client of the project
+    it is. If a picture cannot be read, a movie upload is empty or
+    incomplete, or the format is not valid, the route deletes the preview.
+    You cannot upload a file again for a preview that already has a file.
+    You must be able to do actions on the task. A client of the project
     cannot use this route.
   tags:
     - Previews
@@ -386,8 +392,9 @@ CreatePreviewFilePictureResource_post:
                 description: File size in bytes
                 example: 1024000
     400:
-      description: The file is missing, its format is not valid, or the
-        preview already has a file
+      description: The file is missing, a picture cannot be read, a movie
+        upload is empty, the format is not valid, or the preview already
+        has a file
     403:
       description: You cannot do actions on this task
     404:
@@ -1120,6 +1127,71 @@ UpdateAnnotationsResource_put:
       description: additions, updates or deletions is not a list
     403:
       description: You cannot change the annotations of this preview
+    404:
+      description: The preview file does not exist
+
+UpdatePreviewTrimResource_put:
+  summary: Set the in/out handles of a preview
+  description: Set the in/out frames of a preview. The extra previews of a
+    revision have their own timeline and keep their own trim, the main
+    preview uses the handle_in and handle_out of the shot data. Only the
+    sent keys change, null clears a handle. Managers and supervisors
+    without departments can use this route, like for the trim of a shot.
+  tags:
+    - Previews
+  parameters:
+    - in: path
+      name: preview_file_id
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Unique identifier of the preview file
+      example: a24a6ea4-ce75-4665-a070-57453082c250
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          properties:
+            handle_in:
+              type: integer
+              minimum: 0
+              nullable: true
+              description: First frame of the trim, null to clear it
+              example: 12
+            handle_out:
+              type: integer
+              minimum: 0
+              nullable: true
+              description: Last frame of the trim, null to clear it
+              example: 48
+  responses:
+    200:
+      description: The trim of the preview
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+                description: Preview file unique identifier
+                example: a24a6ea4-ce75-4665-a070-57453082c250
+              handle_in:
+                type: integer
+                nullable: true
+                example: 12
+              handle_out:
+                type: integer
+                nullable: true
+                example: 48
+    400:
+      description: A handle is negative or is not an integer
+    403:
+      description: You cannot edit the trim of this shot
     404:
       description: The preview file does not exist
 

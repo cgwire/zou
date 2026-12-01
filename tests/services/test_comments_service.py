@@ -3,6 +3,10 @@ import tempfile
 from unittest import mock
 from unittest.mock import patch
 
+from tests.blueprints.comments.base import (
+    ClientCommentTestCase,
+    CommentTestCase,
+)
 from tests.services.cases import (
     CommentsTestCase,
     PreviewFileTestCase,
@@ -13,16 +17,19 @@ from zou.app.models.comment import Comment
 from zou.app.models.news import News
 from zou.app.models.notification import Notification
 from zou.app.models.person import Person
+from zou.app.models.preview_file import PreviewFile
 from zou.app.services import (
     attachment_files_service,
     comments_service,
     concepts_service,
     entities_service,
     exception,
+    files_service,
     news_service,
     persons_service,
     preview_file_states_service as states_service,
     preview_files_service,
+    projects_service,
     tasks_service,
 )
 from zou.app.stores import file_store, redis_lock
@@ -87,12 +94,6 @@ class NewCommentTestCase(CommentsTestCase):
         )
 
     def test_the_files_a_comment_is_posted_with_land_on_it(self):
-        """
-        Two of the same name are kept as they are: attachment_file has no
-        unique constraint, so the IntegrityError branch that would add a
-        random suffix never fires. chats_service randomizes up front rather
-        than relying on it.
-        """
         comment = self.comment(
             "with a file",
             files={
@@ -334,6 +335,21 @@ class StatusChangeTestCase(CommentsTestCase):
             self.task_status.serialize(), self.task.serialize()
         )
 
+    def test_a_task_already_on_the_retake_status_is_not_capped(self):
+        """
+        A comment that leaves a task on its retake status adds no retake:
+        a task at its cap can still get one.
+        """
+        self.project.update({"max_retakes": 1})
+        retake_status = self.generate_fixture_task_status_retake().serialize()
+        self.task.update(
+            {"retake_count": 1, "task_status_id": retake_status["id"]}
+        )
+
+        comments_service._check_retake_capping(
+            retake_status, self.task.serialize()
+        )
+
 
 class CreateCommentTestCase(CommentsTestCase):
     """
@@ -527,19 +543,19 @@ class MentionTestCase(CommentsTestCase):
     def test_a_department_is_mentioned_by_name(self):
         self.assertEqual(
             comments_service.get_comment_department_mentions(
-                self.project_id, "nothing to mention"
+                "nothing to mention"
             ),
             [],
         )
         self.assertEqual(
             comments_service.get_comment_department_mentions(
-                self.project_id, "mention @Animation"
+                "mention @Animation"
             ),
             [self.department_animation],
         )
         self.assertEqual(
             comments_service.get_comment_department_mention_ids(
-                self.project_id, "mention @Animation"
+                "mention @Animation"
             ),
             [str(self.department_animation.id)],
         )
@@ -814,6 +830,57 @@ class ReplyTestCase(CommentsTestCase):
             Notification.query.filter_by(reply_id=reply["id"]).count(), 0
         )
 
+    def test_a_reply_starts_the_thread_of_a_comment_without_one(self):
+        # An imported comment can carry no reply list at all.
+        comment = self.comment()
+        Comment.get(comment["id"]).update({"replies": None})
+
+        comments_service.reply_comment(
+            comment["id"], "the reply", person_id=self.user["id"]
+        )
+
+        self.assertEqual(
+            [
+                reply["text"]
+                for reply in comments_service.get_comment(comment["id"])[
+                    "replies"
+                ]
+            ],
+            ["the reply"],
+        )
+
+    def test_the_files_of_a_reply_are_tied_to_it(self):
+        comment = self.comment()
+
+        reply = comments_service.reply_comment(
+            comment["id"],
+            "the reply",
+            person_id=self.user["id"],
+            files={"file": self.uploaded_file("notes.txt")},
+        )
+
+        (attachment,) = AttachmentFile.get_all_by(comment_id=comment["id"])
+        self.assertEqual(str(attachment.reply_id), reply["id"])
+        self.assertEqual(
+            [
+                (attached["id"], attached["reply_id"])
+                for attached in reply["attachment_files"]
+            ],
+            [(str(attachment.id), reply["id"])],
+        )
+
+    def test_a_reply_deleted_from_a_comment_without_one_leaves_it_empty(
+        self,
+    ):
+        comment = self.comment()
+        Comment.get(comment["id"]).update({"replies": None})
+
+        result = comments_service.delete_reply(
+            comment["id"], str(fields.gen_uuid())
+        )
+
+        self.assertEqual(result["replies"], [])
+
 
 class AcknowledgeTestCase(CommentsTestCase):
     """
@@ -1005,6 +1072,25 @@ class MoveCommentTestCase(CommentsTestCase):
             str(self.target_task.id),
         )
 
+    def test_a_comment_moved_on_a_concept_stays_out_of_the_news_stream(self):
+        concept = concepts_service.create_concept(self.project_id, "a concept")
+        concept_task = self.generate_fixture_task(
+            name="concept task", entity_id=concept["id"]
+        )
+        target_task = self.generate_fixture_task(
+            name="concept target", entity_id=concept["id"]
+        )
+        comment = self.comment("wrong task", task_id=concept_task.id)
+
+        moved = comments_service.move_comment_to_task(
+            comment["id"], str(target_task.id)
+        )
+
+        self.assertEqual(moved["object_id"], str(target_task.id))
+        self.assertEqual(
+            News.query.filter_by(comment_id=comment["id"]).count(), 0
+        )
+
 
 class PreviewFileServiceTestCase(PreviewFileTestCase):
     def _write_temp_movie(self, size=1024):
@@ -1077,6 +1163,59 @@ class PreviewFileServiceTestCase(PreviewFileTestCase):
                 for entry in single_news["data"][0]["preview_files"]
             ],
             ["ready"],
+        )
+
+    def store(self, get_local_path, prefix, preview_file_id):
+        file_path = get_local_path(prefix, preview_file_id)
+        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+        with open(file_path, "wb") as stored_file:
+            stored_file.write(b"\x00" * 512)
+
+    def an_original_and_a_target(self, extension):
+        original = self.generate_fixture_preview_file(name="original")
+        original.update({"extension": extension})
+        target = self.generate_fixture_preview_file(name="target")
+        return str(original.id), str(target.id)
+
+    def test_copying_a_picture_preview_copies_its_pictures_only(self):
+        """
+        A picture has no movie and no tiles: what the storage holds under
+        these prefixes for the same id stays behind.
+        """
+        original_id, target_id = self.an_original_and_a_target("png")
+        self.store(file_store.get_local_picture_path, "original", original_id)
+        self.store(file_store.get_local_picture_path, "tiles", original_id)
+        self.store(file_store.get_local_movie_path, "source", original_id)
+
+        comments_service.copy_preview_file_in_another_one(
+            original_id, target_id
+        )
+
+        self.assertEqual(
+            list(states_service.get_file_states(target_id)),
+            ["pictures/original"],
+        )
+        self.assertNotIn(
+            files_service.MOVIE_PREFIXES_KEY,
+            PreviewFile.get(target_id).data or {},
+        )
+
+    def test_copying_a_document_preview_copies_its_file(self):
+        original_id, target_id = self.an_original_and_a_target("pdf")
+        self.store(file_store.get_local_file_path, "previews", original_id)
+
+        comments_service.copy_preview_file_in_another_one(
+            original_id, target_id
+        )
+
+        self.assertTrue(
+            os.path.exists(
+                file_store.get_local_file_path("previews", target_id)
+            )
+        )
+        self.assertEqual(
+            list(states_service.get_file_states(target_id)),
+            ["files/previews"],
         )
 
 
@@ -1180,13 +1319,79 @@ class CommentReaderTestCase(TaskTestCase):
             3,
         )
 
+        self.assertEqual(len(self.client_comments(self.user_client)), 1)
+
+    def client_comments(self, client):
         with mock.patch.object(
-            persons_service, "get_current_user", return_value=self.user_client
+            persons_service, "get_current_user", return_value=client
         ):
-            comments = comments_service.get_comments(
-                self.task_id, is_client=True
-            )
-        self.assertEqual(len(comments), 1)
+            return comments_service.get_comments(self.task_id, is_client=True)
+
+    def test_a_studio_comment_with_previews_reaches_a_client_blank(self):
+        """
+        A client sees the previews of a studio comment, not what the studio
+        wrote around them.
+        """
+        self.generate_fixture_user_client()
+        comment_id = self.generate_fixture_comment()["id"]
+        comments_service.add_preview_file_to_comment(
+            comment_id, self.person_id, self.task_id
+        )
+
+        comments = self.client_comments(self.user_client)
+
+        self.assertEqual([comment["id"] for comment in comments], [comment_id])
+        self.assertEqual(comments[0]["text"], "")
+        self.assertEqual(len(comments[0]["previews"]), 1)
+
+    def test_an_isolated_client_reads_only_their_own_comments(self):
+        self.generate_fixture_user_client()
+        other_client = Person.create(
+            first_name="Jane",
+            last_name="Client",
+            role="client",
+            email="jane.client@example.com",
+        ).serialize()
+        own_id = self.generate_fixture_comment(person=self.user_client)["id"]
+        other_id = self.generate_fixture_comment(person=other_client)["id"]
+        self.assertEqual(
+            {
+                comment["id"]
+                for comment in self.client_comments(self.user_client)
+            },
+            {own_id, other_id},
+        )
+
+        projects_service.update_project(
+            self.project_id, {"is_clients_isolated": True}
+        )
+
+        self.assertEqual(
+            [
+                comment["id"]
+                for comment in self.client_comments(self.user_client)
+            ],
+            [own_id],
+        )
+
+    def test_a_rejected_preview_is_kept_from_a_client(self):
+        self.generate_fixture_user_client()
+        comment_id = self.generate_fixture_comment()["id"]
+        Comment.get(comment_id).update({"for_client": True})
+        preview_file = comments_service.add_preview_file_to_comment(
+            comment_id, self.person_id, self.task_id
+        )
+        PreviewFile.get(preview_file["id"]).update(
+            {"validation_status": "rejected"}
+        )
+
+        studio_comments = comments_service.get_comments(
+            self.task_id, is_manager=True
+        )
+        self.assertEqual(len(studio_comments[0]["previews"]), 1)
+        client_comments = self.client_comments(self.user_client)
+        self.assertEqual([c["id"] for c in client_comments], [comment_id])
+        self.assertEqual(client_comments[0]["previews"], [])
 
     def test_project_comments_cost_the_same_whatever_their_number(self):
         """
@@ -1290,4 +1495,204 @@ class CommentReaderTestCase(TaskTestCase):
         self.assertEqual(
             [(event["person_id"], event["for_client"]) for event in updates],
             [(self.user["id"], True)],
+        )
+
+    def test_a_malformed_comment_id_is_not_found(self):
+        self.assertRaises(
+            exception.CommentNotFoundException,
+            comments_service.get_comment_raw,
+            "not-a-uuid",
+        )
+
+
+class ClientCommentReadTestCase(ClientCommentTestCase):
+    """
+    What get_comments gives a client of a comment: its author, its editor
+    and the authors of its replies.
+    """
+
+    def test_comments_list_embeds_author_full_name(self):
+        comments = comments_service.get_comments(str(self.task.id))
+        self.assertEqual(comments[0]["person"]["full_name"], "John Did")
+        self.assertEqual(comments[0]["person"]["role"], "admin")
+
+    def test_reply_author_shown_to_client(self):
+        """
+        A studio replier is named to the client, like the comment author.
+        """
+        self.put_the_client_in_the_team()
+        comment = self.comment_for_client()
+        comments_service.reply_comment(
+            comment["id"], "Studio reply", person_id=str(self.user["id"])
+        )
+
+        self.log_in_client()
+        comments = comments_service.get_comments(
+            str(self.task.id), is_client=True
+        )
+        target = next(c for c in comments if c["id"] == comment["id"])
+        replier = target["replies"][0]["person"]
+        self.assertEqual(replier["id"], str(self.user["id"]))
+        self.assertEqual(replier["full_name"], "John Did")
+
+    def test_comment_author_shown_to_client_in_list(self):
+        """
+        The comment list embeds a studio author for a client too.
+        """
+        self.put_the_client_in_the_team()
+        comment = self.comment_for_client()
+
+        self.log_in_client()
+        comments = comments_service.get_comments(
+            str(self.task.id), is_client=True
+        )
+        target = next(c for c in comments if c["id"] == comment["id"])
+        self.assertTrue(target["for_client"])
+        self.assertEqual(target["text"], "Visible to client")
+        self.assertEqual(target["person"]["id"], str(self.user["id"]))
+        self.assertEqual(target["person"]["full_name"], "John Did")
+
+    def test_client_author_embedded_for_client_in_list(self):
+        """
+        A client's own comment must keep its embedded author so it renders
+        with a name and avatar.
+        """
+        client_id = str(self.put_the_client_in_the_team().id)
+
+        self.log_in_client()
+        comment = self.post(
+            f"/actions/tasks/{self.task.id}/comment",
+            {
+                "task_status_id": str(self.task_status.id),
+                "comment": "Client question",
+            },
+        )
+        comments = comments_service.get_comments(
+            str(self.task.id), is_client=True
+        )
+        target = next(c for c in comments if c["id"] == comment["id"])
+        self.assertEqual(target["person"]["id"], client_id)
+        self.assertEqual(target["person"]["role"], "client")
+
+    def test_editor_shown_to_client_in_list(self):
+        """
+        A studio editor stays in the comment list of a client, like the
+        author.
+        """
+        self.put_the_client_in_the_team()
+        comment = self.comment_for_client()
+        comment_model = Comment.get(comment["id"])
+        comment_model.editor_id = self.person.id
+        comment_model.save()
+
+        self.log_in_client()
+        comments = comments_service.get_comments(
+            str(self.task.id), is_client=True
+        )
+        target = next(c for c in comments if c["id"] == comment["id"])
+        self.assertEqual(target["editor"]["id"], str(self.person.id))
+        self.assertEqual(target["editor_id"], str(self.person.id))
+
+    def test_client_editor_kept_in_list(self):
+        """
+        A client editor stays visible, mirroring the author behavior.
+        """
+        client_id = str(self.put_the_client_in_the_team().id)
+        comment = self.comment_for_client()
+        comment_model = Comment.get(comment["id"])
+        comment_model.editor_id = client_id
+        comment_model.save()
+
+        self.log_in_client()
+        comments = comments_service.get_comments(
+            str(self.task.id), is_client=True
+        )
+        target = next(c for c in comments if c["id"] == comment["id"])
+        self.assertEqual(target["editor"]["id"], client_id)
+        self.assertEqual(target["editor"]["role"], "client")
+
+    def test_comment_without_for_client_hidden_from_client(self):
+        """
+        A manager-authored comment without for_client stays hidden from
+        clients (default behavior preserved).
+        """
+        self.put_the_client_in_the_team()
+        self.post(
+            f"/actions/tasks/{self.task.id}/comment",
+            {
+                "task_status_id": str(self.task_status.id),
+                "comment": "Internal only",
+            },
+        )
+
+        self.log_in_client()
+        comments = comments_service.get_comments(
+            str(self.task.id), is_client=True
+        )
+        texts = [c["text"] for c in comments]
+        self.assertNotIn("Internal only", texts)
+
+
+class MoveCommentFollowersTestCase(CommentTestCase):
+    """
+    The notifications and the task statuses that follow a moved comment.
+    """
+
+    def test_move_comment_rebuilds_notifications(self):
+        self.generate_fixture_user_manager()
+        self.generate_fixture_user_cg_artist()
+        cg_person = Person.get(self.user_cg_artist["id"])
+        self.project.team = [
+            cg_person,
+            self.person,
+            Person.get(self.user["id"]),
+        ]
+        self.project.save()
+        sibling = self.make_sibling_task()
+        sibling.assignees = [cg_person]
+        sibling.save()
+
+        Notification.delete_all_by(comment_id=self.comment["id"])
+        Notification.create(
+            person_id=self.person.id,
+            author_id=self.user["id"],
+            comment_id=self.comment["id"],
+            task_id=self.task.id,
+            type="comment",
+        )
+        self.post(
+            f"/actions/tasks/{self.task.id}"
+            f"/comments/{self.comment['id']}/move",
+            {"target_task_id": str(sibling.id)},
+            200,
+        )
+        notifications = Notification.get_all_by(comment_id=self.comment["id"])
+        recipient_ids = {str(n.person_id) for n in notifications}
+        task_ids = {str(n.task_id) for n in notifications}
+        self.assertIn(self.user_cg_artist["id"], recipient_ids)
+        self.assertEqual(task_ids, {str(sibling.id)})
+
+    def test_move_comment_resets_task_status_on_both_tasks(self):
+        self.generate_fixture_task_status_wip()
+        sibling = self.make_sibling_task()
+        source_initial_status = self.task.task_status_id
+        wip_comment = comments_service.new_comment(
+            self.task.id,
+            self.task_status_wip.id,
+            self.user["id"],
+            "wip note posted on the wrong task",
+        )
+        self.post(
+            f"/actions/tasks/{self.task.id}"
+            f"/comments/{wip_comment['id']}/move",
+            {"target_task_id": str(sibling.id)},
+            200,
+        )
+        source_after = tasks_service.get_task(str(self.task.id))
+        target_after = tasks_service.get_task(str(sibling.id))
+        self.assertEqual(
+            source_after["task_status_id"], str(source_initial_status)
+        )
+        self.assertEqual(
+            target_after["task_status_id"], str(self.task_status_wip.id)
         )

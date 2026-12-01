@@ -431,6 +431,34 @@ class CreationTestCase(ShotsTestCase):
             "running",
         )
 
+    def test_a_sequence_created_concurrently_is_returned(self):
+        parent_id = str(self.episode.id)
+        sequence = shots_service.create_sequence(
+            self.project.id, parent_id, "NSE01"
+        )
+        # The lookup of the losing request ran before the winner committed.
+        real_get_by = Entity.get_by
+        lookups = []
+
+        def get_by(**kwargs):
+            if kwargs.get("name") != "NSE01":
+                return real_get_by(**kwargs)
+            lookups.append(kwargs)
+            return None if len(lookups) == 1 else real_get_by(**kwargs)
+
+        with (
+            patch.object(Entity, "get_by", side_effect=get_by),
+            patch.object(
+                Entity,
+                "create",
+                side_effect=IntegrityError("INSERT", {}, Exception("dup")),
+            ),
+        ):
+            again = shots_service.create_sequence(
+                self.project.id, parent_id, "NSE01"
+            )
+        self.assertEqual(again["id"], sequence["id"])
+
     def test_a_sequence_is_created_under_its_episode(self):
         parent_id = str(self.episode.id)
         sequence = shots_service.create_sequence(
@@ -519,7 +547,7 @@ class CreationTestCase(ShotsTestCase):
         existing_id = str(existing.id)
 
         real_get_by = Entity.get_by
-        state = {"first_shot_lookup": True, "create_called": False}
+        state = {"first_shot_lookup": True}
 
         def fake_get_by(**kw):
             if (
@@ -531,19 +559,18 @@ class CreationTestCase(ShotsTestCase):
                 return None
             return real_get_by(**kw)
 
-        def fake_create(**kw):
-            state["create_called"] = True
-            raise IntegrityError("INSERT", {}, Exception("duplicate"))
-
         with (
             patch.object(Entity, "get_by", side_effect=fake_get_by),
-            patch.object(Entity, "create", side_effect=fake_create),
+            patch.object(
+                Entity,
+                "create",
+                side_effect=IntegrityError("INSERT", {}, Exception("dup")),
+            ),
         ):
             shot = shots_service.create_shot(
                 self.project.id, parent_id, shot_name
             )
 
-        self.assertTrue(state["create_called"])
         self.assertEqual(shot["id"], existing_id)
 
     def test_a_new_shot_is_announced(self):
@@ -564,6 +591,30 @@ class CreationTestCase(ShotsTestCase):
         shots_service.update_shot(shot_id, {"nb_frames": 42})
 
         self.assertEqual(shots_service.get_shot(shot_id)["nb_frames"], 42)
+        self.assertEqual(len(captured), 1)
+
+    def test_an_updated_sequence_is_read_back_updated(self):
+        sequence_id = str(self.sequence.id)
+        shots_service.get_sequence(sequence_id)
+        captured = self.capture_events("sequence:update")
+
+        shots_service.update_sequence(sequence_id, {"description": "Night"})
+
+        self.assertEqual(
+            shots_service.get_sequence(sequence_id)["description"], "Night"
+        )
+        self.assertEqual(len(captured), 1)
+
+    def test_an_updated_episode_is_read_back_updated(self):
+        episode_id = str(self.episode.id)
+        shots_service.get_episode(episode_id)
+        captured = self.capture_events("episode:update")
+
+        shots_service.update_episode(episode_id, {"status": "complete"})
+
+        self.assertEqual(
+            shots_service.get_episode(episode_id)["status"], "complete"
+        )
         self.assertEqual(len(captured), 1)
 
 

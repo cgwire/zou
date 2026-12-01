@@ -7,7 +7,7 @@ from zou.app.models.serializer import SerializerMixin
 
 class News(db.Model, BaseMixin, SerializerMixin):
     """
-    A news is created each time a comment is posted.
+    Zou creates a news entry each time a person posts a comment.
     """
 
     change = db.Column(db.Boolean, nullable=False, default=False)
@@ -35,6 +35,8 @@ class News(db.Model, BaseMixin, SerializerMixin):
         nullable=True,
         index=True,
     )
+
+    __table_args__ = (db.Index("ix_news_created_at_id", "created_at", "id"),)
 
     @classmethod
     def create_from_import(cls, data):

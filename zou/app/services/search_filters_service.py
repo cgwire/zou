@@ -20,9 +20,9 @@ from zou.app.utils import cache, permissions
 
 def get_filters():
     """
-    Retrieve search filters used by current user. It groups them by
-    list type and project_id. If the filter is not related to a project,
-    the project_id is all.
+    Return the search filters of the current user, grouped by list type and
+    project_id. If a filter is not related to a project, its project_id is
+    all.
     """
     current_user = persons_service.get_current_user()
     return get_user_filters(current_user["id"])
@@ -31,20 +31,21 @@ def get_filters():
 @cache.memoize_function(120)
 def get_user_filters(current_user_id):
     """
-    Retrieve search filters used for given user. It groups them by
-    list type and project_id. If the filter is not related to a project,
-    the project_id is all.
+    Return the search filters of the given user, grouped by list type and
+    project_id. If a filter is not related to a project, its project_id is
+    all.
 
-    Memoized on current_user_id alone, so it must only ever be called with
-    the id of the current user: the body reads get_current_user() and
-    has_manager_permissions(), which answer for the caller, not for the id.
+    Call this function only with the id of the current user. The cache keys
+    on current_user_id alone, but get_current_user() and
+    has_manager_permissions() give the values of the caller, not of the id.
 
-    has_manager_permissions() also reads the per project role when a project
-    access check has resolved one earlier in the request. The only route
-    reaching this resolves none, so it answers with the global role and the
-    result stays stable per user. Adding a project scoped variant would
-    break that: the first caller's answer would be served to the others for
-    the whole TTL. Pass the scoping in as an argument if that day comes.
+    If a project access check found a per project role before in the
+    request, has_manager_permissions() reads that role. The only route that
+    calls this function finds no project role. Thus, the global role
+    applies and the result stays the same for each user. Do not add a
+    project scoped variant: the cache would give the result of the first
+    caller to the other callers for the full TTL. If you need a project
+    scope, give it as an argument.
     """
     result = {}
 
@@ -80,8 +81,11 @@ def get_user_filters(current_user_id):
             department_id is not None
             and str(department_id) in current_user["departments"]
         )
+        # The department tells which other users see a row. The owner always
+        # sees it, whatever the department.
+        is_own = str(search_filter.person_id) == str(current_user_id)
 
-        if department_id is None or is_manager or is_in_departments:
+        if is_own or department_id is None or is_manager or is_in_departments:
             if search_filter.list_type not in result:
                 result[search_filter.list_type] = {}
             subresult = result[search_filter.list_type]
@@ -110,7 +114,7 @@ def create_filter(
     department_id=None,
 ):
     """
-    Add a new search filter to the database.
+    Add a search filter to the database.
     """
     current_user = persons_service.get_current_user()
     _check_project_and_department_exist(project_id, department_id)
@@ -123,10 +127,13 @@ def create_filter(
         )
         if search_filter_group is None:
             raise SearchFilterGroupNotFoundException
+        _check_group_is_in_project(search_filter_group, project_id)
         if is_shared != search_filter_group.is_shared:
             raise WrongParameterException(
                 "A search filter should have the same value for is_shared than its search filter group."
             )
+        if department_id is None:
+            department_id = search_filter_group.department_id
 
     _check_name_is_free(
         SearchFilter,
@@ -149,15 +156,13 @@ def create_filter(
         search_filter_group_id=search_filter_group_id,
         department_id=department_id,
     )
-    _clear_cache_after_sharing_change(
-        clear_filter_cache, search_filter.is_shared, current_user["id"]
-    )
+    clear_filter_cache()
     return search_filter.serialize()
 
 
 def update_filter(search_filter_id, data):
     """
-    Update given filter from database.
+    Update the given filter in the database.
     """
     current_user = persons_service.get_current_user()
     search_filter = _get_own_or_as_admin(
@@ -166,11 +171,8 @@ def update_filter(search_filter_id, data):
     if search_filter is None:
         raise SearchFilterNotFoundException
 
-    _check_project_and_department_exist(
-        data.get("project_id"), data.get("department_id")
-    )
-    _deny_sharing_without_manager_access(data, search_filter)
-
+    data.pop("project_id", None)
+    search_filter_group = None
     if (
         search_filter_group_id := data.get(
             "search_filter_group_id", search_filter.search_filter_group_id
@@ -181,6 +183,29 @@ def update_filter(search_filter_id, data):
         )
         if search_filter_group is None:
             raise SearchFilterGroupNotFoundException
+        # A row that keeps its group passes the check. Thus, the rows saved
+        # before this rule stay editable.
+        if str(search_filter_group_id) != str(
+            search_filter.search_filter_group_id
+        ):
+            _check_group_is_in_project(
+                search_filter_group, search_filter.project_id
+            )
+            # Kitsu sends the old department again with the new group. Thus, an
+            # unchanged department means the department of the group. If the
+            # group has no department, or if the user selected a department in
+            # the same save, do not change the body.
+            if search_filter_group.department_id is not None and str(
+                data.get("department_id", search_filter.department_id)
+            ) == str(search_filter.department_id):
+                data["department_id"] = search_filter_group.department_id
+
+    _check_project_and_department_exist(
+        department_id=data.get("department_id")
+    )
+    _deny_sharing_without_manager_access(data, search_filter)
+
+    if search_filter_group is not None:
         if (
             data.get("is_shared", search_filter.is_shared)
             != search_filter_group.is_shared
@@ -194,15 +219,13 @@ def update_filter(search_filter_id, data):
     )
 
     search_filter.update(data)
-    _clear_cache_after_sharing_change(
-        clear_filter_cache, search_filter.is_shared, current_user["id"]
-    )
+    clear_filter_cache()
     return search_filter.serialize()
 
 
 def remove_filter(search_filter_id):
     """
-    Remove given filter from database.
+    Remove the given filter from the database.
     """
     current_user = persons_service.get_current_user()
     search_filter = _get_own_or_as_admin(
@@ -211,24 +234,22 @@ def remove_filter(search_filter_id):
     if search_filter is None:
         raise SearchFilterNotFoundException
     search_filter.delete()
-    _clear_cache_after_sharing_change(
-        clear_filter_cache, search_filter.is_shared, current_user["id"]
-    )
+    clear_filter_cache()
     return search_filter.serialize()
 
 
-def clear_filter_group_cache(user_id=None):
+def clear_filter_group_cache():
     """
-    Drop the memoized filter group list of given user, or of every user.
+    Remove the memoized filter group list of all the users from the cache.
     """
-    persons_service.clear_user_scoped_cache(get_user_filter_groups, user_id)
+    cache.cache.delete_memoized(get_user_filter_groups)
 
 
 def get_filter_groups():
     """
-    Retrieve search filter groups used by current user. It groups them by
-    list type and project_id. If the filter group is not related to a project,
-    the project_id is all.
+    Return the search filter groups of the current user, grouped by list
+    type and project_id. If a filter group is not related to a project, its
+    project_id is all.
     """
     current_user = persons_service.get_current_user()
     return get_user_filter_groups(current_user["id"])
@@ -237,13 +258,14 @@ def get_filter_groups():
 @cache.memoize_function(10)
 def get_user_filter_groups(current_user_id):
     """
-    Retrieve search filter groups used for given user. It groups them by
-    list type and project_id. If the filter group is not related to a project,
-    the project_id is all.
+    Return the search filter groups of the given user, grouped by list type
+    and project_id. If a filter group is not related to a project, its
+    project_id is all.
 
-    Same caveat as get_user_filters: memoized on current_user_id alone while
-    the body answers for the caller, so it must only be called with the
-    current user's id and from a route that resolves no project role.
+    The warning of get_user_filters applies. The cache keys on
+    current_user_id alone, but the body gives the values of the caller.
+    Call this function only with the id of the current user. Call it only
+    from a route that finds no project role.
     """
     result = {}
 
@@ -287,7 +309,8 @@ def get_user_filter_groups(current_user_id):
             department_id is not None
             and str(department_id) in current_user["departments"]
         )
-        if department_id is None or is_manager or is_in_departments:
+        is_own = str(search_filter_group.person_id) == str(current_user_id)
+        if is_own or department_id is None or is_manager or is_in_departments:
             subresult = result[search_filter_group.list_type]
 
             if search_filter_group.project_id is None:
@@ -312,7 +335,7 @@ def create_filter_group(
     department_id=None,
 ):
     """
-    Add a new search filter group to the database.
+    Add a search filter group to the database.
     """
     current_user = persons_service.get_current_user()
     _check_project_and_department_exist(project_id, department_id)
@@ -338,18 +361,14 @@ def create_filter_group(
         is_shared=is_shared,
         department_id=department_id,
     )
-    _clear_cache_after_sharing_change(
-        clear_filter_group_cache,
-        search_filter_group.is_shared,
-        current_user["id"],
-    )
+    clear_filter_group_cache()
 
     return search_filter_group.serialize()
 
 
 def get_filter_group(search_filter_group_id):
     """
-    Get given filter group from the database.
+    Return the given filter group from the database.
     """
     current_user = persons_service.get_current_user()
     search_filter_group = _get_own_or_as_admin(
@@ -362,7 +381,8 @@ def get_filter_group(search_filter_group_id):
 
 def update_filter_group(search_filter_group_id, data):
     """
-    Update given filter group from database.
+    Update the given filter group in the database. The filters of the group
+    get its new department and its is_shared value.
     """
     current_user = persons_service.get_current_user()
     search_filter_group = _get_own_or_as_admin(
@@ -372,21 +392,37 @@ def update_filter_group(search_filter_group_id, data):
     if search_filter_group is None:
         raise SearchFilterGroupNotFoundException
 
+    data.pop("project_id", None)
     _check_project_and_department_exist(
-        data.get("project_id"), data.get("department_id")
+        department_id=data.get("department_id")
     )
     _deny_sharing_without_manager_access(data, search_filter_group)
     _check_new_name_is_free(search_filter_group, data)
 
+    former_department_id = search_filter_group.department_id
     search_filter_group.update(data)
 
+    if str(search_filter_group.department_id) != str(former_department_id):
+        # The filters on the department of the group move with it. Else, the
+        # group is empty for the users of the new department. A filter on a
+        # different department stays on it.
+        if (
+            SearchFilter.query.filter_by(
+                search_filter_group_id=search_filter_group_id,
+                department_id=former_department_id,
+            ).update({"department_id": search_filter_group.department_id})
+            > 0
+        ):
+            SearchFilter.query.session.commit()
+            clear_filter_cache()
+
     if data.get("is_shared", None) is not None:
-        # The group carries the authorized value by now, since
-        # _deny_sharing_without_manager_access turned down what the caller
-        # could not ask for. The filters have to follow it rather than the
-        # body: update_filter refuses any change to a filter whose is_shared
-        # differs from its group, so a group left out of step with them
-        # makes them unmodifiable for good.
+        # The group now has the permitted value, because
+        # _deny_sharing_without_manager_access refused the values that the
+        # caller cannot ask for. Thus, the filters get the value of the
+        # group, not of the body. update_filter refuses all changes to a
+        # filter whose is_shared is not the same as its group. If the
+        # values are different, the filters stay locked permanently.
         if (
             SearchFilter.query.filter_by(
                 search_filter_group_id=search_filter_group_id
@@ -396,17 +432,15 @@ def update_filter_group(search_filter_group_id, data):
             SearchFilter.query.session.commit()
             clear_filter_cache()
 
-    _clear_cache_after_sharing_change(
-        clear_filter_group_cache,
-        search_filter_group.is_shared,
-        current_user["id"],
-    )
+    clear_filter_group_cache()
     return search_filter_group.serialize()
 
 
 def remove_filter_group(search_filter_group_id):
     """
-    Remove given filter group from database.
+    Remove the given filter group from the database, with the filters that
+    its owner put in it. The filters of the other members stay, out of the
+    group.
     """
     current_user = persons_service.get_current_user()
     search_filter_group = _get_own_or_as_admin(
@@ -414,8 +448,8 @@ def remove_filter_group(search_filter_group_id):
     )
     if search_filter_group is None:
         raise SearchFilterGroupNotFoundException
-    # The filters of the other members in a shared group stay theirs, out
-    # of the group.
+    # In a shared group, the filters of the other members stay with
+    # their owners, out of the group.
     group_filters = SearchFilter.query.filter_by(
         search_filter_group_id=search_filter_group_id
     )
@@ -429,19 +463,15 @@ def remove_filter_group(search_filter_group_id):
         SearchFilter.query.session.commit()
         clear_filter_cache()
     search_filter_group.delete()
-    _clear_cache_after_sharing_change(
-        clear_filter_group_cache,
-        search_filter_group.is_shared,
-        current_user["id"],
-    )
+    clear_filter_group_cache()
     return search_filter_group.serialize()
 
 
 def _reaches_team_filter(project_id_column, current_user_id):
     """
-    Query filter keeping a shared filter or group to the teams of its
-    project, or to everyone when it names no project. An admin reaches
-    every production.
+    Return the query filter that keeps a shared filter or group for the
+    teams of its project. If it has no project, it is for all the users.
+    An admin sees all the productions.
     """
     if permissions.has_admin_permissions():
         return true()
@@ -454,33 +484,44 @@ def _reaches_team_filter(project_id_column, current_user_id):
     )
 
 
-def clear_filter_cache(user_id=None):
+def clear_filter_cache():
     """
-    Drop the memoized filter list of given user, or of every user.
+    Remove the memoized filter list of all the users from the cache. A row
+    shows in the list of its owner. If the row is shared now, or was shared
+    before this change, it also shows in the lists of its team. Writes are
+    rare and a list is fast to build again. Thus, a selective removal gives
+    no benefit.
     """
-    persons_service.clear_user_scoped_cache(get_user_filters, user_id)
+    cache.cache.delete_memoized(get_user_filters)
 
 
 def _deny_sharing_without_manager_access(data, instance):
     """
-    Silently turn off a sharing request the caller is not allowed to make:
-    sharing is a per project manager privilege, and a filter without a
-    project cannot be shared at all. Mutates data in place.
+    Silently cancel a sharing request that the caller has no permission to
+    make. Only a manager of the project of the row can share it. A filter
+    without a project cannot be shared. The department of a shared row
+    tells who sees it. Thus, a change of this department needs the same
+    permission. Change data in place.
     """
+    if permissions_service.can_share_filter(instance.project_id):
+        return
     if (
         data.get("is_shared", None) is not None
         and instance.is_shared != data["is_shared"]
-        and not permissions_service.can_share_filter(
-            data.get("project_id", None)
-        )
     ):
         data["is_shared"] = False
+    if (
+        "department_id" in data
+        and instance.is_shared
+        and data.get("is_shared", True)
+    ):
+        del data["department_id"]
 
 
-def _check_project_and_department_exist(project_id, department_id):
+def _check_project_and_department_exist(project_id=None, department_id=None):
     """
-    Raise a not found exception for a project or a department of no row, which
-    would otherwise reach a foreign key and end in an internal error.
+    If the project or the department does not exist, raise a not found
+    exception. Else, the foreign key causes an internal error.
     """
     if project_id is not None:
         projects_service.get_project_raw(project_id)
@@ -488,11 +529,24 @@ def _check_project_and_department_exist(project_id, department_id):
         departments_service.get_department(department_id)
 
 
+def _check_group_is_in_project(search_filter_group, project_id):
+    """
+    If the given group is not in the given project, raise
+    WrongParameterException. Only a manager of its project can share a
+    group, and its filters move with it. A filter of a different project
+    would go to a team outside the permission of this manager.
+    """
+    if str(search_filter_group.project_id) != str(project_id):
+        raise WrongParameterException(
+            "A search filter should be in the same project as its search filter group."
+        )
+
+
 def _check_name_is_free(model, name, **list_scope):
     """
-    Refuse a name already given to a row of the same list. The scope holds
-    one owner: a shared row of someone else can be out of the sight of the
-    caller, who could not tell what the name clashes with.
+    Refuse a name that a row of the same list already has. The scope has one
+    owner. The caller possibly cannot see a shared row of a different user,
+    and thus cannot know which row has the same name.
     """
     if model.get_by(name=name, **list_scope) is not None:
         raise WrongParameterException(
@@ -502,40 +556,28 @@ def _check_name_is_free(model, name, **list_scope):
 
 def _check_new_name_is_free(instance, data, **group_scope):
     """
-    Same check for an update, which can change the name of the row as well
-    as its project. A row keeping both passes, even when it changes group,
-    so the ones saved before this rule stay editable.
+    Do the same check for an update, which can change the name of the row.
+    A row that keeps its name passes, also when it changes group. Thus, the
+    rows saved before this rule stay editable.
     """
     name = data.get("name", instance.name)
-    project_id = data.get("project_id", instance.project_id)
-    if name != instance.name or str(project_id) != str(instance.project_id):
+    if name != instance.name:
         _check_name_is_free(
             type(instance),
             name,
             list_type=instance.list_type,
             entity_type=instance.entity_type,
-            project_id=project_id,
+            project_id=instance.project_id,
             person_id=instance.person_id,
             **group_scope,
         )
 
 
-def _clear_cache_after_sharing_change(clear_cache, is_shared, user_id):
-    """
-    A shared filter is visible to the whole team, so its cache must be
-    dropped for everyone; a private one only for its owner.
-    """
-    if is_shared:
-        clear_cache()
-    else:
-        clear_cache(user_id)
-
-
 def _get_own_or_as_admin(model, instance_id, current_user):
     """
-    Return the row of given model belonging to the current user, falling
-    back to the row whoever owns it when they are an admin. Returns None
-    when nothing matches, the caller raises.
+    Return the row of the given model that the current user owns. If the
+    current user is an admin, return the row whatever its owner. If no row
+    matches, return None: the caller raises the exception.
     """
     instance = model.get_by(id=instance_id, person_id=current_user["id"])
     if instance is None and permissions.has_admin_permissions():
@@ -545,11 +587,12 @@ def _get_own_or_as_admin(model, instance_id, current_user):
 
 def remove_search_filters(**kw):
     """
-    Delete the search filters and search filter groups matching given
-    column values. A group takes the filters it holds with it, whoever
-    owns them, as removing a single group does: they go first, since they
-    reference their group. A shared filter shows in the listing of every
-    user, so the memoized listings are dropped for all of them.
+    Delete the search filters and search filter groups that match the given
+    column values. When you delete a group, also delete all its filters,
+    whatever their owner. remove_filter_group is different: it keeps the
+    filters of the other members. Delete the filters first, because they
+    reference their group. A shared filter shows in the list of all the
+    users. Thus, remove the memoized lists of all the users from the cache.
     """
 
     group_ids = SearchFilterGroup.query.with_entities(

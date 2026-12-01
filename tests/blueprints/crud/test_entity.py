@@ -1,10 +1,16 @@
 from unittest.mock import patch
 
 from tests.base import ApiDBTestCase
+from zou.app.exceptions import (
+    AssetNotFoundException,
+    SequenceNotFoundException,
+)
 from zou.app.models.entity import Entity, EntityConceptLink
 from zou.app.services import (
+    assets_service,
     concepts_service,
     projects_service,
+    shots_service,
     subscriptions_service,
     tasks_service,
 )
@@ -138,6 +144,25 @@ class EntityTestCase(ApiDBTestCase):
         self.assertEqual(len(entities), 2)
         self.delete_404(f"data/entities/{fields.gen_uuid()}")
 
+    def test_a_deleted_asset_is_dropped_from_the_cache(self):
+        assets_service.get_asset(self.asset_1_id)
+        self.delete(f"data/entities/{self.asset_1_id}")
+        self.assertRaises(
+            AssetNotFoundException,
+            assets_service.get_asset,
+            self.asset_1_id,
+        )
+
+    def test_a_deleted_sequence_is_dropped_from_the_cache(self):
+        sequence_id = str(self.generate_fixture_sequence().id)
+        shots_service.get_sequence(sequence_id)
+        self.delete(f"data/entities/{sequence_id}")
+        self.assertRaises(
+            SequenceNotFoundException,
+            shots_service.get_sequence,
+            sequence_id,
+        )
+
     def test_a_creator_out_of_the_team_deletes_no_entity(self):
         artist_id = self.generate_fixture_user_cg_artist()["id"]
         Entity.get(self.asset_1_id).update({"created_by": artist_id})
@@ -230,15 +255,3 @@ class EntityTestCase(ApiDBTestCase):
                 self.user["id"], sequence_id, task_type_id
             )
         )
-
-    def test_delete_entity_link(self):
-        entity_link = {
-            "entity_in_id": self.asset_1_id,
-            "entity_out_id": self.asset_2_id,
-        }
-        entity_link = self.post("data/entity-links", entity_link)
-        entity_links = self.get("data/entity-links")
-        self.assertEqual(len(entity_links), 1)
-        self.delete(f"data/entity-links/{entity_link['id']}")
-        entity_links = self.get("data/entity-links")
-        self.assertEqual(entity_links, [])

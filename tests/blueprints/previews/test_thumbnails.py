@@ -4,6 +4,7 @@ import os
 from PIL import Image
 
 from tests.base import TEST_FOLDER, ApiDBTestCase
+from zou.app.models.attachment_file import AttachmentFile
 from zou.app.services import (
     assets_service,
     organisation_service,
@@ -17,6 +18,7 @@ def get_file_md5hash(file_path):
         file_hash = hashlib.md5()
         while chunk := f.read(8192):
             file_hash.update(chunk)
+    return file_hash.hexdigest()
 
 
 class RouteThumbnailTestCase(ApiDBTestCase):
@@ -122,6 +124,35 @@ class RouteThumbnailTestCase(ApiDBTestCase):
         )
         self.put(path, {}, 403)
 
+    def test_a_preview_file_is_not_uploaded_twice(self):
+        path = f"/pictures/preview-files/{self.preview_file_id}"
+        for name, code in [("th01.png", 201), ("th02.png", 400)]:
+            file_path = self.get_fixture_file_path(
+                os.path.join("thumbnails", name)
+            )
+            self.upload_file(path, file_path, code)
+        preview_file = self.get(f"data/preview-files/{self.preview_file_id}")
+        self.assertEqual(preview_file["original_name"], "th01")
+
+    def test_an_attachment_thumbnail_needs_the_task_access(self):
+        comment = self.generate_fixture_comment()
+        attachment = AttachmentFile.create(
+            name="th01",
+            extension="png",
+            mimetype="image/png",
+            comment_id=comment["id"],
+        )
+        path = f"/pictures/thumbnails/attachment-files/{attachment.id}.png"
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        self.get_raw(path, 403)
+
+        projects_service.add_team_member(
+            str(self.project.id), self.user_cg_artist["id"]
+        )
+        # The access is granted now, and no thumbnail is stored.
+        self.get_raw(path, 404)
+
     def test_add_preview_background(self):
         self.generate_fixture_preview_background_file()
         path = f"/pictures/preview-background-files/{self.preview_background_file.id}"
@@ -185,9 +216,9 @@ class RouteThumbnailTestCase(ApiDBTestCase):
 
     def test_project_thumbnail_needs_project_access(self):
         """
-        A project avatar is only readable by a manager or by someone on the
-        production. Uploading one is stricter still, it takes a manager of
-        that production.
+        A project avatar is only readable by someone on the production, a
+        manager included. Uploading one is stricter still, it takes a
+        manager of that production.
         """
         path = f"/pictures/thumbnails/projects/{self.project.id}"
         self._upload_thumbnail(path)
@@ -200,6 +231,10 @@ class RouteThumbnailTestCase(ApiDBTestCase):
             self.get_fixture_file_path(os.path.join("thumbnails", "th01.png")),
             code=403,
         )
+
+        self.generate_fixture_user_manager()
+        self.log_in_manager()
+        self.get(f"{path}.png", 403)
 
     def test_add_organisation_thumbnail(self):
         """

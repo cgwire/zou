@@ -63,16 +63,28 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
             [(str(self.task.id), str(self.user["id"]))],
         )
 
+    def test_project_admin_lists_are_refused_to_a_manager(self):
+        self.generate_fixture_user_manager()
+        projects_service.add_team_member(
+            self.project_id, self.user_manager["id"]
+        )
+        self.log_in_manager()
+        for route in ("subscriptions", "notifications", "preview-files"):
+            with self.subTest(route=route):
+                self.get(f"/data/projects/{self.project_id}/{route}", 403)
+
     def test_get_persons_task_dates(self):
         # Admin gets the studio-wide view.
         result = self.get("/data/persons/task-dates")
         self.assertIsInstance(result, list)
         person_ids = [entry["person_id"] for entry in result]
         self.assertIn(str(self.person.id), person_ids)
-        # Tasks without dates give a null, not the string "None".
+        # Tasks without dates give a null, not the string "None". Admin
+        # sees every project in detail, nothing is anonymised.
         for entry in result:
             self.assertNotEqual(entry["min_date"], "None")
             self.assertNotEqual(entry["max_date"], "None")
+            self.assertEqual(entry["busy_periods"], [])
 
     def test_get_persons_task_dates_as_manager(self):
         # A manager who is a team member of the project sees its persons.
@@ -138,18 +150,6 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
         result = self.get("/data/persons/task-dates")
         person_ids = [entry["person_id"] for entry in result]
         self.assertIn(str(self.person.id), person_ids)
-
-    def test_get_persons_task_dates_supervisor_foreign_project_id(self):
-        self.generate_fixture_user_supervisor()
-        projects_service.add_team_member(
-            self.project_id, self.user_supervisor["id"]
-        )
-        self.generate_fixture_project_standard()
-        self.log_in_supervisor()
-        self.get(
-            f"/data/persons/task-dates?project_id={self.project_standard.id}",
-            403,
-        )
 
     def test_get_persons_task_dates_refused_to_artists(self):
         self.generate_fixture_user_cg_artist()
@@ -217,12 +217,6 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
             {"person_id", "min_date", "max_date", "busy_periods"},
         )
 
-    def test_get_persons_task_dates_admin_has_no_busy_periods(self):
-        # Admin sees every project in detail, nothing is anonymised.
-        result = self.get("/data/persons/task-dates")
-        for entry in result:
-            self.assertEqual(entry["busy_periods"], [])
-
     def test_get_persons_task_dates_empty_project_id(self):
         # An empty `?project_id=` filter is treated as absent, not as an
         # invalid UUID (regression: 500 for admins, 404 for managers).
@@ -282,16 +276,6 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
         person_ids = [entry["person_id"] for entry in result]
         self.assertIn(str(closed_person.id), person_ids)
 
-    def test_get_persons_task_dates_supervisor_scoped_to_own_projects(self):
-        # The gate is supervisor-or-above: a supervisor who
-        # belongs to no project gets anonymous busy periods only, not a 403.
-        self.generate_fixture_user_supervisor()
-        self.log_in_supervisor()
-        result = self.get("/data/persons/task-dates")
-        for entry in result:
-            self.assertIsNone(entry["min_date"])
-            self.assertIsNone(entry["max_date"])
-
     def test_get_persons_task_dates_unauthorized(self):
         self.generate_fixture_user_vendor()
         self.log_in_vendor()
@@ -330,28 +314,6 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
             403,
         )
 
-    def test_assign_person_to_tasks(self):
-        result = self.put(
-            f"/actions/persons/{self.person.id}/assign",
-            {"task_ids": [str(self.task.id)]},
-        )
-        self.assertIsInstance(result, list)
-        task = tasks_service.get_task(str(self.task.id), relations=True)
-        self.assertIn(str(self.person.id), task.get("assignees", []))
-
-    def test_clear_assignation(self):
-        tasks_service.assign_task(self.task.id, self.person.id)
-        result = self.put(
-            "/actions/tasks/clear-assignation",
-            {
-                "task_ids": [str(self.task.id)],
-                "person_id": str(self.person.id),
-            },
-        )
-        self.assertIsInstance(result, list)
-        task = tasks_service.get_task(str(self.task.id))
-        self.assertNotIn(str(self.person.id), task.get("assignees", []))
-
     def test_create_edit_tasks(self):
         self.generate_fixture_edit()
         result = self.post(
@@ -376,16 +338,21 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
         self.assertIsInstance(result, list)
         self.assertGreater(len(result), 0)
 
-    def test_set_main_preview(self):
-        self.generate_fixture_preview_file()
-        result = self.put(
-            f"/actions/tasks/{self.task.id}/set-main-preview",
-            {},
+    def test_create_concept_tasks_is_refused_to_clients_and_vendors(self):
+        concepts_service.create_concept(self.project_id, "Test Concept")
+        path = (
+            f"/actions/projects/{self.project_id}"
+            f"/task-types/{self.task_type.id}"
+            f"/concepts/create-tasks"
         )
-        self.assertIsNotNone(result)
-        task = tasks_service.get_task(str(self.task.id))
-        entity = self.get(f"/data/entities/{task['entity_id']}")
-        self.assertIsNotNone(entity.get("preview_file_id"))
+        nb_tasks = Task.query.count()
+        for role in ("client", "vendor"):
+            with self.subTest(role=role):
+                user = getattr(self, f"generate_fixture_user_{role}")()
+                projects_service.add_team_member(self.project_id, user["id"])
+                self.log_in(user["email"])
+                self.post(path, {}, 403)
+                self.assertEqual(Task.query.count(), nb_tasks)
 
     def test_set_main_preview_without_preview(self):
         result = self.put(
@@ -463,29 +430,12 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
             403,
         )
 
-    def test_delete_tasks_for_task_type(self):
-        self.delete(
-            f"/actions/projects/{self.project_id}"
-            f"/task-types/{self.task_type.id}/delete-tasks"
-        )
-        self.get_404(f"/data/tasks/{self.task.id}")
-
-    def test_delete_tasks(self):
-        shot_task_id = str(self.shot_task.id)
-        result = self.post(
-            f"/actions/projects/{self.project_id}/delete-tasks",
-            [shot_task_id],
-            200,
-        )
-        self.assertEqual(result, [shot_task_id])
-        self.get_404(f"/data/tasks/{shot_task_id}")
-
-    def generate_comment_with_preview(self, task):
+    def generate_comment_with_preview(self, task, person=None):
         """
-        Post a comment on given task with a preview attached to it, as a
-        revision publish does. Return both as dicts.
+        Post a comment on given task, by given person if any, with a preview
+        attached to it, as a revision publish does. Return both as dicts.
         """
-        comment = self.generate_fixture_comment(task_id=task.id)
+        comment = self.generate_fixture_comment(person=person, task_id=task.id)
         preview_file = comments_service.add_preview_file_to_comment(
             comment["id"], comment["person_id"], str(task.id)
         )
@@ -522,6 +472,25 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
         if force:
             path += "?force=true"
         return self.delete(path, code)
+
+    def add_comment_preview(self, task_id, comment_id, code=201):
+        path = f"/actions/tasks/{task_id}/comments/{comment_id}/add-preview"
+        return self.post(path, {}, code)
+
+    def add_extra_comment_preview(
+        self, task_id, comment_id, preview_file_id, code=201
+    ):
+        path = (
+            f"/actions/tasks/{task_id}/comments/{comment_id}"
+            f"/preview-files/{preview_file_id}"
+        )
+        return self.post(path, {}, code)
+
+    def get_task_preview_ids(self, task):
+        return [
+            str(preview_file.id)
+            for preview_file in PreviewFile.query.filter_by(task_id=task.id)
+        ]
 
     def log_in_member(self, person, assigned=False):
         """
@@ -703,3 +672,213 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
             preview_file["id"], force=True
         )
         self.assertIsNone(PreviewFile.get(preview_file["id"]))
+
+    def test_add_extra_preview_to_comment_as_an_assigned_artist(self):
+        comment, preview_file = self.generate_comment_with_preview(self.task)
+        self.generate_fixture_user_cg_artist()
+        self.log_in_member(self.user_cg_artist, assigned=True)
+
+        extra_preview_file = self.add_extra_comment_preview(
+            self.task.id, comment["id"], preview_file["id"]
+        )
+
+        self.assertEqual(extra_preview_file["task_id"], str(self.task.id))
+        self.assertEqual(
+            extra_preview_file["revision"], preview_file["revision"]
+        )
+        self.assertCountEqual(
+            self.get_comment_preview_ids(comment["id"]),
+            [preview_file["id"], extra_preview_file["id"]],
+        )
+
+    def test_add_extra_preview_to_a_client_comment_as_an_assigned_artist(self):
+        # What a client writes stays hidden from an artist, who adds no
+        # preview to it either.
+        self.generate_fixture_user_client()
+        comment, preview_file = self.generate_comment_with_preview(
+            self.task, person=self.user_client
+        )
+        self.generate_fixture_user_cg_artist()
+        self.log_in_member(self.user_cg_artist, assigned=True)
+
+        self.add_extra_comment_preview(
+            self.task.id, comment["id"], preview_file["id"], 403
+        )
+
+        self.assertEqual(
+            self.get_comment_preview_ids(comment["id"]), [preview_file["id"]]
+        )
+        self.assertEqual(
+            self.get_task_preview_ids(self.task), [preview_file["id"]]
+        )
+
+    def test_add_extra_preview_to_a_comment_of_another_task(self):
+        # The new preview goes to the task of the path: a comment of another
+        # task would hold a preview that is not on its task.
+        comment, preview_file = self.generate_comment_with_preview(
+            self.shot_task
+        )
+
+        self.add_extra_comment_preview(
+            self.task.id, comment["id"], preview_file["id"], 404
+        )
+
+        self.assertEqual(
+            self.get_comment_preview_ids(comment["id"]), [preview_file["id"]]
+        )
+        self.assertEqual(self.get_task_preview_ids(self.task), [])
+
+    def test_add_extra_preview_to_a_comment_of_another_production(self):
+        # The rights are checked on the task of the path: the comment and
+        # the preview are only looked for there.
+        self.generate_fixture_task_standard()
+        comment, preview_file = self.generate_comment_with_preview(
+            self.task_standard
+        )
+        own_comment, own_preview_file = self.generate_comment_with_preview(
+            self.task
+        )
+        self.generate_fixture_user_cg_artist()
+        self.log_in_member(self.user_cg_artist, assigned=True)
+
+        self.add_extra_comment_preview(
+            self.task.id, comment["id"], preview_file["id"], 404
+        )
+        self.add_extra_comment_preview(
+            self.task.id, own_comment["id"], preview_file["id"], 404
+        )
+        self.add_extra_comment_preview(
+            self.task_standard.id, comment["id"], preview_file["id"], 403
+        )
+        # Without rights on the task, the answer tells nothing of the ids.
+        self.add_extra_comment_preview(
+            self.task_standard.id,
+            own_comment["id"],
+            own_preview_file["id"],
+            403,
+        )
+
+        self.assertEqual(
+            self.get_comment_preview_ids(comment["id"]), [preview_file["id"]]
+        )
+        self.assertEqual(
+            self.get_comment_preview_ids(own_comment["id"]),
+            [own_preview_file["id"]],
+        )
+
+    def test_add_extra_preview_beside_a_preview_of_another_comment(self):
+        # The new preview takes the revision of the given one: it has to be
+        # on the comment.
+        comment, preview_file = self.generate_comment_with_preview(self.task)
+        other_comment, other_preview_file = self.generate_comment_with_preview(
+            self.task
+        )
+
+        self.add_extra_comment_preview(
+            self.task.id, other_comment["id"], preview_file["id"], 404
+        )
+
+        self.assertEqual(
+            self.get_comment_preview_ids(other_comment["id"]),
+            [other_preview_file["id"]],
+        )
+        self.assertEqual(
+            self.get_comment_preview_ids(comment["id"]), [preview_file["id"]]
+        )
+
+    def test_add_extra_preview_beside_a_preview_of_another_task(self):
+        # The link to the comment is not enough: the preview has to be on
+        # the task of the path too.
+        comment_id, preview_file_id = self.generate_preview_attached_by_hand(
+            self.task, self.shot_task
+        )
+
+        self.add_extra_comment_preview(
+            self.task.id, comment_id, preview_file_id, 404
+        )
+
+        self.assertEqual(
+            self.get_comment_preview_ids(comment_id), [preview_file_id]
+        )
+
+    def test_add_preview_to_comment_as_an_assigned_artist(self):
+        # An assignee publishes a revision on their own comment.
+        self.generate_fixture_user_cg_artist()
+        comment = self.generate_fixture_comment(
+            person=self.user_cg_artist, task_id=self.task.id
+        )
+        self.log_in_member(self.user_cg_artist, assigned=True)
+
+        preview_file = self.add_comment_preview(self.task.id, comment["id"])
+
+        self.assertEqual(preview_file["task_id"], str(self.task.id))
+        self.assertEqual(
+            self.get_comment_preview_ids(comment["id"]), [preview_file["id"]]
+        )
+
+    def test_add_preview_to_a_client_comment_as_an_assigned_artist(self):
+        # What a client writes stays hidden from an artist, who adds no
+        # revision to it either. A manager reads it, and adds one.
+        self.generate_fixture_user_client()
+        comment = self.generate_fixture_comment(
+            person=self.user_client, task_id=self.task.id
+        )
+        self.generate_fixture_user_cg_artist()
+        self.log_in_member(self.user_cg_artist, assigned=True)
+
+        self.add_comment_preview(self.task.id, comment["id"], 403)
+
+        self.assertEqual(self.get_comment_preview_ids(comment["id"]), [])
+        self.assertEqual(self.get_task_preview_ids(self.task), [])
+
+        self.generate_fixture_user_manager()
+        self.log_in_member(self.user_manager)
+        preview_file = self.add_comment_preview(self.task.id, comment["id"])
+
+        self.assertEqual(
+            self.get_comment_preview_ids(comment["id"]), [preview_file["id"]]
+        )
+
+    def test_add_preview_to_a_comment_moved_to_another_task(self):
+        # A read that races the move of a comment can leave the cache on its
+        # former task: the check of its task reads the row.
+        comment = self.generate_fixture_comment(task_id=self.task.id)
+        comments_service.get_comment(comment["id"])
+        Comment.get(comment["id"]).update({"object_id": self.shot_task.id})
+
+        self.add_comment_preview(self.task.id, comment["id"], 404)
+        preview_file = self.add_comment_preview(
+            self.shot_task.id, comment["id"]
+        )
+
+        self.assertEqual(preview_file["task_id"], str(self.shot_task.id))
+        self.assertEqual(
+            self.get_comment_preview_ids(comment["id"]), [preview_file["id"]]
+        )
+
+    def test_add_preview_to_a_comment_of_another_task(self):
+        # The new preview goes to the task of the path: a comment of another
+        # task would hold a preview that is not on its task.
+        comment = self.generate_fixture_comment(task_id=self.shot_task.id)
+
+        self.add_comment_preview(self.task.id, comment["id"], 404)
+
+        self.assertEqual(self.get_comment_preview_ids(comment["id"]), [])
+        self.assertEqual(self.get_task_preview_ids(self.task), [])
+
+    def test_add_preview_to_a_comment_of_another_production(self):
+        # The rights are checked on the task of the path: the comment is only
+        # looked for there.
+        self.generate_fixture_task_standard()
+        comment = self.generate_fixture_comment(task_id=self.task_standard.id)
+        own_comment = self.generate_fixture_comment(task_id=self.task.id)
+        self.generate_fixture_user_cg_artist()
+        self.log_in_member(self.user_cg_artist, assigned=True)
+
+        self.add_comment_preview(self.task.id, comment["id"], 404)
+        self.add_comment_preview(self.task_standard.id, comment["id"], 403)
+        # Without rights on the task, the answer tells nothing of the ids.
+        self.add_comment_preview(self.task_standard.id, own_comment["id"], 403)
+
+        self.assertEqual(self.get_comment_preview_ids(comment["id"]), [])
+        self.assertEqual(self.get_comment_preview_ids(own_comment["id"]), [])

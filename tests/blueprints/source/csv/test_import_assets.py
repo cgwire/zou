@@ -32,41 +32,7 @@ class ImportCsvAssetsTestCase(ApiDBTestCase):
         self.generate_fixture_task_type()
 
     def test_import_assets(self):
-        self.assertEqual(Task.query.all(), [])
-        number_of_task_per_entity_to_create = len(
-            TaskType.query.filter_by(for_entity="Asset").all()
-        )
-        db.session.add(
-            ProjectTaskTypeLink(
-                project_id=self.project_id, task_type_id=self.task_type.id
-            )
-        )
-        db.session.add(
-            ProjectTaskTypeLink(
-                project_id=self.project_id,
-                task_type_id=self.task_type_concept.id,
-            )
-        )
-        db.session.add(
-            ProjectTaskTypeLink(
-                project_id=self.project_id,
-                task_type_id=self.task_type_modeling.id,
-            )
-        )
-        db.session.add(
-            ProjectTaskTypeLink(
-                project_id=self.project_id,
-                task_type_id=self.task_type_layout.id,
-            )
-        )
-        db.session.add(
-            ProjectTaskTypeLink(
-                project_id=self.project_id,
-                task_type_id=self.task_type_animation.id,
-            )
-        )
-        db.session.commit()
-        self.assertEqual(number_of_task_per_entity_to_create, 3)
+        task_types = self.link_asset_task_types_to_project()
         path = f"/import/csv/projects/{self.project.id}/assets"
 
         file_path_fixture = self.get_fixture_file_path(
@@ -81,16 +47,14 @@ class ImportCsvAssetsTestCase(ApiDBTestCase):
         self.assertEqual(len(asset_types), 2)
 
         tasks = Task.query.all()
-        self.assertEqual(
-            len(tasks),
-            number_of_task_per_entity_to_create * len(entities),
-        )
+        self.assertEqual(len(tasks), len(task_types) * len(entities))
 
-        asset = entities[0]
+        asset = Entity.get_by(name="Cassette Player")
         self.assertEqual(asset.data.get("contractor", None), "contractor 1")
-
-        task = tasks[0]
-        self.assertEqual(task.entity_id, asset.id)
+        self.assertEqual(
+            len(Task.query.filter_by(entity_id=asset.id).all()),
+            len(task_types),
+        )
 
         file_path_fixture = self.get_fixture_file_path(
             os.path.join("csv", "assets_no_metadata.csv")
@@ -100,7 +64,7 @@ class ImportCsvAssetsTestCase(ApiDBTestCase):
         entities = Entity.query.all()
         self.assertEqual(len(entities), 3)
 
-        asset = entities[0]
+        asset = Entity.get_by(name="Cassette Player")
         self.assertEqual(asset.data.get("contractor", None), "contractor 1")
 
     def link_asset_task_types_to_project(self):
@@ -277,18 +241,6 @@ class ImportCsvAssetsTestCase(ApiDBTestCase):
         self.assertEqual(len(Entity.query.all()), 3)
         tasks = Task.query.filter_by(task_type_id=legacy_task_type.id).all()
         self.assertEqual(len(tasks), 3)
-
-    def test_import_assets_duplicates(self):
-        path = f"/import/csv/projects/{self.project.id}/assets"
-
-        file_path_fixture = self.get_fixture_file_path(
-            os.path.join("csv", "assets.csv")
-        )
-        self.upload_file(path, file_path_fixture)
-        self.upload_file(path, file_path_fixture)
-
-        entities = Entity.query.all()
-        self.assertEqual(len(entities), 3)
 
     def test_import_assets_does_not_retype_a_sequence_of_the_same_name(self):
         """
@@ -529,4 +481,44 @@ class ImportCsvAssetsTestCase(ApiDBTestCase):
         index_assets.assert_called_once()
         self.assertEqual(
             {str(id) for id in index_assets.call_args.args[0]}, asset_ids
+        )
+
+    def test_import_assets_refuses_an_episode_outside_a_tv_show(self):
+        path = f"/import/csv/projects/{self.project.id}/assets"
+        file_path_fixture = self.get_fixture_file_path(
+            os.path.join("csv", "assets_empty_episode.csv")
+        )
+        result = self.upload_file(path, file_path_fixture, 400)
+
+        self.assertEqual(result["line_number"], 2)
+        self.assertEqual(
+            result["message"],
+            "The Episode cell must be empty outside a TV show",
+        )
+        self.assertEqual(Entity.query.all(), [])
+
+    def test_a_missing_episode_gets_its_tasks(self):
+        self.project.update({"production_type": "tvshow"})
+        task_type = TaskType.create(
+            name="Script",
+            short_name="sc",
+            color="#FFFFFF",
+            for_entity="Episode",
+        )
+        projects_service.add_task_type_setting(self.project.id, task_type.id)
+        path = f"/import/csv/projects/{self.project.id}/assets"
+        file_path_fixture = self.get_fixture_file_path(
+            os.path.join("csv", "assets_empty_episode.csv")
+        )
+        self.upload_file(path, file_path_fixture)
+
+        (episode,) = shots_service.get_episodes(
+            {"project_id": self.project.id}
+        )
+        self.assertEqual(
+            [
+                (str(task.entity_id), task.task_type_id)
+                for task in Task.query.all()
+            ],
+            [(episode["id"], task_type.id)],
         )

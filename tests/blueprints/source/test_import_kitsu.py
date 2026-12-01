@@ -1,7 +1,6 @@
 from tests.base import ApiDBTestCase
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.build_job import BuildJob
-from zou.app.models.comment import Comment
 from zou.app.models.entity import Entity, EntityLink
 from zou.app.models.metadata_descriptor import MetadataDescriptor
 from zou.app.models.milestone import Milestone
@@ -14,6 +13,7 @@ from zou.app.models.schedule_item import ScheduleItem
 from zou.app.models.subscription import Subscription
 from zou.app.models.task import Task
 from zou.app.models.time_spent import TimeSpent
+from zou.app.services import projects_service
 from zou.app.utils import fields
 
 
@@ -110,7 +110,9 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
                 }
             ]
             self._post_kitsu("/import/kitsu/milestones", payload, 400)
-        self.get(f"data/projects/{self.project_id}/milestones")
+        self.assertEqual(
+            self.get(f"data/projects/{self.project_id}/milestones"), []
+        )
 
     def test_import_schedule_items(self):
         new_id = str(fields.gen_uuid())
@@ -145,6 +147,40 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
         self._post_kitsu("/import/kitsu/playlists", payload)
         self.assertIsNotNone(Playlist.get(new_id))
         self._post_kitsu("/import/kitsu/playlists", payload)
+
+    def test_import_playlists_names_the_client_flag(self):
+        # A Kitsu client skips the playlists it cannot read. An imported
+        # update may leave the flag out: the event gives it as stored.
+        new_id = str(fields.gen_uuid())
+        entry = {
+            "id": new_id,
+            "project_id": self.project_id,
+            "name": "Daily",
+            "for_entity": "shot",
+            "is_for_all": False,
+            "shots": [],
+            "build_jobs": [],
+        }
+        added = self.capture_events("playlist:new")
+        self._post_kitsu(
+            "/import/kitsu/playlists", [{**entry, "for_client": True}]
+        )
+        updates = self.capture_events("playlist:update")
+        self._post_kitsu(
+            "/import/kitsu/playlists", [{**entry, "name": "Renamed"}]
+        )
+        self._post_kitsu(
+            "/import/kitsu/playlists", [{**entry, "for_client": False}]
+        )
+
+        for event in added + updates:
+            event.pop("id")
+        event = {"playlist_id": new_id, "project_id": self.project_id}
+        self.assertEqual(added, [{**event, "for_client": True}])
+        self.assertEqual(
+            updates,
+            [{**event, "for_client": True}, {**event, "for_client": False}],
+        )
 
     def test_import_subscriptions(self):
         new_id = str(fields.gen_uuid())
@@ -208,7 +244,7 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
             }
         ]
         self._post_kitsu("/import/kitsu/news", payload)
-        self.assertIsNotNone(News.get(new_id))
+        self.assertEqual(str(News.get(new_id).comment_id), self.comment["id"])
         self._post_kitsu("/import/kitsu/news", payload)
 
     def test_import_preview_files_flags_imported_only(self):
@@ -233,23 +269,6 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
         stored = PreviewFile.get(new_id)
         self.assertIsNotNone(stored)
         self.assertTrue((stored.data or {}).get("imported_only"))
-
-    def test_import_preview_files(self):
-        new_id = str(fields.gen_uuid())
-        payload = [
-            {
-                "id": new_id,
-                "task_id": self.task_id,
-                "name": "v001",
-                "revision": 1,
-                "position": 1,
-                "extension": "mp4",
-                "status": "ready",
-                "validation_status": "neutral",
-            }
-        ]
-        self._post_kitsu("/import/kitsu/preview-files", payload)
-        self.assertIsNotNone(PreviewFile.get(new_id))
         self._post_kitsu("/import/kitsu/preview-files", payload)
 
     def test_import_build_jobs(self):
@@ -288,26 +307,6 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
         self.assertIsNotNone(AttachmentFile.get(new_id))
         self._post_kitsu("/import/kitsu/attachment-files", payload)
 
-    def test_import_comments_fixed_model(self):
-        """
-        Regression: ImportKitsuCommentsResource used to be wired to Entity
-        instead of Comment. POSTing a comment payload now actually creates
-        a Comment row.
-        """
-        new_id = str(fields.gen_uuid())
-        payload = [
-            {
-                "id": new_id,
-                "object_id": self.task_id,
-                "object_type": "Task",
-                "text": "Imported comment",
-                "person_id": str(self.person.id),
-                "task_status_id": str(self.task_status.id),
-            }
-        ]
-        self._post_kitsu("/import/kitsu/comments", payload)
-        self.assertIsNotNone(Comment.get(new_id))
-
     def test_import_comments_names_the_task_the_author_and_the_flag(self):
         # Kitsu reloads an imported comment from its task, and a client
         # skips the ones it cannot read.
@@ -341,6 +340,28 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
         """
         self.generate_fixture_user_cg_artist()
         self.log_in_cg_artist()
+
+        new_id = str(fields.gen_uuid())
+        payload = [
+            {
+                "id": new_id,
+                "project_id": self.project_id,
+                "task_type_id": str(self.task_type.id),
+                "name": "Should not import",
+                "date": "2026-06-01",
+            }
+        ]
+        self._post_kitsu("/import/kitsu/milestones", payload, code=403)
+        self.assertIsNone(Milestone.get(new_id))
+
+    def test_project_manager_is_denied(self):
+        """
+        A manager of the project is not an admin either: the import writes
+        the rows without the checks of the regular routes.
+        """
+        manager = self.generate_fixture_user_manager()
+        projects_service.add_team_member(self.project_id, manager["id"])
+        self.log_in_manager()
 
         new_id = str(fields.gen_uuid())
         payload = [

@@ -741,6 +741,11 @@ FilterGroupResource_get:
                 type: boolean
                 description: Whether filter group is shared
                 example: false
+              position:
+                type: integer
+                nullable: true
+                description: Rank of the group among the ordered groups
+                example: 2
               created_at:
                 type: string
                 format: date-time
@@ -759,14 +764,16 @@ FilterGroupResource_get:
 FilterGroupResource_put:
   summary: Update a filter group
   description: Update a filter group. The group must be yours. An
-    administrator can update the groups of all the users. Another project_id
-    moves the group, without its filters, to this project. A null project_id
-    changes nothing. After a new name or a move, the name must be free among
-    the groups of the owner with the same list_type, entity_type, and
-    project_id. To set is_shared to true, give project_id in the body too. You
-    must be a manager of this project, or an administrator. Otherwise is_shared
-    is set to false. If you change is_shared, the filters of the group take the
-    same value.
+    administrator can update the groups of all the users. The group stays in
+    its project. A project_id in the body is ignored. A null department_id
+    removes the department. If the department changes, the filters of the
+    group on the former one follow it. A new name must be free among the groups
+    of the owner with the same list_type, entity_type, and project_id. To set
+    is_shared to true, the group must have a project, and you must be a manager
+    of this project or an administrator. Otherwise is_shared is set to false. A
+    change of department on a group that stays shared needs the same role.
+    Otherwise it is ignored. If you change is_shared, the filters of the group
+    take the same value.
   tags:
     - User
   parameters:
@@ -800,16 +807,20 @@ FilterGroupResource_put:
               type: boolean
               description: Whether to share this filter group
               example: true
-            project_id:
-              type: string
-              format: uuid
-              description: Project identifier
-              example: b35b7fb5-df86-5776-b181-68564193d360
             department_id:
               type: string
               format: uuid
+              nullable: true
               description: Department identifier
               example: c46c80c6-e097-6887-c292-79675204e470
+            position:
+              type: integer
+              nullable: true
+              minimum: 0
+              maximum: 2147483647
+              description: Rank of the group among the ordered groups. An
+                empty value takes the group out of the order.
+              example: 2
   responses:
     200:
       description: The updated filter group
@@ -848,6 +859,11 @@ FilterGroupResource_put:
                 type: boolean
                 description: Whether filter group is shared
                 example: true
+              position:
+                type: integer
+                nullable: true
+                description: Rank of the group among the ordered groups
+                example: 2
               created_at:
                 type: string
                 format: date-time
@@ -865,12 +881,13 @@ FilterGroupResource_put:
       description: You use a bot token
     404:
       description: You have no filter group with this identifier, or the
-        project or the department does not exist
+        department does not exist
 
 FilterGroupsResource_get:
   summary: Get my filter groups
   description: Get your filter groups and the shared filter groups of your
-    open projects. A filter group linked to a department is listed only if you
+    open projects. Your own groups are listed whatever their department. A
+    filter group of someone else linked to a department is listed only if you
     are in this department or if you are a manager or an administrator. The
     response is an object. The first key is the list type. The second key is
     the project identifier, or all for the groups without project.
@@ -923,6 +940,11 @@ FilterGroupsResource_get:
                       type: boolean
                       description: Whether filter group is shared
                       example: false
+                    position:
+                      type: integer
+                      nullable: true
+                      description: Rank of the group among the ordered groups
+                      example: 2
                     created_at:
                       type: string
                       format: date-time
@@ -1028,6 +1050,11 @@ FilterGroupsResource_post:
                 type: boolean
                 description: Whether filter group is shared
                 example: false
+              position:
+                type: integer
+                nullable: true
+                description: Rank of the group among the ordered groups
+                example: 2
               created_at:
                 type: string
                 format: date-time
@@ -1072,13 +1099,18 @@ FilterResource_delete:
 FilterResource_put:
   summary: Update a filter
   description: Update a filter. The filter must be yours. An administrator can
-    update the filters of all the users. Another project_id moves the filter
-    to this project. A null project_id changes nothing. After a new name or a
-    move, the name must be free among the filters of the owner with the same
-    list_type, entity_type, project_id, and search_filter_group_id. To set
-    is_shared to true, give project_id in the body too. You must be a manager
-    of this project, or an administrator. Otherwise is_shared is set to false.
-    If the filter is in a group, is_shared must keep the value of the group.
+    update the filters of all the users. The filter stays in its project. A
+    project_id in the body is ignored. A null department_id removes the
+    department. A new name must be free among the filters of the owner with the
+    same list_type, entity_type, project_id, and search_filter_group_id. To set
+    is_shared to true, the filter must have a project, and you must be a
+    manager of this project or an administrator. Otherwise is_shared is set to
+    false. A change of department on a filter that stays shared needs the same
+    role. Otherwise it is ignored. If the filter is in a group, is_shared must
+    keep the value of the group. A new group must be in the project of the
+    filter. The filter takes the department of its new group, unless the
+    group has none or the body changes department_id. A null
+    search_filter_group_id takes the filter out of its group.
   tags:
     - User
   parameters:
@@ -1106,28 +1138,33 @@ FilterResource_put:
             search_query:
               type: string
               minLength: 1
-              maxLength: 500
+              maxLength: 5000
               description: Updated filter query
               example: '{"status": "active"}'
             search_filter_group_id:
               type: string
               format: uuid
+              nullable: true
               description: Filter group identifier
               example: b35b7fb5-df86-5776-b181-68564193d360
             is_shared:
               type: boolean
               description: Whether to share this filter
               example: true
-            project_id:
-              type: string
-              format: uuid
-              description: Project identifier
-              example: c46c80c6-e097-6887-c292-79675204e470
             department_id:
               type: string
               format: uuid
+              nullable: true
               description: Department identifier
               example: d57d91d7-f108-7998-d403-80786315f580
+            position:
+              type: integer
+              nullable: true
+              minimum: 0
+              maximum: 2147483647
+              description: Rank of the filter among the ordered filters. An
+                empty value takes the filter out of the order.
+              example: 2
   responses:
     200:
       description: The updated filter
@@ -1166,6 +1203,11 @@ FilterResource_put:
                 type: boolean
                 description: Whether filter is shared
                 example: true
+              position:
+                type: integer
+                nullable: true
+                description: Rank of the filter among the ordered filters
+                example: 2
               created_at:
                 type: string
                 format: date-time
@@ -1178,17 +1220,19 @@ FilterResource_put:
                 example: '2023-01-01T12:30:00Z'
     400:
       description: The body is not valid, the name is already used in this
-        list, or is_shared differs from the value of the filter group
+        list, the new filter group is in another project, or is_shared differs
+        from the value of the filter group
     403:
       description: You use a bot token
     404:
-      description: You have no filter with this identifier, or the project,
-        the filter group, or the department does not exist
+      description: You have no filter with this identifier, or the filter
+        group or the department does not exist
 
 FiltersResource_get:
   summary: Get my filters
   description: Get your filters and the shared filters of your open projects.
-    A filter linked to a department is listed only if you are in this
+    Your own filters are listed whatever their department. A filter of
+    someone else linked to a department is listed only if you are in this
     department or if you are a manager or an administrator. The response is an
     object. The first key is the list type. The second key is the project
     identifier, or all for the filters without project.
@@ -1241,6 +1285,11 @@ FiltersResource_get:
                       type: boolean
                       description: Whether filter is shared
                       example: false
+                    position:
+                      type: integer
+                      nullable: true
+                      description: Rank of the filter among the ordered filters
+                      example: 2
                     created_at:
                       type: string
                       format: date-time
@@ -1261,8 +1310,9 @@ FiltersResource_post:
     project_id, and search_filter_group_id. To share it, give project_id and set
     is_shared to true. You must be a manager of this project, or an
     administrator. Otherwise the filter is created with is_shared set to false.
-    If you give search_filter_group_id, the filter takes the same is_shared
-    value as the group.
+    If you give search_filter_group_id, the group must be in the same project
+    and have the same is_shared value. Without a department_id, the filter
+    takes the department of the group.
   tags:
     - User
   requestBody:
@@ -1284,7 +1334,7 @@ FiltersResource_post:
             query:
               type: string
               minLength: 1
-              maxLength: 500
+              maxLength: 5000
               description: Filter query as JSON string
               example: '{"project_id": "uuid"}'
             list_type:
@@ -1355,6 +1405,11 @@ FiltersResource_post:
                 type: boolean
                 description: Whether filter is shared
                 example: false
+              position:
+                type: integer
+                nullable: true
+                description: Rank of the filter among the ordered filters
+                example: 2
               created_at:
                 type: string
                 format: date-time
@@ -1367,7 +1422,8 @@ FiltersResource_post:
                 example: '2023-01-01T12:30:00Z'
     400:
       description: The body is not valid, the name is already used in this
-        list, or is_shared differs from the value of the filter group
+        list, the filter group is in another project, or is_shared differs from
+        the value of the filter group
     403:
       description: You use a bot token
     404:
@@ -1594,8 +1650,8 @@ NotificationResource_get:
               created_at:
                 type: string
                 format: date-time
-                description: Creation timestamp
-                example: '2023-01-01T12:00:00Z'
+                description: Creation timestamp, with its microseconds
+                example: '2023-01-01T12:00:00.123456'
               updated_at:
                 type: string
                 format: date-time
@@ -1706,9 +1762,11 @@ NotificationsResource_get:
       required: false
       schema:
         type: string
-        format: date
-      description: Get the notifications before this date
-      example: '2023-12-31'
+        format: date-time
+      description: Get the notifications before this date, which can hold a
+        time. Give the created_at of the last notification of a page to get
+        the next page.
+      example: '2023-12-31T12:00:00.123456'
     - in: query
       name: task_type_id
       required: false
@@ -1790,8 +1848,8 @@ NotificationsResource_get:
                 created_at:
                   type: string
                   format: date-time
-                  description: Creation timestamp
-                  example: '2023-01-01T12:00:00Z'
+                  description: Creation timestamp, with its microseconds
+                  example: '2023-01-01T12:00:00.123456'
                 updated_at:
                   type: string
                   format: date-time

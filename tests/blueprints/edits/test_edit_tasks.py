@@ -1,3 +1,5 @@
+import datetime
+
 from tests.blueprints.edits.base import BaseEditTestCase
 from zou.app.services import (
     edits_service,
@@ -18,10 +20,56 @@ class EditTasksTestCase(BaseEditTestCase):
         self.generate_fixture_task(name="Secondary", entity_id=self.edit_id)
         edits = self.get("data/edits/with-tasks")
         self.assertEqual(len(edits), 1)
+        self.assertEqual(edits[0]["name"], "Edit")
         self.assertEqual(len(edits[0]["tasks"]), 3)
         self.assertEqual(
             edits[0]["tasks"][0]["assignees"][0], str(self.person_id)
         )
+
+    def test_get_edits_and_tasks_gives_the_real_dates(self):
+        """
+        Kitsu shows the WIP, feedback, and approval dates of the tasks of an
+        edit task type, like those of the shots and the assets. A client
+        gets them blank.
+        """
+        self.generate_fixture_user_client()
+        projects_service.add_team_member(
+            self.project.id, self.user_client["id"]
+        )
+        tasks_service.update_task(
+            self.task.id,
+            {
+                "real_start_date": datetime.datetime(2024, 1, 5, 10),
+                "end_date": datetime.datetime(2024, 1, 10, 10),
+                "done_date": datetime.datetime(2024, 1, 12, 10),
+            },
+        )
+
+        def get_real_dates():
+            edits = self.get(
+                f"data/edits/with-tasks?project_id={self.project.id}"
+            )
+            task = next(
+                task
+                for task in edits[0]["tasks"]
+                if task["id"] == str(self.task.id)
+            )
+            return [
+                task["real_start_date"],
+                task["end_date"],
+                task["done_date"],
+            ]
+
+        self.assertEqual(
+            get_real_dates(),
+            [
+                "2024-01-05T10:00:00",
+                "2024-01-10T10:00:00",
+                "2024-01-12T10:00:00",
+            ],
+        )
+        self.log_in_client()
+        self.assertEqual(get_real_dates(), [None, None, None])
 
     def test_get_edits_and_tasks_vendor(self):
         self.generate_fixture_task(name="Secondary", entity_id=self.edit_id)
@@ -70,7 +118,7 @@ class EditTasksTestCase(BaseEditTestCase):
     def test_get_task_types_for_edit(self):
         task_types = self.get(f"data/edits/{self.edit_id}/task-types")
         self.assertEqual(len(task_types), 1)
-        self.assertDictEqual(task_types[0], self.task_type_edit_dict)
+        self.assertEqual(task_types[0]["id"], str(self.task_type_edit.id))
 
     def test_get_task_types_for_edit_not_found(self):
         self.get("data/edits/no-edit/task-types", 404)

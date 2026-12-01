@@ -11,14 +11,16 @@ from zou.app.utils.validation import BaseSchema
 # The column lengths of search_filter and search_filter_group: Postgres
 # refuses a longer value with an internal error.
 FilterName = Annotated[str, Field(min_length=1, max_length=200)]
-FilterQuery = Annotated[str, Field(min_length=1, max_length=500)]
+FilterQuery = Annotated[str, Field(min_length=1, max_length=5000)]
 FilterType = Annotated[str, Field(max_length=80)]
 FilterColor = Annotated[str, Field(max_length=8)]
+# The position column is a 32-bit integer.
+FilterPosition = Annotated[int, Field(ge=0, le=2**31 - 1)]
 
 
 class SubscribeTasksSchema(BaseSchema):
     """
-    Body for subscribing to or unsubscribing from several tasks at once.
+    Body to subscribe to several tasks at once, or to unsubscribe from them.
     """
 
     task_ids: List[str] = Field(..., min_length=1)
@@ -26,7 +28,7 @@ class SubscribeTasksSchema(BaseSchema):
 
 class CreateSearchFilterSchema(BaseSchema):
     """
-    Body for creating a search filter.
+    Body to create a search filter.
     """
 
     name: FilterName
@@ -41,20 +43,20 @@ class CreateSearchFilterSchema(BaseSchema):
 
 class UpdateSearchFilterSchema(BaseSchema):
     """
-    Body for updating a search filter.
+    Body to update a search filter.
     """
 
     name: Optional[FilterName] = None
     search_query: Optional[FilterQuery] = None
     search_filter_group_id: Optional[str] = None
     is_shared: Optional[bool] = None
-    project_id: Optional[str] = None
     department_id: Optional[str] = None
+    position: Optional[FilterPosition] = None
 
 
 class CreateSearchFilterGroupSchema(BaseSchema):
     """
-    Body for creating a search filter group.
+    Body to create a search filter group.
     """
 
     name: FilterName
@@ -68,19 +70,19 @@ class CreateSearchFilterGroupSchema(BaseSchema):
 
 class UpdateSearchFilterGroupSchema(BaseSchema):
     """
-    Body for updating a search filter group.
+    Body to update a search filter group.
     """
 
     name: Optional[FilterName] = None
     color: Optional[FilterColor] = None
     is_shared: Optional[bool] = None
-    project_id: Optional[str] = None
     department_id: Optional[str] = None
+    position: Optional[FilterPosition] = None
 
 
 class NotificationUpdateSchema(BaseSchema):
     """
-    Body for updating a notification.
+    Body to update a notification.
     """
 
     read: Optional[bool] = None

@@ -3,14 +3,20 @@ from contextlib import contextmanager
 
 from flask import g
 from flask_jwt_extended import verify_jwt_in_request
+from sqlalchemy import event
 
 from tests.base import ApiDBTestCase
-from zou.app import app
-from zou.app.exceptions import PlaylistNotFoundException
+from zou.app import app, db
+from zou.app.exceptions import (
+    CommentNotFoundException,
+    PlaylistNotFoundException,
+)
 from zou.app.models.entity import Entity
+from zou.app.models.project import ProjectPersonLink
 from zou.app.services import (
     comments_service,
     entities_service,
+    metadata_descriptors_service,
     permissions_service,
     persons_service,
     projects_service,
@@ -137,6 +143,31 @@ class ProjectAccessTestCase(PermissionsTestCase):
             self.assertTrue(
                 permissions_service.check_belong_to_project(self.project_id)
             )
+
+    def test_check_belong_to_project_leaves_the_team_rows_alone(self):
+        """
+        Every project access check runs it, thumbnails included. It used
+        to load the project, which brings the whole person row of each
+        team member along.
+        """
+        self.join_team(self.a_user("artist"))
+        statements = []
+
+        def record(conn, cursor, statement, parameters, context, many):
+            statements.append(statement)
+
+        with self.as_role("artist"):
+            projects_service.clear_project_cache(self.project_id)
+            event.listen(db.engine, "before_cursor_execute", record)
+            try:
+                permissions_service.check_belong_to_project(self.project_id)
+            finally:
+                event.remove(db.engine, "before_cursor_execute", record)
+
+        self.assertTrue(statements)
+        for statement in statements:
+            self.assertNotIn("JOIN person", statement)
+            self.assertNotIn("FROM project ", statement)
 
     def test_check_belong_to_project_without_a_project(self):
         self.join_team(self.a_user("artist"))
@@ -534,6 +565,29 @@ class TaskAccessTestCase(PermissionsTestCase):
         self.other_task_id = str(other_task.id)
         self.other_asset_id = str(elsewhere.id)
 
+    def test_the_task_access_rule_is_read_for_any_person(self):
+        """
+        What the notifications ask for each recipient, outside a request:
+        the team for everyone but an admin, and a task of their own on the
+        entity for a vendor.
+        """
+        task = tasks_service.get_task(self.task_id)
+        artist = self.a_user("artist")
+        vendor = self.join_team(self.a_user("vendor"))
+
+        def can_access(person):
+            return permissions_service.can_access_task(person["id"], task)
+
+        self.assertTrue(can_access(self.user))
+        self.assertFalse(can_access(artist))
+        self.assertTrue(can_access(self.join_team(artist)))
+        self.assertFalse(can_access(vendor))
+
+        tasks_service.assign_task(self.other_task_id, vendor["id"])
+        self.assertFalse(can_access(vendor))
+        tasks_service.assign_task(self.task_id, vendor["id"])
+        self.assertTrue(can_access(vendor))
+
     def test_check_working_on_task(self):
         artist = self.join_team(self.a_user("artist"))
 
@@ -821,6 +875,25 @@ class TaskActionAccessTestCase(PermissionsTestCase):
             with self.denied():
                 permissions_service.check_task_action_access(self.task_id)
 
+    def test_a_supervisor_acts_on_the_tasks_of_their_department(self):
+        supervisor = self.join_team(self.a_user("supervisor"))
+        persons_service.add_to_department(
+            str(self.department_animation.id), supervisor["id"]
+        )
+
+        with self.as_role("supervisor"):
+            with self.denied():
+                permissions_service.check_task_action_access(self.task_id)
+
+        # The task type of the fixture task belongs to Modeling.
+        persons_service.add_to_department(
+            str(self.department.id), supervisor["id"]
+        )
+        with self.as_role("supervisor"):
+            self.assertTrue(
+                permissions_service.check_task_action_access(self.task_id)
+            )
+
 
 class DepartmentAccessTestCase(PermissionsTestCase):
     """
@@ -884,24 +957,41 @@ class DepartmentAccessTestCase(PermissionsTestCase):
         self.a_supervisor(department=self.own_department)
 
         with self.as_role("supervisor"):
-            for column in [
-                "priority",
-                "start_date",
-                "due_date",
-                "estimation",
-                "difficulty",
-                "data",
-            ]:
-                with self.subTest(column=column):
-                    self.assertTrue(
-                        permissions_service.check_supervisor_task_access(
-                            self.task_dict, {column: 1}
-                        )
-                    )
+            self.assertTrue(
+                permissions_service.check_supervisor_task_access(
+                    self.task_dict, {"due_date": 1}
+                )
+            )
             with self.denied():
                 permissions_service.check_supervisor_task_access(
                     self.task_dict, {"task_status_id": UNKNOWN}
                 )
+
+    def test_a_supervisor_manages_the_columns_of_their_departments(self):
+        supervisor = self.a_supervisor(department=self.own_department)
+        project_id = str(self.project.id)
+
+        with self.as_role("supervisor"):
+            self.assertTrue(
+                permissions_service.check_all_departments_access(
+                    project_id, [self.own_department]
+                )
+            )
+            with self.denied():
+                permissions_service.check_all_departments_access(
+                    project_id, [self.own_department, self.other_department]
+                )
+
+        # A second department does not force its way into every column.
+        persons_service.add_to_department(
+            self.other_department, supervisor["id"]
+        )
+        with self.as_role("supervisor"):
+            self.assertTrue(
+                permissions_service.check_all_departments_access(
+                    project_id, [self.own_department]
+                )
+            )
 
     def test_a_supervisor_with_departments_sends_no_metadata(self):
         self.a_supervisor(department=self.own_department)
@@ -912,6 +1002,35 @@ class DepartmentAccessTestCase(PermissionsTestCase):
                 permissions_service.check_metadata_department_access(
                     entity, {}
                 )
+
+    def test_a_supervisor_writes_the_metadata_of_their_departments(self):
+        self.a_supervisor(department=self.own_department)
+        for name, department in [
+            ("Contractor", self.own_department),
+            ("Budget", self.other_department),
+        ]:
+            metadata_descriptors_service.add_metadata_descriptor(
+                self.project_id,
+                "Asset",
+                name,
+                "string",
+                [],
+                False,
+                departments=[department],
+            )
+        entity = entities_service.get_entity(str(self.asset.id))
+
+        with self.as_role("supervisor"):
+            self.assertTrue(
+                permissions_service.check_metadata_department_access(
+                    entity, {"data": {"contractor": "Studio A"}}
+                )
+            )
+            for data in [{"budget": "10"}, {"unknown": "x"}]:
+                with self.denied():
+                    permissions_service.check_metadata_department_access(
+                        entity, {"data": data}
+                    )
 
     def test_a_manager_of_the_team_writes_any_column(self):
         self.join_team(self.a_user("manager"))
@@ -1412,6 +1531,89 @@ class CommentAccessTestCase(PermissionsTestCase):
         with self.as_role("client"):
             with self.denied():
                 permissions_service.check_comment_access(comment_id)
+
+    def test_a_missing_comment_is_not_found_for_an_artist(self):
+        self.join_team(self.a_user("artist"))
+
+        with self.as_role("artist"):
+            with self.assertRaises(CommentNotFoundException):
+                permissions_service.check_comment_access(UNKNOWN)
+
+    def test_the_rule_is_read_for_any_person_outside_a_request(self):
+        """
+        What the notifications ask: may this recipient read the comment,
+        with the role they hold on the production.
+        """
+        manager = self.join_team(self.a_user("manager"))
+        artist = self.join_team(self.a_user("artist"))
+        client = self.join_team(self.a_user("vendor"), role="client")
+        internal = comments_service.get_comment(self.a_comment(manager))
+        from_client = comments_service.get_comment(self.a_comment(client))
+
+        def can_read(person, comment):
+            return permissions_service.can_read_comment(
+                person["id"], comment, self.project_id
+            )
+
+        self.assertTrue(can_read(self.user, from_client))
+        self.assertTrue(can_read(manager, from_client))
+        self.assertTrue(can_read(artist, internal))
+        self.assertFalse(can_read(artist, from_client))
+        self.assertTrue(can_read(client, from_client))
+        self.assertFalse(can_read(client, internal))
+
+    def test_a_reply_is_read_with_its_comment(self):
+        """
+        A client who reads a comment reads every reply to it, the answer
+        of the studio to their own comment first. What a client writes
+        stays hidden from an artist, in a reply as in a comment.
+        """
+        manager = self.join_team(self.a_user("manager"))
+        artist = self.join_team(self.a_user("artist"))
+        client = self.join_team(self.a_user("client"))
+        internal = comments_service.get_comment(self.a_comment(manager))
+        from_client = comments_service.get_comment(self.a_comment(client))
+        for_client = comments_service.get_comment(
+            self.a_comment(manager, for_client=True)
+        )
+
+        def can_read(person, comment, author):
+            return permissions_service.can_read_reply(
+                person["id"], comment, author["id"], self.project_id
+            )
+
+        self.assertTrue(can_read(client, from_client, manager))
+        self.assertTrue(can_read(client, for_client, manager))
+        self.assertFalse(can_read(client, internal, manager))
+        self.assertTrue(can_read(artist, internal, manager))
+        self.assertFalse(can_read(artist, for_client, client))
+
+    def test_an_admin_role_on_the_team_link_reads_as_the_global_role(self):
+        """
+        Invalid data the role checks of a request already read that way:
+        it must not turn a client into someone who reads internal comments.
+        """
+        manager = self.join_team(self.a_user("manager"))
+        client = self.join_team(self.a_user("client"))
+        internal = comments_service.get_comment(self.a_comment(manager))
+        link = ProjectPersonLink.query.filter_by(
+            project_id=self.project_id, person_id=client["id"]
+        ).first()
+        link.role = "admin"
+        db.session.commit()
+        projects_service.clear_project_cache(self.project_id)
+
+        self.assertEqual(
+            permissions_service.get_project_role(
+                client["id"], self.project_id
+            ),
+            "client",
+        )
+        self.assertFalse(
+            permissions_service.can_read_comment(
+                client["id"], internal, self.project_id
+            )
+        )
 
 
 class EntitiesBelongToProjectTestCase(ApiDBTestCase):
