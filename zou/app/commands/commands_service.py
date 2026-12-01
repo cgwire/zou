@@ -292,6 +292,7 @@ def _ldap_update_persons(users):
     Align the persons with the users of the directory:
 
     - disable the persons whose user is not in the directory,
+    - skip the users that match a protected account,
     - update the persons whose user is in the directory,
     - create a person for each active user that has no person,
     - store the directory photos as avatars.
@@ -317,6 +318,11 @@ def _ldap_update_persons(users):
 
         if person is None:
             persons_to_create.append(user)
+        elif person["email"] in config.PROTECTED_ACCOUNTS:
+            print(
+                f"User {user['desktop_login']} skipped: it matches the "
+                f"protected account {person['email']}."
+            )
         else:
             persons_to_update.append((person, user))
 

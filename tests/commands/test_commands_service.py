@@ -93,6 +93,34 @@ class LdapSyncTestCase(LdapDirectoryMixin, ApiDBTestCase):
         self.sync([("left", ad_user("left", userAccountControl=514))])
         self.assertIsNone(Person.get_by(desktop_login="left"))
 
+    def test_a_protected_account_is_not_taken_over(self):
+        """
+        A directory entry with the email of a protected admin must not
+        rewrite or disable that account.
+        """
+        person = self.generate_fixture_person(email="boss@studio.local")
+        person_id = person.id
+        self.addCleanup(
+            setattr, config, "PROTECTED_ACCOUNTS", config.PROTECTED_ACCOUNTS
+        )
+        config.PROTECTED_ACCOUNTS = ["boss@studio.local"]
+        self.sync(
+            [
+                (
+                    "intruder",
+                    ad_user(
+                        "intruder",
+                        mail="boss@studio.local",
+                        userAccountControl=514,
+                    ),
+                )
+            ]
+        )
+        person = Person.get(person_id)
+        self.assertTrue(person.active)
+        self.assertFalse(person.is_generated_from_ldap)
+        self.assertNotEqual(person.desktop_login, "intruder")
+
     def test_a_failed_creation_does_not_stop_the_sync(self):
         # Same objectGUID, so the second creation breaks the unique
         # ldap_uid. The mock directory returns the entries in any order.
