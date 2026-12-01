@@ -10,12 +10,13 @@ from alembic.script import ScriptDirectory
 from click.testing import CliRunner
 
 from tests.base import ApiDBTestCase
+from zou.app import config
 from zou.app.commands import commands_service as commands
 from zou.app.models.entity_type import EntityType
 from zou.app.models.person import Person
 from zou.app.models.plugin import Plugin
 from zou.app.models.task_type import TaskType
-from zou.app.services import preview_files_service
+from zou.app.services import persons_service, preview_files_service
 from zou.app.stores import auth_tokens_store, config_store, file_store
 from zou.app.utils import fields, progress as progress_utils
 from zou.cli import _get_alembic_config, cli
@@ -157,6 +158,19 @@ class ReloadConfigCommandTestCase(ApiDBTestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertIn("Cannot connect to Redis", result.output)
         self.assertNotIn("Config synced", result.output)
+
+
+class SetPersonAsActiveCommandTestCase(ApiDBTestCase):
+    def test_already_active_person_at_the_user_limit(self):
+        self.generate_fixture_person()
+        self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
+        config.USER_LIMIT = persons_service.count_active_users()
+
+        result = CliRunner().invoke(
+            cli, ["set-person-as-active", self.person.email]
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("is set as an active user", result.output)
 
 
 class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):

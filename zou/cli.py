@@ -472,9 +472,14 @@ def set_person_as_active(email, unactive):
 
     with _get_app().app_context():
         try:
-            if persons_service.is_user_limit_reached() and not unactive:
-                raise IsUserLimitReachedException
             person = persons_service.get_person_by_email_raw(email)
+            if (
+                not unactive
+                and not person.active
+                and not person.is_bot
+                and persons_service.is_user_limit_reached()
+            ):
+                raise IsUserLimitReachedException
             persons_service.update_person(
                 person.id,
                 {"active": not unactive},
