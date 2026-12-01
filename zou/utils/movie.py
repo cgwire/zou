@@ -76,10 +76,10 @@ def generate_thumbnail(movie_path):
             file_target_path, vframes=1, update=1
         ).overwrite_output().run(quiet=True)
     except ffmpeg._run.Error as e:
-        log_ffmpeg_error(e, "an error occured during generate_thumbnail")
-        raise (e)
+        log_ffmpeg_error(e, "an error occurred during generate_thumbnail")
+        raise
     except Exception:
-        logger.error("Error while generating thumbnail", exc_info=1)
+        logger.error("Error while generating thumbnail", exc_info=True)
         raise
     return file_target_path
 
@@ -113,7 +113,7 @@ def extract_frame_from_movie(movie_path, frame_number, movie_fps):
         ).overwrite_output().run(quiet=False)
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, "extracting_frame")
-        raise (e)
+        raise
 
     return file_target_path
 
@@ -154,7 +154,7 @@ def generate_tile(movie_path):
             threads=1,
         ).overwrite_output().run(quiet=True)
     except ffmpeg._run.Error as e:
-        log_ffmpeg_error(e, "An error occured while generating the tile.")
+        log_ffmpeg_error(e, "An error occurred while generating the tile.")
         raise e
 
     return file_target_path
@@ -168,7 +168,7 @@ def get_video_track(movie_path, action_name="get_video_track"):
         probe = ffmpeg.probe(movie_path, select_streams="v")
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, action_name)
-        raise (e)
+        raise
     video_track = next(
         (
             stream
@@ -315,7 +315,7 @@ def normalize_encoding(
         stream.run(quiet=False, capture_stderr=True, overwrite_output=True)
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, task)
-        raise (e)
+        raise
 
 
 def normalize_movie(
@@ -507,7 +507,7 @@ def add_empty_soundtrack(file_path, try_count=1):
                 )
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(tmp_file_path)
-                raise (e)
+                raise
             shutil.copyfile(tmp_file_path, file_path)
             return add_empty_soundtrack(file_path, try_count=2)
 
@@ -525,7 +525,7 @@ def has_soundtrack(file_path):
         audio = ffmpeg.probe(file_path, select_streams="a")
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, "has_soundtrack")
-        raise (e)
+        raise
     return len(audio["streams"]) > 0
 
 
@@ -579,7 +579,7 @@ def concat_demuxer(in_files, output_path, width, height):
             info = ffmpeg.probe(input_path)
         except ffmpeg._run.Error as e:
             log_ffmpeg_error(e, "concat_demuxer")
-            raise (e)
+            raise
         # The concat demuxer matches streams across files by index, so
         # every file must share the stream layout of the first one.
         codec_types = [stream["codec_type"] for stream in info["streams"]]

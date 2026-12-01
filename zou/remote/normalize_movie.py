@@ -19,6 +19,7 @@ from zou.remote.config_payload import (
 from zou.utils.movie import (
     generate_thumbnail,
     generate_tile,
+    get_movie_size,
     normalize_movie,
 )
 
@@ -142,8 +143,6 @@ def _generate_and_upload_thumbnails(
     (thumbnails, thumbnails-square, previews) and upload all of them to
     the pictures storage.
     """
-    from zou.utils.movie import get_movie_size
-
     size = get_movie_size(movie_path)
     original_picture_path = generate_thumbnail(movie_path)
     turn_into_thumbnail(original_picture_path, size)
