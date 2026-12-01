@@ -11,6 +11,7 @@ File synchronization lives in sync_files_service.
 
 import datetime
 import logging
+import logging.handlers
 import os
 import sys
 import time
@@ -288,13 +289,12 @@ def run_listeners(event_client):
     Run the event listener, which runs the callbacks added before for each
     received event. On an error, log it and start the listener again.
     """
-    try:
-        gazu.events.run_client(event_client)
-    except KeyboardInterrupt:
-        raise
-    except Exception:
-        logger.error("An error occured.", exc_info=1)
-        run_listeners(event_client)
+    while True:
+        try:
+            gazu.events.run_client(event_client)
+            return
+        except Exception:
+            logger.error("An error occured.", exc_info=1)
 
 
 def run_main_data_sync(project=None):
