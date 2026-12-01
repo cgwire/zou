@@ -13,6 +13,7 @@ import tempfile
 
 import click
 import orjson as json
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.expression import not_
 from tabulate import tabulate
 
@@ -361,10 +362,12 @@ def _ldap_update_persons(users):
             print(
                 f"User {user['desktop_login']} update failed (limit reached, limit {organisation_service.get_user_limit()})."
             )
-        except Exception:
+        except IntegrityError:
             print(
                 f"User {user['desktop_login']} update failed (email duplicated?)."
             )
+        except Exception as e:
+            print(f"User {user['desktop_login']} update failed ({e}).")
 
         if user["thumbnail"] is not None:
             _ldap_save_thumbnail(person, user["thumbnail"])
@@ -391,10 +394,12 @@ def _ldap_update_persons(users):
                 print(
                     f"User {user['desktop_login']} creation failed (limit reached, limit {organisation_service.get_user_limit()})."
                 )
-            except Exception:
+            except IntegrityError:
                 print(
                     f"User {user['desktop_login']} creation failed (email duplicated?)."
                 )
+            except Exception as e:
+                print(f"User {user['desktop_login']} creation failed ({e}).")
 
         if person is not None and user["thumbnail"] is not None:
             _ldap_save_thumbnail(person, user["thumbnail"])
