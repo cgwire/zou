@@ -13,9 +13,9 @@ from zou.app.services import (
 
 def send_main_infos():
     """
-    Send main usage informations to the CGWire website.
+    Send the main usage data to the CGWire website.
 
-    These infos are used to estimate the size of the Kitsu user community.
+    CGWire uses these data to estimate the size of the Kitsu user community.
     """
     organisation = organisation_service.get_organisation()
     stats = stats_service.get_main_stats()

@@ -34,9 +34,9 @@ def generate_db_backup(host, port, user, password, database, filename):
     Write a gzipped Postgres dump of the database to ``filename`` and
     return the file name.
 
-    Raises BackupFailedException when pg_dump exits non-zero: whatever it
-    wrote before failing is a truncated dump, and returning the file name
-    would advertise a backup that cannot be restored.
+    If pg_dump exits with a non-zero code, raise BackupFailedException.
+    The data that pg_dump wrote before the failure is a truncated dump that
+    you cannot restore, so the function does not return its file name.
     """
     cmd = ["pg_dump", "-h", host, "-p", port, "-U", user, database]
     with gzip.open(filename, "wb") as f:
@@ -75,8 +75,8 @@ def store_db_backup(filename, path):
 def upload_preview_files_to_storage(days=None):
     """
     Upload the thumbnail, original and preview files of the preview
-    entries to object storage, restricted to the ones updated in the last
-    *days* when set.
+    entries to object storage. If *days* is set, upload only the entries
+    updated in the last *days* days.
     """
     query = PreviewFile.query
     if days is not None:
@@ -89,7 +89,7 @@ def upload_preview_files_to_storage(days=None):
 
 def upload_entity_thumbnail(entity):
     """
-    Upload thumbnail file for given entity to object storage.
+    Upload the thumbnail file of the given entity to object storage.
     """
     file_path = local_picture.path("thumbnails-" + str(entity.id))
     if entity.has_avatar:
@@ -99,7 +99,7 @@ def upload_entity_thumbnail(entity):
 
 def upload_preview(preview_file):
     """
-    Upload the files of given preview entry (preview file, original and
+    Upload the files of the given preview entry (preview file, original and
     thumbnails) that exist locally and are not in the object storage yet.
     """
     logger.info(f"upload preview {preview_file.id} ({preview_file.extension})")
@@ -139,7 +139,8 @@ def upload_preview(preview_file):
 
 def upload_entity_thumbnails_to_storage(days=None):
     """
-    Upload all thumbnail files for non preview entries to object storage.
+    Upload the thumbnail files of the projects, organisations and persons
+    to object storage.
     """
     upload_entity_thumbnails(Project, days)
     upload_entity_thumbnails(Organisation, days)
@@ -148,8 +149,8 @@ def upload_entity_thumbnails_to_storage(days=None):
 
 def upload_entity_thumbnails(model, days=None):
     """
-    Upload the thumbnails of every row of given model to object storage,
-    restricted to the ones updated in the last *days* when set.
+    Upload the thumbnails of each row of the given model to object storage.
+    If *days* is set, upload only the rows updated in the last *days* days.
     """
     query = model.query
     if days is not None:

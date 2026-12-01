@@ -1,8 +1,8 @@
 """
-Operations run from the command line (zou <command>): LDAP sync, instance
-sync, dumps, preview renormalization, plugin management. The CLI in
-zou/cli.py parses the arguments and calls here; the functions carry the
-application logic and print their progress.
+Functions for the command line operations (zou <command>): LDAP sync, instance
+sync, dumps, preview renormalization and plugin management. The CLI in
+zou/cli.py parses the arguments and calls these functions. The functions
+contain the application logic and print their progress.
 """
 
 import datetime
@@ -55,9 +55,9 @@ from zou.app.stores import auth_tokens_store, file_store
 from zou.app.utils import auth, thumbnail as thumbnail_utils
 from zou.app.utils.progress import NullProgress
 
-# Departments (name, color) and task types (department, name, color,
-# priority, for_entity) that init-data creates, per studio domain. The
-# "default" entry is the 3d pipeline.
+# The departments (name, color) and the task types (department, name,
+# color, priority, for_entity) that init-data creates for each studio
+# domain. The "default" entry is the 3d pipeline.
 DOMAIN_TASK_TYPES = {
     "2d": {
         "departments": [
@@ -177,7 +177,7 @@ def clear_all_auth_tokens():
 
 def _init_asset_types_for_domain(domain):
     """
-    Initialize asset types according to domain (2d, 3d, vfx, games).
+    Initialize the asset types for the given domain (2d, 3d, vfx or games).
     """
     if domain == "2d":
         for name in ("Character", "Prop", "Background", "FX"):
@@ -196,7 +196,7 @@ def _init_asset_types_for_domain(domain):
 
 def _init_task_types_for_domain(domain):
     """
-    Initialize departments and task types according to domain.
+    Initialize the departments and the task types for the given domain.
     """
     setup = DOMAIN_TASK_TYPES.get(domain, DOMAIN_TASK_TYPES["default"])
     departments = {}
@@ -216,9 +216,9 @@ def _init_task_types_for_domain(domain):
 
 def init_data(domain="3d"):
     """
-    Put the minimum required data into the database to start with it.
+    Add to the database the minimum data that it must have to start.
 
-    domain: "2d" (2D production), "3d" (3D animation), "vfx", or "games"
+    domain: "2d" (2D production), "3d" (3D animation), "vfx" or "games".
     """
     with app.app_context():
         projects_service.get_open_status()
@@ -289,9 +289,12 @@ def init_data(domain="3d"):
 
 def _ldap_update_persons(users):
     """
-    Align the persons with the directory users: disable the ones that are
-    gone, update the ones found, create the missing active ones and store
-    their directory photos as avatars.
+    Align the persons with the users of the directory:
+
+    - disable the persons whose user is not in the directory,
+    - update the persons whose user is in the directory,
+    - create a person for each active user that has no person,
+    - store the directory photos as avatars.
     """
     persons_to_update = []
     persons_to_create = []
@@ -373,8 +376,8 @@ def _ldap_update_persons(users):
             _ldap_save_thumbnail(person, user["thumbnail"])
 
     for user in persons_to_create:
-        # Reset per user: an inactive or failed entry must not inherit
-        # the previous person and receive its thumbnail.
+        # Reset for each user. An inactive or failed entry must not
+        # get the previous person and its thumbnail.
         person = None
         if user["active"]:
             try:
@@ -407,7 +410,7 @@ def _ldap_update_persons(users):
 
 def _ldap_save_thumbnail(person, thumbnail):
     """
-    Store the directory photo as the avatar of given person.
+    Store the directory photo as the avatar of the given person.
     """
     fd, thumbnail_path = tempfile.mkstemp(suffix=".jpg")
     with os.fdopen(fd, "wb") as th_file:
@@ -425,9 +428,8 @@ def _ldap_save_thumbnail(person, thumbnail):
 
 def sync_with_ldap_server():
     """
-    Connect to the LDAP server and align the persons with its users.
-    Exit with code 1, without changing any account, when the directory
-    returns no user.
+    Connect to the LDAP server and align the persons with its users. If the
+    directory returns no user, exit with code 1 and change no account.
     """
     settings = ldap_service.get_settings()
     conn = ldap_service.open_service_connection(settings)
@@ -453,8 +455,7 @@ def import_data_from_another_instance(
     only_projects=False,
 ):
     """
-    Retrieve and save all the data from another API instance. It doesn't
-    change the IDs.
+    Get and save all the data from another API instance. The IDs do not change.
     """
     with app.app_context():
         sync_service.init(source, login, password)
@@ -469,9 +470,9 @@ def import_data_from_another_instance(
 
 def verify_project_against_source(source, login, password, project_name):
     """
-    Connect to the source instance and compare row counts for every
-    project-scoped model. Print a side-by-side report. The exit code is
-    always 0: the report is informational.
+    Connect to the source instance and compare the row counts for each
+    project-scoped model. Print the two counts side by side. The exit code is
+    always 0 because the report is only for information.
     """
     with app.app_context():
         sync_service.init(source, login, password)
@@ -480,9 +481,9 @@ def verify_project_against_source(source, login, password, project_name):
 
 def verify_project_against_target(target, login, password, project_name):
     """
-    Mirror of :func:`verify_project_against_source` for the sync-push
-    direction. Connect to the target instance we pushed to and compare
-    its row counts against the local ones.
+    Do the same check as :func:`verify_project_against_source` for the
+    sync-push direction. Connect to the target instance that received the push
+    and compare its row counts with the local row counts.
     """
     with app.app_context():
         sync_service.init(target, login, password)
@@ -500,7 +501,7 @@ def push_project_to_target(
 ):
     """
     Push the project named ``project_name`` from the local instance to
-    ``target`` via /import/kitsu/* routes.
+    ``target`` through the /import/kitsu/* routes.
     """
     with app.app_context():
         sync_service.push_project_data(
@@ -516,8 +517,8 @@ def push_project_to_target(
 
 def run_sync_change_daemon(event_source, source, login, password, logs_dir):
     """
-    Listen to event websocket. Each time a change occurs, it retrieves the
-    related data and save it in the current instance.
+    Listen to the event websocket. For each change, get the related data and
+    save it in the current instance.
     """
     with app.app_context():
         event_client = sync_service.init_events_listener(
@@ -534,8 +535,8 @@ def run_sync_file_change_daemon(
     event_source, source, login, password, logs_dir
 ):
     """
-    Listen to event websocket. Each time a change occurs, it retrieves the
-    related file and save it in the current instance storage.
+    Listen to the event websocket. For each change, get the related file and
+    save it in the storage of the current instance.
     """
     with app.app_context():
         event_client = sync_service.init_events_listener(
@@ -550,8 +551,8 @@ def import_last_changes_from_another_instance(
     source, login, password, minutes=0, limit=300
 ):
     """
-    Retrieve and save all the data related to most recent events from another
-    API instance. It doesn't change the IDs.
+    Get and save all the data related to the most recent events of another API
+    instance. The IDs do not change.
     """
     with app.app_context():
         sync_service.init(source, login, password)
@@ -564,9 +565,8 @@ def import_last_file_changes_from_another_instance(
     source, login, password, minutes=20, limit=50
 ):
     """
-    Retrieve and save the files related to the most recent file events
-    from another API instance (new previews and thumbnails).
-    It doesn't change the IDs.
+    Get and save the files related to the most recent file events of another
+    API instance (new previews and thumbnails). The IDs do not change.
     """
     with app.app_context():
         sync_service.init(source, login, password)
@@ -588,9 +588,9 @@ def import_files_from_another_instance(
     include_missing=True,
 ):
     """
-    Download the thumbnails and preview files of another API instance
-    into the local storage (project files restricted to given project
-    when set). Return the download errors.
+    Download the thumbnails and the preview files of another API instance into
+    the local storage. If a project is given, download only the project files
+    of that project. Return the download errors.
     """
     with app.app_context():
         sync_service.init(
@@ -619,9 +619,8 @@ def download_file_from_storage():
 
 def dump_database(store=False):
     """
-    Write a gzipped Postgres dump in the current directory, or, when
-    ``store`` is set, upload it to the files bucket and delete the local
-    copy.
+    Write a gzipped Postgres dump in the current directory. If ``store`` is
+    set, upload the dump to the files bucket and delete the local copy.
     """
     now = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     filename = f"zou-db-backup-{now}.sql.gz"
@@ -649,8 +648,8 @@ def dump_database(store=False):
 
 def upload_files_to_cloud_storage(days):
     """
-    Upload the local thumbnails and preview files to the object storage,
-    only the ones updated in the last ``days`` when set.
+    Upload the local thumbnails and preview files to the object storage. If
+    ``days`` is set, upload only the files updated in the last ``days`` days.
     """
     with app.app_context():
         backup_service.upload_entity_thumbnails_to_storage(days)
@@ -659,8 +658,8 @@ def upload_files_to_cloud_storage(days):
 
 def reset_tasks_data(project_id):
     """
-    Compute again the status, retake count and dates of the tasks of
-    given project from their comments and time spents.
+    Calculate again the status, the retake count and the dates of the tasks of
+    the given project from their comments and time spents.
     """
     with app.app_context():
         tasks_service.reset_tasks_data(project_id)
@@ -720,8 +719,8 @@ def generate_preview_extra(
     progress=False,
 ):
     """
-    Build the tiles, size data and thumbnails (as the with_* flags ask)
-    of the selected previews of open projects.
+    Make the tiles, the size data and the thumbnails of the selected previews
+    of the open projects. The with_* flags select which ones to make.
     """
     if episodes is None:
         episodes = []
@@ -742,9 +741,8 @@ def generate_preview_extra(
 
 class ClickProgress:
     """
-    Draws a progress bar for a long running command. Outside an
-    interactive terminal click hides the bar, so a cron or a redirected
-    run stays readable.
+    A progress bar for a long command. Outside an interactive terminal, click
+    hides the bar, so the output of a cron or a redirected run stays readable.
     """
 
     def __init__(self, label):
@@ -767,8 +765,8 @@ class ClickProgress:
 
 def get_progress(label, enabled):
     """
-    The reporter a command hands its service: a bar when asked for one,
-    the silent reporter otherwise.
+    Return the reporter that a command gives to its service: a bar if the
+    caller asks for one, else the silent reporter.
     """
     return ClickProgress(label) if enabled else NullProgress()
 
@@ -809,7 +807,7 @@ def queue_missing_tiles(
 
 def reset_movie_files_metadata():
     """
-    Compute again and save the metadata of the mp4 previews of open
+    Calculate again and save the metadata of the mp4 previews of the open
     projects.
     """
     with app.app_context():
@@ -818,7 +816,7 @@ def reset_movie_files_metadata():
 
 def reset_picture_files_metadata():
     """
-    Compute again and save the metadata of the png previews of open
+    Calculate again and save the metadata of the png previews of the open
     projects.
     """
     with app.app_context():
@@ -833,8 +831,8 @@ def probe_preview_files(
     progress=False,
 ):
     """
-    Probe the storage for the files of the ready previews and print the
-    number of missing files for each "bucket/prefix".
+    Examine the storage for the files of the ready previews. Print the number
+    of missing files for each "bucket/prefix".
     """
     with app.app_context():
         summary = preview_file_states_service.probe_preview_files(
@@ -844,7 +842,7 @@ def probe_preview_files(
             dry_run=dry_run,
             progress=get_progress("Probing previews", progress),
         )
-    # Movies without a tile sheet first: the file a hover rebuilds.
+    # Show the movies without a tile sheet first: a hover rebuilds it.
     keys = sorted(summary, key=lambda key: (key != "pictures/tiles", key))
     for key in keys:
         if summary[key] > 0:
@@ -853,7 +851,7 @@ def probe_preview_files(
 
 def reset_breakdown_data():
     """
-    Compute again the casting stats of the shots of all open projects.
+    Calculate again the casting stats of the shots of all open projects.
     """
     with app.app_context():
         print("Resetting breakdown data for all open projects.")
@@ -888,8 +886,9 @@ def create_bot(
 
 class _SourceMovieMissing(RuntimeError):
     """
-    Raised when the source movie binary is gone from storage during a
-    renormalize pass. Used to distinguish 'broken' from 'missing' status.
+    The renormalize pass raises this exception if the binary of the source
+    movie is not in the storage. It lets the pass set the 'missing' status, not
+    the 'broken' status.
     """
 
 
@@ -904,10 +903,10 @@ def renormalize_movie_preview_files(
     minutes=None,
 ):
     """
-    Normalize again the selected movie previews from their stored source
-    movie. Mark a preview as missing when its source is gone, as broken
-    when the run fails. Exit with code 1 when no flag is given or no
-    preview matches.
+    Normalize again the selected movie previews from their stored source movie.
+    If the source of a preview is not in the storage, mark the preview as
+    missing. If the run fails, mark it as broken. If no flag is given or no
+    preview matches, exit with code 1.
     """
     with app.app_context():
         if isinstance(preview_file_id, str):
@@ -1035,10 +1034,10 @@ def renormalize_movie_preview_files(
 
 def normalize_annotation_times(project_id=None, dry_run=False):
     """
-    Merge preview file annotation entries that land on the same frame and
-    snap their times onto the frame grid used by the Kitsu player. Older
-    Kitsu versions stored unrounded times, leaving duplicated entries whose
-    drawings the player cannot display.
+    For each preview file, merge the annotation entries that are on the same
+    frame. Move their times to the frame grid of the Kitsu player. Old Kitsu
+    versions stored times that were not rounded. This made duplicate entries,
+    and the player cannot show their drawings.
     """
     with app.app_context():
         query = PreviewFile.query.filter(
@@ -1092,8 +1091,9 @@ def normalize_annotation_times(project_id=None, dry_run=False):
 
 def list_plugins(output_format, verbose, filter_field, filter_value):
     """
-    Print the installed plugins as a table or as JSON, optionally
-    filtered by a case-insensitive substring match on one field.
+    Print the installed plugins as a table or as JSON. If a field and a value
+    are given, show only the plugins whose field contains the value (the match
+    ignores the case).
     """
     with app.app_context():
         query = Plugin.query

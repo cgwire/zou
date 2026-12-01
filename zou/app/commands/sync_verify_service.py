@@ -1,6 +1,6 @@
 """
-Compare object counts between a source Kitsu instance and the local one
-to verify a project synchronization.
+Compare the object counts of a source Kitsu instance and of the local
+instance, to verify a project synchronization.
 """
 
 import gazu
@@ -38,10 +38,11 @@ from zou.app.models.working_file import WorkingFile
 
 def _project_sync_specs(pid):
     """
-    (label, source counter, target counter, synced_by_sync_full) for every
-    project-scoped model. synced=False rows flag tables present in the
-    schema that sync_full doesn't migrate today, surfaced so the operator
-    knows to handle them out-of-band.
+    Return (label, source counter, target counter, synced_by_sync_full)
+    for each project-scoped model. A row with synced=False flags a table
+    that is in the schema, but that sync_full does not migrate today. The
+    report shows these rows, so the operator knows to handle these tables
+    outside of sync_full.
     """
     return [
         (
@@ -160,7 +161,7 @@ def _project_sync_specs(pid):
             _tgt(SearchFilterGroup, project_id=pid),
             True,
         ),
-        # Below: tables sync_full does not migrate today.
+        # Below: the tables that sync_full does not migrate today.
         (
             "Budget",
             _src_count(f"projects/{pid}/budgets"),
@@ -189,28 +190,28 @@ def _project_sync_specs(pid):
 
 def verify_project_sync(project_name, direction="pull"):
     """
-    Compare row counts for every project-scoped model between the local
-    instance and a remote one (configured via ``init(...)``).
+    Compare the row counts of each project-scoped model between the local
+    instance and a remote instance (configured with ``init(...)``).
 
-    ``direction="pull"`` (default): the remote is the source of a sync-full;
-    column ``Source``=remote, ``Target``=local. Used to detect rows skipped
-    by the import (logged as "Failed to import" by
-    ``create_from_import_list``) and tables not yet wired into
-    ``project_events``.
+    ``direction="pull"`` (default): the remote is the source of a
+    sync-full. Column ``Source``=remote, ``Target``=local. Use it to find
+    the rows that the import skipped (``create_from_import_list`` logs
+    them as "Failed to import"). Use it also to find the tables that are
+    not yet connected to ``project_events``.
 
-    ``direction="push"``: the remote is the target of a sync-push;
-    column ``Source``=local, ``Target``=remote. Used to detect rows that
-    didn't reach the target after a sync-push.
+    ``direction="push"``: the remote is the target of a sync-push. Column
+    ``Source``=local, ``Target``=remote. Use it to find the rows that did
+    not get to the target after a sync-push.
 
-    Pure read-only: print the report and return None.
+    The function only reads: it prints the report and returns None.
     """
     remote_role = "source" if direction == "pull" else "target"
 
     try:
         remote_project = gazu.project.get_project_by_name(project_name)
     except Exception as exception:
-        # gazu answers None for a production it does not know, so anything
-        # raised here is the connection itself.
+        # gazu returns None for a production that it does not know. Thus,
+        # an exception here comes from the connection itself.
         print(f"Could not reach the {remote_role} instance: {exception}")
         return
 
@@ -310,8 +311,8 @@ def verify_project_sync(project_name, direction="pull"):
 
 def _safe(fn):
     """
-    Run a counting callable, turning any failure into None so one
-    unreachable route does not abort the whole verification table.
+    Run a callable that counts rows. If it fails, return None, so one
+    route that is not available does not stop the whole verification table.
     """
     if fn is None:
         return None
@@ -324,11 +325,12 @@ def _safe(fn):
 
 def _src_count(path):
     """
-    Return a callable counting rows on the source instance for a path.
+    Return a callable that counts the rows on the source instance for a
+    path.
 
-    Handles list-returning routes (e.g. /projects/X/assets) and paginated
-    routes (which return {"data": ..., "total": N, "nb_pages": M}).
-
+    The callable accepts the routes that return a list (for example
+    /projects/X/assets) and the paginated routes. A paginated route
+    returns {"data": ..., "total": N, "nb_pages": M}.
     """
 
     def fetch():
@@ -353,8 +355,9 @@ def _src_count(path):
 
 def _src_count_params(path, params):
     """
-    Same as _src_count for a route taking query parameters. Sends no page
-    parameter, so the CRUD routes it serves return the full list.
+    Same as _src_count, for a route that takes query parameters. The
+    callable sends no page parameter, so the CRUD routes that it calls
+    return the full list.
     """
 
     def fetch():
@@ -370,15 +373,16 @@ def _src_count_params(path, params):
 
 def _tgt(model, **filters):
     """
-    Build a counter of the local rows of given model matching filters.
+    Build a counter of the local rows of the given model that match the
+    filters.
     """
     return lambda: model.query.filter_by(**filters).count()
 
 
 def _tgt_via(model, parent, foreign_key, project_id):
     """
-    Build a counter of the rows of given model whose parent belongs to the
-    project. Mirrors the join the matching source route does.
+    Build a counter of the rows of the given model whose parent is in the
+    project. The join is the same as the join of the matching source route.
     """
     return lambda: (
         model.query.join(parent, parent.id == foreign_key)
@@ -389,8 +393,9 @@ def _tgt_via(model, parent, foreign_key, project_id):
 
 def _tgt_entity_type(project_id, type_name):
     """
-    Build a counter of the project entities of given type name. A type
-    absent from this instance counts as zero rather than failing.
+    Build a counter of the project entities of the given type name. If
+    this instance does not have the type, the counter returns zero and
+    does not fail.
     """
 
     def count():
@@ -406,7 +411,8 @@ def _tgt_entity_type(project_id, type_name):
 
 def _tgt_asset(project_id):
     """
-    Assets are entities whose type is not one of the structural types.
+    Build a counter of the project assets. Assets are the entities whose
+    type is not one of the structural types.
     """
     structural = [
         "Episode",
@@ -435,7 +441,8 @@ def _tgt_asset(project_id):
 
 def _tgt_entity_link(project_id):
     """
-    Entity links whose source entity lives in the project.
+    Build a counter of the entity links whose source entity is in the
+    project.
     """
 
     return _tgt_via(EntityLink, Entity, EntityLink.entity_in_id, project_id)
@@ -443,7 +450,8 @@ def _tgt_entity_link(project_id):
 
 def _tgt_comment(project_id):
     """
-    Comments attached to tasks of the project (matches the source route).
+    Build a counter of the comments on the tasks of the project. The
+    count is the same as the count of the source route.
     """
 
     return _tgt_via(Comment, Task, Comment.object_id, project_id)
@@ -451,28 +459,29 @@ def _tgt_comment(project_id):
 
 def _tgt_time_spent(project_id):
     """
-    Time spents on tasks of the project.
+    Build a counter of the time spents on the tasks of the project.
     """
     return _tgt_via(TimeSpent, Task, TimeSpent.task_id, project_id)
 
 
 def _tgt_preview_file(project_id):
     """
-    Preview files attached to tasks of the project.
+    Build a counter of the preview files of the tasks of the project.
     """
     return _tgt_via(PreviewFile, Task, PreviewFile.task_id, project_id)
 
 
 def _tgt_build_job(project_id):
     """
-    Build jobs of the project playlists.
+    Build a counter of the build jobs of the project playlists.
     """
     return _tgt_via(BuildJob, Playlist, BuildJob.playlist_id, project_id)
 
 
 def _tgt_attachment_file(project_id):
     """
-    Attachment files of the comments of the project tasks.
+    Build a counter of the attachment files of the comments of the
+    project tasks.
     """
 
     def count():
@@ -490,14 +499,14 @@ def _tgt_attachment_file(project_id):
 
 def _tgt_subscription(project_id):
     """
-    Subscriptions on tasks of the project.
+    Build a counter of the subscriptions on the tasks of the project.
     """
     return _tgt_via(Subscription, Task, Subscription.task_id, project_id)
 
 
 def _tgt_notification(project_id):
     """
-    Notifications attached to tasks of the project.
+    Build a counter of the notifications of the tasks of the project.
     """
 
     return _tgt_via(Notification, Task, Notification.task_id, project_id)
@@ -505,7 +514,7 @@ def _tgt_notification(project_id):
 
 def _tgt_news(project_id):
     """
-    News tied to tasks of the project.
+    Build a counter of the news of the tasks of the project.
     """
 
     return _tgt_via(News, Task, News.task_id, project_id)
@@ -513,28 +522,28 @@ def _tgt_news(project_id):
 
 def _tgt_output_file(project_id):
     """
-    Output files of the project entities.
+    Build a counter of the output files of the project entities.
     """
     return _tgt_via(OutputFile, Entity, OutputFile.entity_id, project_id)
 
 
 def _tgt_working_file(project_id):
     """
-    Working files of the project tasks.
+    Build a counter of the working files of the project tasks.
     """
     return _tgt_via(WorkingFile, Task, WorkingFile.task_id, project_id)
 
 
 def _tgt_asset_instance(project_id):
     """
-    Asset instances of the project assets.
+    Build a counter of the asset instances of the project assets.
     """
     return _tgt_via(AssetInstance, Entity, AssetInstance.asset_id, project_id)
 
 
 def _tgt_chat(project_id):
     """
-    Chats attached to entities of the project.
+    Build a counter of the chats of the entities of the project.
     """
 
     return _tgt_via(Chat, Entity, Chat.object_id, project_id)
@@ -542,14 +551,14 @@ def _tgt_chat(project_id):
 
 def _tgt_budget_entry(project_id):
     """
-    Budget entries of the project budgets.
+    Build a counter of the budget entries of the project budgets.
     """
     return _tgt_via(BudgetEntry, Budget, BudgetEntry.budget_id, project_id)
 
 
 def _tgt_share_link(project_id):
     """
-    Share links of the project playlists.
+    Build a counter of the share links of the project playlists.
     """
     return _tgt_via(
         PlaylistShareLink, Playlist, PlaylistShareLink.playlist_id, project_id

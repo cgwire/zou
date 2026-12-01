@@ -1,8 +1,9 @@
 """
-File synchronization (previews, thumbnails, attachments) from another
-Kitsu instance, and copy of stored files to the local preview folder.
-Files from another instance are downloaded to a temporary path first and
-cleaned up on failure so a partial download never lands in the store.
+Synchronize the files (previews, thumbnails, attachments) from another
+Kitsu instance, and copy the stored files to the local preview folder.
+The files from another instance go to a temporary path first. If the
+download fails, the temporary file is deleted, so a partial download
+never goes into the store.
 """
 
 import os
@@ -61,9 +62,9 @@ thumbnail_events = [
 
 def run_last_events_files(minutes=0, limit=50):
     """
-    Fetch the last file events of the source instance (all the events of
-    the last given minutes when minutes is set, else the last limit ones)
-    and download the files they point to.
+    Get the last file events of the source instance and download the
+    files that they point to. If minutes is set, get all the events of the
+    last given minutes. Else, get the last limit events.
     """
     path = f"events/last?only_files=true&limit={limit}"
     if minutes > 0:
@@ -93,7 +94,7 @@ def run_last_events_files(minutes=0, limit=50):
 def add_file_listeners(event_client):
     """
     Add the listeners that download the preview files, preview background
-    files and thumbnails another instance adds.
+    files and thumbnails that another instance adds.
     """
     gazu.events.add_listener(
         event_client, "preview-file:add-file", retrieve_preview_file
@@ -113,9 +114,9 @@ def add_file_listeners(event_client):
 
 def retrieve_preview_file(data):
     """
-    Event handler: download the preview file another instance just added,
-    then forward the event locally. Events flagged sync are skipped, they
-    are the ones this instance emitted itself.
+    Event handler: download the preview file that another instance added,
+    then forward the event locally. Skip the events with the sync flag:
+    this instance emitted them.
     """
     if data.get("sync", False):
         return
@@ -137,8 +138,8 @@ def retrieve_preview_file(data):
 
 def retrieve_preview_background_file(data):
     """
-    Event handler: download the preview background file another instance
-    just added, then forward the event locally.
+    Event handler: download the preview background file that another
+    instance added, then forward the event locally.
     """
     if data.get("sync", False):
         return
@@ -169,15 +170,16 @@ def retrieve_preview_background_file(data):
 
 def get_retrieve_thumbnail(model_name):
     """
-    Build the event handler downloading the thumbnail of given model from
-    the other instance. One handler per model, hence the closure.
+    Build the event handler that downloads the thumbnail of the given
+    model from the other instance. The closure gives one handler for each
+    model.
     """
 
     def retrieve_thumbnail(data):
         if data.get("sync", False):
             return
         try:
-            # The thumbnail is stored under the instance id: the
+            # The store keeps the thumbnail under the instance id: the
             # <model>:set-thumbnail events carry that id, never the id of a
             # preview file.
             instance_id = data[f"{model_name}_id"]
@@ -195,8 +197,8 @@ def get_retrieve_thumbnail(model_name):
 
 def download_entity_thumbnails_from_storage():
     """
-    Download all thumbnail files for non preview entries from object storage
-    and store them locally.
+    Download all the thumbnail files of the entries that are not previews
+    from the object storage, and store them locally.
     """
     for project in Project.query.all():
         download_entity_thumbnail(project)
@@ -208,8 +210,8 @@ def download_entity_thumbnails_from_storage():
 
 def download_preview_files_from_storage():
     """
-    Download all thumbnail and original files for preview entries from object
-    storage and store them locally.
+    Download all the thumbnail and original files of the preview entries
+    from the object storage, and store them locally.
     """
     for preview_file in PreviewFile.query.all():
         download_preview(preview_file)
@@ -217,8 +219,8 @@ def download_preview_files_from_storage():
 
 def download_entity_thumbnail(entity):
     """
-    Download thumbnail file for given entity from object storage and store it
-    locally.
+    Download the thumbnail file of the given entity from the object
+    storage, and store it locally.
     """
     file_path = local_picture.path(f"thumbnails-{entity.id}")
     if entity.has_avatar:
@@ -229,13 +231,13 @@ def download_entity_thumbnail(entity):
 
 def download_file(file_path, prefix, dl_func, preview_file_id):
     """
-    Download the prefix file of given preview file from object storage to
-    file_path.
+    Download the prefix file of the given preview file from the object
+    storage to file_path.
     """
     os.makedirs(os.path.dirname(file_path), exist_ok=True)
-    # Written through a temporary file: a partial download would be
-    # mistaken for a valid one on the next sync run. Logged rather than
-    # raised, one file must not fail the whole sync.
+    # Write through a temporary file: else, the next sync run can take a
+    # partial download for a valid file. Log the errors, do not raise
+    # them: one file must not stop the whole sync.
     exception = fs.download_to_file(
         file_path, dl_func, prefix, preview_file_id
     )
@@ -250,9 +252,10 @@ def download_file(file_path, prefix, dl_func, preview_file_id):
 
 def download_preview(preview_file):
     """
-    Download the files of given preview file from object storage to the
-    local preview folder: the previews file, plus the thumbnails,
-    thumbnails-square and original pictures of a movie or a picture.
+    Download the files of the given preview file from the object storage
+    to the local preview folder. Download the previews file. For a movie or
+    a picture, also download the thumbnails, thumbnails-square and
+    original pictures.
     """
     logger.info(
         f"download preview {preview_file.id} ({preview_file.extension})"
@@ -317,8 +320,9 @@ def download_files_from_another_instance(
     include_missing=True,
 ):
     """
-    Download all files from source instance, limited to the project with
-    given name when set. Return the errors, grouped by prefix and id.
+    Download all the files from the source instance. If a project name is
+    given, download only the files of that project. Return the errors,
+    grouped by prefix and id.
     """
     pool = None
     if multithreaded:
@@ -388,7 +392,8 @@ def download_thumbnails_from_another_instance(
     dict_errors=None,
 ):
     """
-    Download all thumbnails from source instance for given model.
+    Download all the thumbnails of the given model from the source
+    instance.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -437,7 +442,8 @@ def download_thumbnail_from_another_instance(
     dict_errors=None,
 ):
     """
-    Download into the file store the thumbnail for a given model instance.
+    Download the thumbnail of the given model instance into the file
+    store.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -469,10 +475,11 @@ def download_preview_files_from_another_instance(
     include_missing=True,
 ):
     """
-    Download all preview files and related (thumbnails, low def and tiles
-    included), limited to the project with given name when set. Broken and
-    missing preview files are skipped when include_broken or
-    include_missing is False.
+    Download all the preview files and the related files (thumbnails, low
+    definition files and tiles). If a project name is given, download only
+    the files of that project. If include_broken is False, skip the broken
+    preview files. If include_missing is False, skip the missing preview
+    files.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -521,7 +528,7 @@ def download_preview_background_files_from_another_instance(
     project=None, pool=None, number_attemps=3, force=False, dict_errors=None
 ):
     """
-    Download all preview background files and related.
+    Download all the preview background files and the related files.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -568,9 +575,9 @@ def download_preview_from_another_instance(
     dict_errors=None,
 ):
     """
-    Download all files link to preview file entry: orginal file and
-    variants. Then probe the store and record the file states of the
-    preview file in the database.
+    Download all the files linked to the preview file entry: the original
+    file and its variants. Then probe the store and record the file states
+    of the preview file in the database.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -592,9 +599,9 @@ def download_preview_from_another_instance(
             "save_func": file_store.add_movie,
         }
         if config.SYNC_SOURCE_MOVIE_FILES:
-            # An instance that skips the normalization stores the source
-            # only, and its preview routes fall back on it. Replicating
-            # `previews` alone would leave nothing to serve here.
+            # If an instance skips the normalization, it stores only the
+            # source, and its preview routes use the source instead. If the
+            # sync copies only `previews`, this instance has nothing to serve.
             file_tree[
                 f"/movies/source/preview-files/{preview_file_id}.mp4"
             ] = {
@@ -668,12 +675,12 @@ def download_preview_from_another_instance(
 
 def _record_synced_preview_states(preview_file_id, extension):
     """
-    Probe the storage for the expected files of a preview file just
-    synced from another instance and record their states.
+    Probe the storage for the expected files of a preview file that the
+    sync just got from another instance, and record their states.
 
-    download_preview_from_another_instance runs in a ThreadPool worker
-    when the sync is multithreaded, which carries no Flask app context:
-    it brings its own, the same way
+    If the sync uses many threads, download_preview_from_another_instance
+    runs in a ThreadPool worker. That worker has no Flask app context, so
+    this function makes its own, as
     files_service.probe_and_record_movie_prefixes does.
     """
     from flask import has_app_context
@@ -704,7 +711,7 @@ def download_preview_background_from_another_instance(
     dict_errors=None,
 ):
     """
-    Download all files link to preview background file entry.
+    Download all the files linked to the preview background file entry.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -742,8 +749,9 @@ def download_attachment_files_from_another_instance(
     project=None, pool=None, number_attemps=3, force=False, dict_errors=None
 ):
     """
-    Download every attachment file from the other instance, limited to the
-    project with given name when set, in parallel when a pool is given.
+    Download all the attachment files from the other instance. If a
+    project name is given, download only the files of that project. If a
+    pool is given, download the files in parallel.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -791,7 +799,7 @@ def download_attachment_file_from_another_instance(
     dict_errors=None,
 ):
     """
-    Download one attachment file from the other instance, retrying up to
+    Download one attachment file from the other instance. Try up to
     number_attemps times.
     """
     if dict_errors is None:
@@ -829,9 +837,10 @@ def download_file_from_another_instance(
 ):
     """
     Download one stored file from the other instance and save it to the
-    file store. Skips a file already present unless force is set, and
-    records the failures in dict_errors rather than raising, except a 404
-    on download, which is only logged. Return path and file_path.
+    file store. If the file is already present, skip it, unless force is
+    set. Record the failures in dict_errors, do not raise them. A 404 on
+    download is the exception: only the log shows it. Return path and
+    file_path.
     """
     if dict_errors is None:
         dict_errors = {}
@@ -843,11 +852,12 @@ def download_file_from_another_instance(
                 if attempts_count > 0:
                     time.sleep(0.5)
                 try:
-                    # processing_timeout=0: a sync has no reason to wait
-                    # for a remote file still being built, unlike an
-                    # interactive client. A preview still "processing" on
-                    # the source instance should fail this attempt right
-                    # away, not eat into this call's own retry budget.
+                    # processing_timeout=0: unlike an interactive client,
+                    # a sync has no reason to wait while the source instance
+                    # builds a remote file. If a preview is still
+                    # "processing" on the source instance, this attempt
+                    # must fail immediately. It must not use the retry
+                    # budget of this call.
                     response = gazu.client.download(
                         path, file_path, processing_timeout=0
                     )
