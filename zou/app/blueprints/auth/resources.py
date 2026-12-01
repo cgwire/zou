@@ -1129,6 +1129,18 @@ def is_saml_person_info_new(person, person_info):
     )
 
 
+def get_saml_client():
+    """
+    Return the SAML client of the app. Build it first if the IdP did not
+    answer when the app started.
+    """
+    if "saml_client" not in current_app.extensions:
+        current_app.extensions["saml_client"] = saml_client_for(
+            config.SAML_METADATA_URL
+        )
+    return current_app.extensions["saml_client"]
+
+
 class SAMLSSOResource(MethodView):
     @swag_from(SPECS["SAMLSSOResource_post"])
     def post(self):
@@ -1137,9 +1149,7 @@ class SAMLSSOResource(MethodView):
         """
         if not config.SAML_ENABLED:
             return {"error": "SAML is not enabled."}, 400
-        authn_response = current_app.extensions[
-            "saml_client"
-        ].parse_authn_request_response(
+        authn_response = get_saml_client().parse_authn_request_response(
             request.form["SAMLResponse"], entity.BINDING_HTTP_POST
         )
         authn_response.get_identity()
@@ -1294,9 +1304,7 @@ class SAMLLoginResource(MethodView):
             return {"error": "SAML is not enabled."}, 400
 
         try:
-            _, info = current_app.extensions[
-                "saml_client"
-            ].prepare_for_authenticate()
+            _, info = get_saml_client().prepare_for_authenticate()
         except client_base.SAMLError:
             # Try again with a new client.
             current_app.extensions["saml_client"] = saml_client_for(

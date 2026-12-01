@@ -8,7 +8,7 @@ from zou.app.utils import cache
 
 def init_client():
     """
-    Configure Meilisearch client.
+    Return a Meilisearch client built from config.INDEXER.
     """
     protocol = config.INDEXER["protocol"]
     host = config.INDEXER["host"]
@@ -16,7 +16,8 @@ def init_client():
     return meilisearch.Client(
         f"{protocol}://{host}:{port}",
         config.INDEXER["key"],
-        timeout=config.INDEXER["timeout"],
+        # INDEXER["timeout"] is in ms, requests reads seconds.
+        timeout=config.INDEXER["timeout"] / 1000,
     )
 
 
@@ -26,7 +27,8 @@ class IndexerNotInitializedError(Exception):
 
 def get_client():
     """
-    Get Meilisearch client.
+    Get the Meilisearch client of the current app. Raise
+    IndexerNotInitializedError when the app has none.
     """
     try:
         return current_app.extensions["indexer_client"]
@@ -36,8 +38,9 @@ def get_client():
 
 def create_index(index_name, searchable_fields=None, filterable_fields=None):
     """
-    Create a new index and configure it properly by setting searchable_fields
-    and allowing to filter on project ids.
+    Get the index, or create it and wait for its creation. Then set its
+    searchable fields and its filterable fields, and set name as its
+    sortable field.
     """
     if searchable_fields is None:
         searchable_fields = []
@@ -71,7 +74,7 @@ def create_index(index_name, searchable_fields=None, filterable_fields=None):
 @cache.memoize_function(120)
 def get_index(index_name):
     """
-    Get index matching given name.
+    Get the index that has the given name.
     """
     index = get_client().get_index(index_name)
     return index
@@ -79,7 +82,8 @@ def get_index(index_name):
 
 def clear_index(index_name):
     """
-    Clear all data into the index matching given name.
+    Delete all the documents of the index that has the given name, and
+    wait until Meilisearch has done it.
     """
     cache.cache.delete_memoized(get_index, index_name)
     index = get_index(index_name)
@@ -92,7 +96,8 @@ def clear_index(index_name):
 
 def index_document(index, document):
     """
-    Add given document to given index.
+    Add the given document to the given index and wait until Meilisearch
+    has indexed it. Return the index.
     """
     task = index.add_documents([document])
     get_client().wait_for_task(
@@ -103,8 +108,8 @@ def index_document(index, document):
 
 def index_documents(index, documents, wait=True):
     """
-    Add given documents to given index. Without wait, return as soon as
-    Meilisearch has queued them.
+    Add the given documents to the given index and return them. If wait
+    is False, return when Meilisearch has queued them.
     """
     task = index.add_documents(documents)
     if wait:
@@ -116,8 +121,10 @@ def index_documents(index, documents, wait=True):
 
 def search(ix, query, project_ids=None, limit=10, offset=0):
     """
-    Perform a search on given index and filter result based on project IDs.
-    The number of results can be specified.
+    Search the given index and keep only the results of the given project
+    IDs. If there are no project IDs, do not filter. Meilisearch sorts the
+    results by name. Return a list of (document id, matched field names)
+    tuples.
     """
     if project_ids is None:
         project_ids = []
@@ -148,7 +155,8 @@ def search(ix, query, project_ids=None, limit=10, offset=0):
 
 def remove_document(index, entry_id):
     """
-    Remove document matching given id from given index.
+    Remove the document that has the given id from the given index. Do
+    not wait for Meilisearch to do it.
     """
     index.delete_document(entry_id)
     return entry_id

@@ -34,16 +34,16 @@ def called_names(node):
     return names
 
 
-def returns_when_refused(statement):
+def returns_when_refused(statement, check="_check_room_access"):
     """
-    Tell whether given statement is `if not _check_room_access(...):`
-    followed by a return.
+    Tell whether given statement is `if not <check>(...):` followed by a
+    return.
     """
     return (
         isinstance(statement, ast.If)
         and isinstance(statement.test, ast.UnaryOp)
         and isinstance(statement.test.op, ast.Not)
-        and "_check_room_access" in called_names(statement.test)
+        and check in called_names(statement.test)
         and any(isinstance(child, ast.Return) for child in statement.body)
     )
 
@@ -55,12 +55,6 @@ class EventStreamRoomAccessTestCase(unittest.TestCase):
     room check of the permissions service, which its own tests cover.
     """
 
-    def test_the_room_access_runs_the_playlist_room_check(self):
-        self.assertIn(
-            "check_playlist_room_access",
-            called_names(function_node("_check_room_access")),
-        )
-
     def test_opening_and_joining_a_room_stop_when_refused(self):
         for handler in ("on_open_playlist", "on_join"):
             with self.subTest(handler=handler):
@@ -71,6 +65,94 @@ class EventStreamRoomAccessTestCase(unittest.TestCase):
                         break
                     self.assertFalse(called_names(statement) & ROOM_WRITES)
                 self.assertTrue(checked)
+
+    def test_a_socket_outside_the_room_cannot_drive_it(self):
+        """
+        Only a socket that opened the playlist, thus passed the room check,
+        is in the room. Another socket must not change the room state,
+        create a room entry, or reach the members of the room.
+        """
+        self.assertIn(
+            "socket_rooms", called_names(function_node("_is_in_room"))
+        )
+        for handler in EventStreamPreviewAccountTestCase.WRITE_HANDLERS:
+            with self.subTest(handler=handler):
+                checked = False
+                for statement in function_node(handler).body:
+                    if returns_when_refused(statement, "_is_in_room"):
+                        checked = True
+                        break
+                    self.assertFalse(called_names(statement) & ROOM_WRITES)
+                    self.assertNotIn(
+                        "rooms_data",
+                        {
+                            n.value.id
+                            for n in ast.walk(statement)
+                            if isinstance(n, ast.Subscript)
+                            and isinstance(n.value, ast.Name)
+                        },
+                    )
+                self.assertTrue(checked)
+
+    def test_a_failed_room_check_refuses_the_room(self):
+        """
+        Any error of the room check (denied, unknown playlist, bad id)
+        refuses the room: no error lets the socket in.
+        """
+
+        def refuse(playlist_id):
+            raise PermissionError(playlist_id)
+
+        namespace = {"check_playlist_room_access": refuse}
+        module = ast.Module(
+            body=[function_node("_check_room_access")], type_ignores=[]
+        )
+        exec(compile(module, str(EVENT_STREAM), "exec"), namespace)
+        self.assertFalse(namespace["_check_room_access"]("playlist-id"))
+        namespace["check_playlist_room_access"] = lambda playlist_id: None
+        self.assertTrue(namespace["_check_room_access"]("playlist-id"))
+
+    def test_a_tab_leaving_keeps_the_other_tabs_of_the_user(self):
+        """
+        The rooms are kept by socket: when a user closes one tab, the user
+        stays in the rooms that another tab is still in.
+        """
+        join = function_node("on_join")
+        index_calls = [
+            n
+            for n in ast.walk(join)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id == "_add_to_room_index"
+        ]
+        self.assertEqual(len(index_calls), 1)
+        self.assertEqual(ast.unparse(index_calls[0].args[0]), "request.sid")
+        self.assertIn(
+            "request.sid",
+            ast.unparse(function_node("disconnected")),
+        )
+        leave = {
+            n.id
+            for n in ast.walk(function_node("_leave_room"))
+            if isinstance(n, ast.Name)
+        }
+        self.assertTrue({"socket_users", "joined_rooms"} <= leave)
+
+    def test_opening_a_playlist_stores_no_room_state(self):
+        """
+        A socket that only opens the playlist page is not in the people of
+        the room: the state is stored by a join and removed by the last
+        leave. A state stored on open is never removed, one per playlist.
+        """
+        self.assertNotIn(
+            "rooms_data",
+            {
+                n.value.id
+                for n in ast.walk(function_node("on_open_playlist"))
+                if isinstance(n, ast.Subscript)
+                and isinstance(n.value, ast.Name)
+            },
+        )
 
 
 def returns_for_preview(statement):
@@ -124,7 +206,8 @@ class EventStreamPreviewAccountTestCase(unittest.TestCase):
     def test_preview_cannot_annotate_room(self):
         for handler in self.WRITE_HANDLERS:
             with self.subTest(handler=handler):
-                first = function_node(handler).body[0]
+                node = function_node(handler)
+                first = node.body[1 if ast.get_docstring(node) else 0]
                 self.assertTrue(returns_for_preview(first))
 
     def test_preview_can_join_room(self):

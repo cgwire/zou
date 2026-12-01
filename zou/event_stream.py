@@ -1,16 +1,22 @@
 """
 Realtime event stream (WebSocket) server.
 
-This process fans out Zou events and hosts the collaborative "preview
-rooms". SocketIO message delivery is shared across processes through the
-Redis message_queue, BUT the presence state below (rooms_data,
-user_rooms, server_stats) lives in this process's memory.
+This process sends the Zou events to the connected clients and hosts the
+collaborative "preview rooms". SocketIO shares the message delivery
+between processes through the Redis message_queue. BUT the state below
+(socket_tokens, socket_users, rooms_data, joined_rooms) is in the memory
+of this process.
 
-Consequence: run the event stream as a SINGLE process. It uses gevent
-(one process, many greenlets) and is meant to be deployed that way; do
-NOT put it behind several gunicorn workers or the room playback state
-and connection counts diverge per worker. Horizontal scaling would
-require moving that presence state into Redis (see ARCH-12 / MEM-8).
+The API publishes its events to the whole /events namespace: each
+connected socket gets each event. If Redis is not available, the API
+events do not get here, but the preview room events of this process
+still get to their room.
+
+Thus, run the event stream as a SINGLE process. It uses gevent (one
+process, many greenlets). Do NOT put it behind more than one gunicorn
+worker: each worker then keeps a different playback state of the rooms
+and a different connection count. To scale horizontally, move this
+presence state into Redis (see ARCH-12 / MEM-8).
 """
 
 from gevent import monkey
@@ -23,7 +29,6 @@ from flask import jsonify, request
 from flask_jwt_extended import (
     get_current_user,
     get_jwt_identity,
-    jwt_required,
     verify_jwt_in_request,
 )
 from flask_socketio import (
@@ -33,6 +38,7 @@ from flask_socketio import (
     emit,
     join_room,
     leave_room,
+    rooms as socket_rooms,
 )
 
 from zou.app import config, create_app
@@ -47,12 +53,15 @@ app = create_app()
 
 from zou.app.services.permissions_service import check_playlist_room_access
 
-server_stats = {"nb_connections": 0}
 # The access token of the connections that sent it in the socket.io auth
 # payload, by socket id. The other connections use the handshake request.
 socket_tokens = {}
+# The user id of each accepted connection, by socket id: the disconnect
+# needs it when the token is not valid any more.
+socket_users = {}
 rooms_data = {}
-user_rooms = {}
+# The review rooms each socket joined, by socket id.
+joined_rooms = {}
 
 COMPARING_FIELDS = {
     "enable",
@@ -71,9 +80,9 @@ socketio.init_app(app, message_queue=redis_url, async_mode="gevent")
 
 def _check_room_access(playlist_id):
     """
-    Check that the current user may join the review room of the given
-    playlist (see check_playlist_room_access). Returns True if access is
-    granted, False otherwise.
+    Check that the current user can join the review room of the given
+    playlist (see check_playlist_room_access). Returns True if the user
+    has access, else False.
     """
     try:
         check_playlist_room_access(playlist_id)
@@ -82,20 +91,29 @@ def _check_room_access(playlist_id):
         return False
 
 
-def _add_user_to_room_index(user_id, room_id):
-    user_rooms.setdefault(user_id, set()).add(room_id)
+def _is_in_room(room_id):
+    """
+    Tell if the socket of the current event is in the given room. The
+    socket is in the room only if it opened that playlist and passed the
+    room access check.
+    """
+    return room_id in socket_rooms()
 
 
-def _remove_user_from_room_index(user_id, room_id):
-    if user_id in user_rooms:
-        user_rooms[user_id].discard(room_id)
-        if not user_rooms[user_id]:
-            del user_rooms[user_id]
+def _add_to_room_index(sid, room_id):
+    joined_rooms.setdefault(sid, set()).add(room_id)
+
+
+def _remove_from_room_index(sid, room_id):
+    if sid in joined_rooms:
+        joined_rooms[sid].discard(room_id)
+        if not joined_rooms[sid]:
+            del joined_rooms[sid]
 
 
 def _validate_comparing(data):
     """
-    Sanitize the comparing dict to only keep known fields.
+    Remove the unknown fields from the comparing dict.
     """
     if not isinstance(data, dict):
         return None
@@ -138,9 +156,14 @@ def _get_room_from_data(data):
 
 
 def _leave_room(room_id, user_id):
+    _remove_from_room_index(request.sid, room_id)
     room = rooms_data.get(room_id, _get_empty_room())
-    room["people"] = [p for p in room["people"] if p != user_id]
-    _remove_user_from_room_index(user_id, room_id)
+    # Another tab of the user can still be in the room.
+    if not any(
+        socket_users.get(sid) == user_id and room_id in room_ids
+        for sid, room_ids in joined_rooms.items()
+    ):
+        room["people"] = [p for p in room["people"] if p != user_id]
     if len(room["people"]) > 0:
         rooms_data[room_id] = room
     elif room_id in rooms_data:
@@ -197,11 +220,7 @@ def index():
 
 @app.route("/stats", methods=["GET"])
 def stats():
-    return jsonify(server_stats)
-
-
-def _set_connection_identity(token):
-    socket_tokens[request.sid] = token
+    return jsonify({"nb_connections": len(socket_users)})
 
 
 def _authenticate():
@@ -216,16 +235,16 @@ def _authenticate():
         load_socket_token(token)
 
 
-def _connection_identity():
+def _current_user_id():
     return get_jwt_identity()
 
 
 def authenticated(handler):
     """
-    Run given handler only for an authenticated connection, as
-    @jwt_required() did for the handshake request only. A connection whose
-    token is not valid any more is closed: its reconnection then gets the
-    reason in its connect_error.
+    Run the given handler only for an authenticated connection, as
+    @jwt_required() did for the handshake request only. If the token of
+    the connection is not valid any more, close the connection. When the
+    client connects again, it gets the reason in its connect_error.
     """
 
     @functools.wraps(handler)
@@ -247,9 +266,9 @@ def connected(auth):
     """
     Accept the handshake request (cookie or header), else the access token
     of the auth payload. A refused connection gets the reason in its
-    connect_error. The refusal is the ConnectionRefusedError of
-    flask_socketio: Flask-SocketIO hands any other exception, the builtin
-    one included, to on_error, and the connection is then accepted.
+    connect_error. To refuse, raise the ConnectionRefusedError of
+    flask_socketio. Flask-SocketIO sends any other exception, the builtin
+    one too, to on_error and then accepts the connection.
     """
     try:
         try:
@@ -259,60 +278,50 @@ def connected(auth):
             if token is None:
                 raise request_error
             load_socket_token(token)
-            _set_connection_identity(token)
+            socket_tokens[request.sid] = token
     except Exception as error:
         message = auth_error_message(error)
         app.logger.info(f"New websocket client refused: {message}")
         raise ConnectionRefusedError(message)
-    server_stats["nb_connections"] += 1
+    socket_users[request.sid] = _current_user_id()
     app.logger.info("New websocket client connected")
 
 
 @socketio.on("disconnect", namespace="/events")
 def disconnected(_):
-    try:
-        _authenticate()
-        user_id = _connection_identity()
-        room_ids = list(user_rooms.get(user_id, set()))
-        for room_id in room_ids:
-            _leave_room(room_id, user_id)
-            leave_room(room_id, user_id)
-        app.logger.info("Websocket client disconnected")
-    except Exception:
-        app.logger.info("Websocket client disconnected (no valid token)")
+    """
+    Remove the user from all the review rooms of the user and update the
+    connection count. Use the user id that connect kept: the token can be
+    not valid any more.
+    """
+    user_id = socket_users.pop(request.sid, None)
+    for room_id in list(joined_rooms.get(request.sid, set())):
+        _leave_room(room_id, user_id)
     socket_tokens.pop(request.sid, None)
-    server_stats["nb_connections"] -= 1
-    if server_stats["nb_connections"] < 0:
-        server_stats["nb_connections"] = 0
+    app.logger.info("Websocket client disconnected")
 
 
 @socketio.on_error("/events")
 def on_error(error):
-    server_stats["nb_connections"] -= 1
-    if server_stats["nb_connections"] < 0:
-        server_stats["nb_connections"] = 0
+    """
+    Log the error of a socket handler. The connection count does not
+    change: the connection stays open.
+    """
     app.logger.error(error)
-
-
-@app.route("/rooms", methods=["GET", "POST"])
-@jwt_required()
-def rooms():
-    return jsonify({"name": f"{config.APP_NAME} Review rooms"})
 
 
 @socketio.on("preview-room:open-playlist", namespace="/events")
 @authenticated
 def on_open_playlist(data):
     """
-    when a person opens the playlist page he immediately enters the
-    websocket room. This way he can see in live which people are in the
-    review room. The user still has to explicitly enter the review room
-    to actually be in sync with the other users.
+    When a person opens the playlist page and can access the playlist,
+    the socket enters the websocket room immediately. Thus the person sees
+    live which people are in the review room. To be in sync with the other
+    users, the person must still join the review room.
     """
     room, room_id = _get_room_from_data(data)
     if not _check_room_access(room_id):
         return
-    rooms_data[room_id] = room
     join_room(room_id)
     _emit_people_updated(room_id, room["people"])
 
@@ -321,8 +330,8 @@ def on_open_playlist(data):
 @authenticated
 def on_close_playlist(data):
     """
-    when a person closes the playlist page he immediately leaves the
-    websocket room.
+    When a person closes the playlist page, the socket leaves the
+    websocket room immediately.
     """
     room_id = data.get("playlist_id", "0")
     leave_room(room_id)
@@ -332,10 +341,13 @@ def on_close_playlist(data):
 @authenticated
 def on_join(data):
     """
-    When a person joins the review room, we notify all its members that a
-    new person is added to the room.
+    When a person who can access the playlist joins the review room, add
+    the person to the room. Then send the people list and the room state
+    to the room. If the room was empty, its state comes from the given data.
+    The socket must already be in the websocket room (open-playlist) to get
+    these messages.
     """
-    user_id = _connection_identity()
+    user_id = _current_user_id()
     room, room_id = _get_room_from_data(data)
     if not _check_room_access(room_id):
         return
@@ -345,7 +357,7 @@ def on_join(data):
         room["people"].append(user_id)
     room["playlist_id"] = room_id
     rooms_data[room_id] = room
-    _add_user_to_room_index(user_id, room_id)
+    _add_to_room_index(request.sid, room_id)
     _emit_people_updated(room_id, room["people"])
     emit("preview-room:room-updated", room, room=room_id)
 
@@ -353,14 +365,18 @@ def on_join(data):
 @socketio.on("preview-room:leave", namespace="/events")
 @authenticated
 def on_leave(data):
-    user_id = _connection_identity()
+    """
+    Remove the user from the people list of the review room and send the
+    new list to the room. The socket stays in the websocket room.
+    """
+    user_id = _current_user_id()
     room_id = data.get("playlist_id", "")
     _leave_room(room_id, user_id)
 
 
 def _is_preview_user():
     """
-    Preview accounts watch a review room, they do not drive it. The HTTP
+    Preview accounts only watch a review room, they do not control it. The HTTP
     read-only rule does not apply here: request.method is the handshake GET.
     """
     return get_current_user().preview_project_id is not None
@@ -369,9 +385,16 @@ def _is_preview_user():
 @socketio.on("preview-room:room-updated", namespace="/events")
 @authenticated
 def on_room_updated(data, only_newcomer=False):
+    """
+    Store the playing state of the given room and send it to the room.
+    Only a socket in the room (see on_open_playlist) can change it. The
+    handler refuses the preview accounts.
+    """
     if _is_preview_user():
         return
     room, room_id = _get_room_from_data(data)
+    if not _is_in_room(room_id):
+        return
     rooms_data[room_id] = _update_room_playing_status(data, room)
     event_data = {"only_newcomer": only_newcomer, **rooms_data[room_id]}
     emit("preview-room:room-updated", event_data, room=room_id)
@@ -380,54 +403,90 @@ def on_room_updated(data, only_newcomer=False):
 @socketio.on("preview-room:add-annotation", namespace="/events")
 @authenticated
 def on_add_annotation(data):
+    """
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it. The handler refuses the preview accounts.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:add-annotation", data, room=room_id)
 
 
 @socketio.on("preview-room:remove-annotation", namespace="/events")
 @authenticated
 def on_remove_annotation(data):
+    """
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it. The handler refuses the preview accounts.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:remove-annotation", data, room=room_id)
 
 
 @socketio.on("preview-room:update-annotation", namespace="/events")
 @authenticated
 def on_update_annotation(data):
+    """
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it. The handler refuses the preview accounts.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:update-annotation", data, room=room_id)
 
 
 @socketio.on("preview-room:change-version", namespace="/events")
 @authenticated
 def on_change_version(data):
+    """
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it. The handler refuses the preview accounts.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:change-version", data, room=room_id)
 
 
 @socketio.on("preview-room:panzoom-changed", namespace="/events")
 @authenticated
 def on_panzoom_changed(data):
+    """
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it. The handler refuses the preview accounts.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:panzoom-changed", data, room=room_id)
 
 
 @socketio.on("preview-room:comparison-panzoom-changed", namespace="/events")
 @authenticated
 def on_comparison_panzoom_changed(data):
+    """
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it. The handler refuses the preview accounts.
+    """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:comparison-panzoom-changed", data, room=room_id)
 
 

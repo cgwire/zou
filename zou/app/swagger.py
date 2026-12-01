@@ -336,8 +336,8 @@ def configure_openapi_route(app, swagger_instance):
         api_paths = merged_api_spec.setdefault("paths", {})
         code_paths = code_samples_spec.get("paths", {})
 
-        # Samples only add x-codeSamples: a sample for a removed route must
-        # not show up as an operation without responses.
+        # The samples only add x-codeSamples: a sample for a removed route
+        # must not appear as an operation without responses.
         for path, methods in code_paths.items():
             for method, method_spec in methods.items():
                 api_method_spec = api_paths.get(path, {}).get(method)

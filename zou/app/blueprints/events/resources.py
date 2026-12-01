@@ -58,8 +58,8 @@ class EventsResource(MethodView, ArgsMixin):
                 raise permissions.PermissionDenied
         permissions.check_manager_permissions()
 
-        before = self.parse_date_parameter(args["before"])
-        after = self.parse_date_parameter(args["after"])
+        before = self.parse_date_parameter(args["before"], "before")
+        after = self.parse_date_parameter(args["after"], "after")
         cursor_event_id = args["cursor_event_id"]
         limit = min(args["limit"], 1000)
         only_files = args["only_files"] == "true"
@@ -116,8 +116,8 @@ class LoginLogsResource(MethodView, ArgsMixin):
         # studio. They have no production for a scope, so only admins can
         # read them.
         permissions.check_admin_permissions()
-        before = self.parse_date_parameter(args["before"])
-        after = self.parse_date_parameter(args["after"])
+        before = self.parse_date_parameter(args["before"], "before")
+        after = self.parse_date_parameter(args["after"], "after")
         cursor_login_log_id = args["cursor_login_log_id"]
         limit = min(args["limit"], 1000)
         if cursor_login_log_id is not None and not fields.is_valid_id(

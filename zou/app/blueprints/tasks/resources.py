@@ -44,7 +44,6 @@ from zou.app.services import (
 )
 from zou.app.utils import (
     date_helpers,
-    fields,
     http_cache,
     permissions,
     query,
@@ -876,13 +875,7 @@ class PersonsTasksDatesResource(MethodView, ArgsMixin):
         """
         Get persons tasks dates
         """
-        # Normalize the `project_id` filter one time, before the branches on
-        # the role of the caller. If `?project_id=` is empty or only
-        # whitespace, the route uses no filter. Any other value that is not a
-        # UUID gets a 400 and does not reach the query as an invalid UUID.
-        project_id = (self.get_project_id() or "").strip() or None
-        if project_id is not None and not fields.is_valid_id(project_id):
-            raise WrongParameterException("Invalid project_id.")
+        project_id = self.get_project_id()
         project_ids = None
         busy_project_ids = None
         if not permissions.has_admin_permissions():
@@ -931,8 +924,8 @@ def check_open_tasks_filter_args(resource, args):
     if args["person_id"] not in (None, "unassigned"):
         for person_id in args["person_id"].split(","):
             resource.check_id_parameter(person_id)
-    resource.parse_date_parameter(args["start_date"])
-    resource.parse_date_parameter(args["due_date"])
+    resource.parse_date_parameter(args["start_date"], "start_date")
+    resource.parse_date_parameter(args["due_date"], "due_date")
 
 
 def check_open_tasks_access(project_id):

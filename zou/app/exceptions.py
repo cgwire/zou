@@ -1,17 +1,27 @@
 """
-Domain exceptions raised by the services.
+Domain exceptions that the services raise.
 
-The base class decides what the client gets when nothing catches the
-exception, so pick it deliberately:
+If no code catches the exception, its base class sets what the client
+gets. Thus, choose the base class carefully:
 
-- NotFound, BadRequest, Forbidden, Unauthorized, ServiceUnavailable are
-  werkzeug HTTP exceptions: Flask turns them into 404, 400, 403, 401 and
-  503 on its own, no handling needed in the resource.
-- Exception yields a 500. Those are the ones a resource *must* catch to
-  answer anything else, which several of them do (WrongDateFormatException
-  is caught for a 400, MalformedFileTreeException for a 400 too).
+- NotFound, BadRequest, Forbidden, Unauthorized and ServiceUnavailable
+  are werkzeug HTTP exceptions. Flask converts them to 404, 400, 403, 401
+  and 503, so the resource does not need to handle them.
+- Exception gives a 500. To send a different answer, a resource *must*
+  catch the exception. Several resources do this: they catch
+  WrongDateFormatException and MalformedFileTreeException for a 400.
+- Some Exception subclasses have an app-wide handler in
+  register_error_handlers (zou/app/__init__.py):
 
-So a new exception inheriting Exception is a 500 until a route handles it.
+  - WrongParameterException, WrongIdFormatException,
+    ModelWithRelationsDeletionException and
+    WrongTaskTypeForEntityException give a 400.
+  - TwoFactorAuthenticationRequiredException gives a 403.
+  - PreviewProcessingFailedException gives a 500 that shows its message
+    and dict.
+
+Thus, a new exception that inherits Exception gives a 500, until a route
+or register_error_handlers handles it.
 """
 
 from werkzeug.exceptions import (
@@ -133,8 +143,8 @@ class OutputTypeNotFoundException(NotFound):
 
 class JobQueueDisabledException(Exception):
     """
-    Raised when work that only a background worker can do is asked for
-    while the job queue is disabled.
+    Raised if a request asks for work that only a background worker can
+    do, and the job queue is disabled.
     """
 
 
@@ -330,7 +340,7 @@ class NoTwoFactorAuthenticationEnabled(Exception):
 
 class TwoFactorAuthenticationRequiredException(Exception):
     """
-    Exception raised when 2FA is enforced but user has not set it up.
+    Raised if 2FA is mandatory and the user has not configured it.
     """
 
 
@@ -370,9 +380,10 @@ class WrongParameterException(Exception):
 
 class PreviewProcessingFailedException(Exception):
     """
-    Raised when a preview file could not be processed server-side
-    (e.g. ffmpeg normalization or file storage failure). This is an
-    internal failure, not a client error.
+    Raised if the server cannot process a preview file, for example after
+    a failure of the ffmpeg normalization or of the file storage. This is
+    an internal failure, not a client error. The app handler sends the
+    message and the dict to the client with a 500.
     """
 
     def __init__(self, message, dict=None):
@@ -424,6 +435,7 @@ class LdapAccountConflictException(Exception):
     pass
 
 
-# Former misspelled names, kept so plugins written against them still import.
+# The old names with spelling errors. They stay so that the plugins that
+# use them can still import them.
 TooMuchLoginFailedAttemps = TooManyLoginFailedAttempts
 UnactiveUserException = InactiveUserException

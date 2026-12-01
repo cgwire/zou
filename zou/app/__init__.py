@@ -39,29 +39,30 @@ from zou.app.utils.flask_utils import (
 from zou.app.utils.oidc import oidc_client_for
 from zou.app.utils.saml import saml_client_for
 
-# Extensions are created unbound and attached to an app in create_app().
-# Models are declared against `db.Model`, which is available without an
-# app, so importing this module no longer needs a fully wired app.
+# The extensions have no app at creation: create_app() attaches them to
+# an app. The models use `db.Model`, which does not need an app. Thus the
+# import of this module does not need a fully configured app.
 db = SQLAlchemy()
 migrate = Migrate()
 jwt = JWTManager()
 mail = Mail()
 swagger = None
-# The module-level `app` is NOT created at import time: it is built
-# lazily by __getattr__ (bottom of this module) on first access, so
-# importing zou.app or any submodule stays side-effect free. Entry
-# points (wsgi, debug, event_stream, tests) either access `zou.app.app`
-# or call create_app() explicitly.
+# This module does NOT create the module-level `app` at import time.
+# __getattr__ (at the end of this module) builds it at the first access.
+# Thus the import of zou.app or of a submodule has no side effects. The
+# entry points (wsgi, debug, event_stream, tests) access `zou.app.app` or
+# call create_app() explicitly.
 
 
 def shutdown_session(exception=None):
     """
-    Clean up database session when application context is torn down.
-    This ensures connections are properly returned to the pool.
+    Close the database session when the application context ends:
 
-    Flask-SQLAlchemy automatically commits on successful requests and rolls back
-    on exceptions, but we ensure proper cleanup here to prevent connection
-    leaks.
+    1. If the context ends on an exception, roll back the session.
+    2. Remove the session, so that its connection returns to the pool.
+
+    Flask-SQLAlchemy does not commit anything here: the services commit
+    their own writes.
     """
     try:
         if exception is not None and db.session.is_active:
@@ -74,12 +75,14 @@ def shutdown_session(exception=None):
 
 def set_security_headers(response):
     """
-    Add baseline security headers to every response. nosniff stops the
-    browser from MIME-sniffing a response into an executable type, e.g.
-    rendering an uploaded file served as octet-stream as HTML. The
-    frame headers block cross-origin embedding (clickjacking) while
-    keeping same-origin embedding allowed, since Kitsu and Zou share
-    the same origin in the standard deployment.
+    Add the baseline security headers to each response.
+
+    - nosniff prevents MIME sniffing: the browser cannot change the type
+      of a response to an executable type. For example, it cannot show
+      an uploaded file served as octet-stream as HTML.
+    - The frame headers block cross-origin embedding (clickjacking). They
+      allow same-origin embedding, because Kitsu and Zou have the same
+      origin in the standard deployment.
     """
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -98,8 +101,9 @@ def page_not_found(error):
 
 def http_error(error):
     """
-    Return HTTP errors raised by resources (abort calls) as JSON instead
-    of the default werkzeug HTML page, as flask_restful used to do.
+    Return the HTTP errors that the resources raise (abort calls) as
+    JSON, not as the default werkzeug HTML page. If an error has its own
+    response, return this response unchanged.
     """
     if error.response is not None:
         return error.response
@@ -124,7 +128,7 @@ def preview_processing_failed(error):
     return jsonify(error=True, message=str(error), data=error.dict), 500
 
 
-def wrong_token_signature(error):
+def expired_token(error):
     return jsonify(error=True, message=str(error)), 401
 
 
@@ -149,8 +153,7 @@ def indexer_key_error(error):
     if error.code == "invalid_api_key":
         current_app.logger.error("The indexer key is rejected")
         return jsonify(error=True, message="The indexer key is rejected"), 500
-    else:
-        raise error
+    return server_error(error)
 
 
 def two_factor_auth_required(error):
@@ -166,10 +169,6 @@ def two_factor_auth_required(error):
 
 
 def server_error(error):
-    # HTTPExceptions (404, 405, ...) carry their own status code; let
-    # Flask render them normally instead of masking every one as a 500.
-    if isinstance(error, HTTPException):
-        return error
     stacktrace = traceback.format_exc()
     current_app.logger.error(
         f"Unhandled error on {request.method} {request.path}\n{stacktrace}"
@@ -179,8 +178,9 @@ def server_error(error):
             jsonify(error=True, message=str(error), stacktrace=stacktrace),
             500,
         )
-    # No exception details for the client in production: the message can
-    # embed internals (SQL, paths); everything is in the logs above.
+    # In production, do not send the exception details to the client: the
+    # message can contain internal data (SQL, paths). The log above has
+    # all the details.
     return jsonify(error=True, message="Internal server error."), 500
 
 
@@ -200,7 +200,7 @@ def register_error_handlers(app):
     app.register_error_handler(
         PreviewProcessingFailedException, preview_processing_failed
     )
-    app.register_error_handler(ExpiredSignatureError, wrong_token_signature)
+    app.register_error_handler(ExpiredSignatureError, expired_token)
     app.register_error_handler(
         ModelWithRelationsDeletionException, try_delete_model_with_relations
     )
@@ -218,7 +218,25 @@ def register_error_handlers(app):
     app.register_error_handler(Exception, server_error)
 
 
-def configure_auth(app):
+def configure_auth():
+    """
+    Register the JWT callbacks on the `jwt` extension.
+
+    The blocklist check:
+
+    - reads the person tokens in the Redis token store;
+    - reads the bot and API tokens through the jti saved on the person;
+    - counts a token as revoked if it has no jti or an unknown identity
+      type.
+
+    The user lookup rejects:
+
+    - unknown and inactive persons (it revokes the tokens of an inactive
+      person);
+    - invalid preview sessions;
+    - writes from preview accounts;
+    - while the 2FA setup is pending, each route outside the auth routes.
+    """
     from zou.app.services import persons_service, preview_accounts_service
     from zou.app.services.auth_service import logout
     from zou.app.utils import permissions
@@ -288,25 +306,38 @@ def configure_auth(app):
 
 
 def load_api(app, with_plugins=True):
+    """
+    Register the API routes, the event handlers and, if with_plugins is
+    True, the plugins on the given app. Then create TMP_DIR and register
+    the JWT callbacks.
+    """
     from zou.app import api
 
     api.configure(app, with_plugins=with_plugins)
 
     fs.mkdir_p(app.config["TMP_DIR"])
-    configure_auth(app)
+    configure_auth()
 
 
 def create_app(config_object=config, with_plugins=True):
     """
-    Build and wire a Zou Flask application: extensions, JSON provider,
-    error handlers, auth, storages and API routes. Nothing is built at
-    import time: entry points call this explicitly, and legacy
-    `from zou.app import app` imports get the same instance lazily via
-    the module __getattr__ below.
+    Build a Zou Flask application and connect its parts: monitoring,
+    media slots, extensions, JSON provider, CORS, SSO and indexer
+    clients, error handlers, auth, storages and API routes.
 
-    Assigns the module-level `app` early (before the API is loaded)
-    because blueprints and services imported during load_api still do
-    `from zou.app import app` at import time.
+    Side effects:
+
+    - The SAML client downloads the IdP metadata (network call).
+    - The function pushes the config values to Redis.
+    - The function creates TMP_DIR.
+
+    The import of this module builds nothing: the entry points call this
+    function explicitly. Legacy `from zou.app import app` imports get the
+    same instance lazily, through the module __getattr__ below.
+
+    The function sets the module-level `app` early (before it loads the
+    API). The reason: blueprints and services that load_api imports still
+    do `from zou.app import app` at import time.
     """
     global app, swagger
 
@@ -345,9 +376,7 @@ def create_app(config_object=config, with_plugins=True):
         )
 
     if config_object.SAML_ENABLED:
-        app.extensions["saml_client"] = saml_client_for(
-            config_object.SAML_METADATA_URL
-        )
+        init_saml_client(app, config_object)
 
     if config_object.OIDC_ENABLED:
         app.extensions["oidc_client"] = oidc_client_for(app)
@@ -367,18 +396,32 @@ def create_app(config_object=config, with_plugins=True):
     return app
 
 
+def init_saml_client(app, config_object):
+    """
+    Build the SAML client from the IdP metadata. If the IdP does not
+    answer, log the error and leave the client unset: the SAML routes
+    build it at the next login.
+    """
+    try:
+        app.extensions["saml_client"] = saml_client_for(
+            config_object.SAML_METADATA_URL
+        )
+    except Exception:
+        app.logger.exception("The SAML client could not be built")
+
+
 def warn_about_overridden_settings(app, config_object):
     """
-    Report the settings the runtime silently overrides, so they are not read
-    as being in effect.
+    Log a warning for each setting that the runtime silently overrides.
+    Thus a reader does not think that the setting is in effect.
     """
     from zou.app.services import preview_files_service
 
     try:
         is_remote = preview_files_service.is_remote_normalization_enabled()
     except Exception:
-        # The Nomad job name is read from Redis, which may not answer yet.
-        # Never turn a warning into a failed boot.
+        # The Nomad job name comes from Redis, and Redis can be unavailable
+        # at this time. A warning must never cause a failed boot.
         return
     if is_remote and not config_object.PREVIEW_SAVE_SOURCE_FILE:
         app.logger.warning(
@@ -390,12 +433,12 @@ def warn_about_overridden_settings(app, config_object):
 
 def __getattr__(name):
     """
-    Build the default application on first access to `zou.app.app`
-    (PEP 562). Keeps `from zou.app import app` and the gunicorn
-    `zou.app:app` entry point working while making the boot lazy:
-    importing zou.app or its submodules no longer wires the whole API.
-    Once built, create_app() assigns the module global, so this hook
-    only ever fires once per process.
+    Build the default application at the first access to `zou.app.app`
+    (PEP 562). Thus `from zou.app import app` and the gunicorn
+    `zou.app:app` entry point continue to work, and the boot is lazy:
+    the import of zou.app or of its submodules does not load the whole
+    API. After the build, create_app() sets the module global. Thus this
+    hook runs only once per process.
     """
     if name == "app":
         return create_app()

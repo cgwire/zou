@@ -249,8 +249,8 @@ class ToChecksResource(MethodView, ArgsMixin):
         if args["person_id"] not in (None, "unassigned"):
             for person_id in args["person_id"].split(","):
                 self.check_id_parameter(person_id)
-        self.parse_date_parameter(args["due_date_since"])
-        self.parse_date_parameter(args["due_date_until"])
+        self.parse_date_parameter(args["due_date_since"], "due_date_since")
+        self.parse_date_parameter(args["due_date_until"], "due_date_until")
         return todos_service.get_tasks_to_check(**args)
 
 

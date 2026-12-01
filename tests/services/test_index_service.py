@@ -1,9 +1,12 @@
-from unittest.mock import patch
+import unittest
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from tests.base import ApiDBTestCase, indexer_is_up
 from tests.services.cases import AssetsTestCase, PersonsTestCase, ShotsTestCase
+from zou.app import config
+from zou.app.indexer import indexing
 from zou.app.models.entity import Entity
 from zou.app.models.person import Person
 from zou.app.services import (
@@ -435,3 +438,23 @@ class SearchPersonsSerializationTestCase(ApiDBTestCase):
             person = self.search(minimal=minimal)
             self.assertNotIn("totp_secret", person)
             self.assertNotIn("password", person)
+
+
+class IndexerClientTestCase(unittest.TestCase):
+    def test_client_timeout_is_in_seconds(self):
+        with patch.dict(config.INDEXER, {"timeout": 5000}):
+            client = indexing.init_client()
+        self.assertEqual(client.config.timeout, 5)
+
+    def test_a_search_keeps_to_the_given_projects(self):
+        """
+        The project filter is what keeps the hits of the other projects
+        away from the user: it goes with the query to Meilisearch.
+        """
+        index = MagicMock()
+        index.search.return_value = {"hits": []}
+        indexing.search(index, "rabbit", ["project-a", "project-b"])
+        self.assertEqual(
+            index.search.call_args.args[1].get("filter"),
+            "project_id IN [project-a,project-b]",
+        )

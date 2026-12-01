@@ -90,6 +90,23 @@ class SamlRoutesTestCase(ApiDBTestCase):
             response.headers["Location"], "https://idp.example.com/sso"
         )
 
+    def test_login_builds_the_client_missing_at_startup(self):
+        del self.flask_app.extensions["saml_client"]
+        client = mock.MagicMock()
+        client.prepare_for_authenticate.return_value = (
+            None,
+            {"headers": [("Location", "https://idp.example.com/sso")]},
+        )
+        with mock.patch(
+            "zou.app.blueprints.auth.resources.saml_client_for",
+            return_value=client,
+        ):
+            response = self.app.get(
+                "auth/saml/login", headers=self.base_headers
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertIs(self.flask_app.extensions["saml_client"], client)
+
     def test_sso_provisions_new_user(self):
         response = self._post_sso(
             "newcomer@example.com",
