@@ -799,43 +799,132 @@ def check_user_password(settings, entry, password):
 def check_legacy_password(settings, person, password):
     """
     Check the password of a person by binding with an identity built from
-    its desktop login, without any search: the legacy LDAP login. Then read
-    its entry through that connection and return it as a user dict, or None
-    when the entry is gone or out of the configured group.
+    its desktop login, without any search: the legacy LDAP login. Then look
+    at the bound entry through that same connection and return why the
+    sync would deactivate it, or None (see get_legacy_refusal).
     """
     desktop_login = person["desktop_login"]
     if settings["LDAP_IS_AD_SIMPLE"]:
-        user = f"cn={desktop_login},{settings['LDAP_BASE_DN']}"
+        bound_dn = f"cn={desktop_login},{settings['LDAP_BASE_DN']}"
+        user = bound_dn
         authentication = ldap3.SIMPLE
     elif settings["LDAP_IS_AD"]:
+        bound_dn = None
         user = f"{settings['LDAP_DOMAIN']}\\{desktop_login}"
         authentication = ldap3.NTLM
     else:
-        user = f"uid={desktop_login},{settings['LDAP_BASE_DN']}"
+        bound_dn = f"uid={desktop_login},{settings['LDAP_BASE_DN']}"
+        user = bound_dn
         authentication = ldap3.SIMPLE
     conn = bind_user(settings, user, authentication, password)
     try:
-        return read_legacy_user(conn, settings, person)
+        return get_legacy_refusal(conn, settings, bound_dn, desktop_login)
     finally:
         conn.unbind()
 
 
-def read_legacy_user(conn, settings, person):
+def get_legacy_refusal(conn, settings, bound_dn, desktop_login):
     """
-    Entry of a person seen through its own connection, with the rules of the
-    sync (configured group, user filter), as a user dict. None when no entry
-    matches.
+    Why the sync would deactivate the bound entry: "out of LDAP_GROUP" or
+    "inactive". None when the connection proves neither. The legacy login
+    checked the password only: an entry, a group or a status the user
+    cannot read, or an entry without any status, keeps letting it in.
     """
-    entry = find_user_entry(
-        conn,
-        settings,
-        person["desktop_login"],
-        ldap_uid=person["ldap_uid"],
-        desktop_login=person["desktop_login"],
-    )
-    if entry is None:
+    entry = read_bound_entry(conn, settings, bound_dn, desktop_login)
+    if is_out_of_group(conn, settings, entry, bound_dn):
+        return "out of LDAP_GROUP"
+    if entry is not None and is_explicitly_inactive(entry, settings):
+        return "inactive"
+    return None
+
+
+def read_bound_entry(conn, settings, bound_dn, desktop_login):
+    """
+    Entry the connection is bound with, with its status attribute: the bound
+    DN itself, or after an NTLM bind the single entry of the sAMAccountName
+    (unique in the domain). None when it cannot be read.
+    """
+    if bound_dn is None:
+        base = settings["LDAP_BASE_DN"]
+        login = escape_filter_chars(desktop_login)
+        search_filter = f"(sAMAccountName={login})"
+        scope = ldap3.SUBTREE
+    else:
+        base = bound_dn
+        search_filter = "(objectClass=*)"
+        scope = ldap3.BASE
+    if is_ad(settings):
+        attributes = ["userAccountControl"]
+    else:
+        attributes = ["organizationalStatus"]
+    try:
+        conn.search(
+            compact_dn(base),
+            search_filter,
+            search_scope=scope,
+            attributes=attributes,
+        )
+    except (
+        ldap3.core.exceptions.LDAPOperationResult,
+        ldap3.core.exceptions.LDAPInvalidDnError,
+    ):
         return None
-    return entry_to_user(entry, settings)
+    if len(conn.entries) != 1:
+        return None
+    return conn.entries[0]
+
+
+def is_out_of_group(conn, settings, entry, bound_dn):
+    """
+    Whether the connection proves that the bound entry is out of the
+    configured group. A group the user cannot read proves nothing, nor does
+    an Active Directory entry the user cannot read. A group name shared by
+    several groups still raises.
+    """
+    group = settings["LDAP_GROUP"]
+    if len(group) == 0:
+        return False
+    try:
+        if is_ad(settings):
+            if entry is None:
+                return False
+            check_group_exists(conn, settings)
+            conn.search(
+                compact_dn(entry.entry_dn),
+                build_member_of_filter(settings, group),
+                search_scope=ldap3.BASE,
+            )
+            return len(conn.entries) == 0
+        dn = bound_dn if entry is None else entry.entry_dn
+        return normalize_dn(dn) not in get_group_member_dns(conn, settings)
+    except LdapAmbiguousGroupException:
+        raise
+    except (
+        LdapGroupNotFoundException,
+        ldap3.core.exceptions.LDAPOperationResult,
+    ) as exception:
+        current_app.logger.warning(
+            f"LDAP legacy login: LDAP_GROUP cannot be checked through the "
+            f"connection of the user, it is skipped: {exception}"
+        )
+        return False
+
+
+def is_explicitly_inactive(entry, settings):
+    """
+    Whether the entry carries a status that marks it inactive: the disabled
+    flag of userAccountControl on Active Directory, an organizationalStatus
+    other than active on OpenLDAP. An entry without status is not.
+    """
+    values = entry.entry_attributes_as_dict
+    if is_ad(settings):
+        flags = values.get("userAccountControl", [])
+        return len(flags) > 0 and bool(int(flags[0]) & 2)
+    statuses = [
+        str(status).lower()
+        for status in values.get("organizationalStatus", [])
+    ]
+    return len(statuses) > 0 and "active" not in statuses
 
 
 def check_bind(settings, user, authentication, password):
