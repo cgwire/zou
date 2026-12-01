@@ -304,6 +304,21 @@ def write_multithread_dict_errors(dict_errors, prefix, id, error):
         dict_errors[prefix][id] = error
 
 
+def get_worker_error_callback(dict_errors, prefix, id):
+    """
+    Build the error callback of a pool task: without it, the pool drops
+    the exception a worker raises outside its own error handling.
+    """
+
+    def record_error(error):
+        logger.error(f"Failed to sync {prefix} {id}", exc_info=error)
+        write_multithread_dict_errors(
+            dict_errors, prefix, id, "".join(traceback.format_exception(error))
+        )
+
+    return record_error
+
+
 def download_files_from_another_instance(
     project=None,
     multithreaded=False,
@@ -418,6 +433,9 @@ def download_thumbnails_from_another_instance(
                 pool.apply_async(
                     download_thumbnail_from_another_instance,
                     args,
+                    error_callback=get_worker_error_callback(
+                        dict_errors, "thumbnails", instance.id
+                    ),
                 )
 
 
@@ -505,6 +523,9 @@ def download_preview_files_from_another_instance(
             pool.apply_async(
                 download_preview_from_another_instance,
                 args,
+                error_callback=get_worker_error_callback(
+                    dict_errors, "previews", str(preview_file.id)
+                ),
             )
 
 
@@ -540,7 +561,13 @@ def download_preview_background_files_from_another_instance(
             download_preview_background_from_another_instance(*args)
         else:
             pool.apply_async(
-                download_preview_background_from_another_instance, args
+                download_preview_background_from_another_instance,
+                args,
+                error_callback=get_worker_error_callback(
+                    dict_errors,
+                    "preview-backgrounds",
+                    str(preview_background_file.id),
+                ),
             )
 
 
@@ -761,6 +788,9 @@ def download_attachment_files_from_another_instance(
             pool.apply_async(
                 download_attachment_file_from_another_instance,
                 args,
+                error_callback=get_worker_error_callback(
+                    dict_errors, "attachments", attachment_file.id
+                ),
             )
 
 

@@ -364,6 +364,39 @@ class MultithreadErrorsTestCase(unittest.TestCase):
         self.assertEqual(len(errors["previews"]), 50)
 
 
+class PoolWorkerErrorTestCase(ApiDBTestCase):
+    """
+    A multithreaded sync runs each download in a pool worker: an error
+    raised outside the download retries must still reach the report.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_person()
+        self.person.update({"has_avatar": True})
+
+    def test_a_worker_error_is_recorded(self):
+        # The workers close the session: read the ID before.
+        person_id = str(self.person.id)
+        errors = {}
+        pool = sync_files_service.Pool(2)
+        with mock.patch.object(
+            file_store,
+            "exists_picture",
+            side_effect=RuntimeError("storage down"),
+        ), mock.patch.object(gazu.client, "download") as download:
+            sync_files_service.download_thumbnails_from_another_instance(
+                "person", pool=pool, dict_errors=errors
+            )
+            pool.close()
+            pool.join()
+        download.assert_not_called()
+        thumbnail_errors = {
+            str(id): error for id, error in errors["thumbnails"].items()
+        }
+        self.assertIn("storage down", thumbnail_errors[person_id])
+
+
 class SyncSourceMovieTestCase(ApiDBTestCase):
     """
     Which movie prefixes are pulled from the other instance.
