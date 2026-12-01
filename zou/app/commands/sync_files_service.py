@@ -58,14 +58,6 @@ thumbnail_events = [
     "project",
 ]
 
-file_events = [
-    "preview-background-file:add-file",
-    "preview-file:add-file",
-    "organisation:set-thumbnail",
-    "person:set-thumbnail",
-    "project:set-thumbnail",
-]
-
 
 def run_last_events_files(minutes=0, limit=50):
     """
@@ -228,11 +220,7 @@ def download_entity_thumbnail(entity):
     Download thumbnail file for given entity from object storage and store it
     locally.
     """
-    local = LocalBackend(
-        "local", {"root": os.path.join(preview_folder, "pictures")}
-    )
-
-    file_path = local.path("thumbnails-" + str(entity.id))
+    file_path = local_picture.path(f"thumbnails-{entity.id}")
     if entity.has_avatar:
         download_file(
             file_path, "thumbnails", file_store.open_picture, str(entity.id)
@@ -296,7 +284,7 @@ def download_preview(preview_file):
 
 def write_multithread_dict_errors(dict_errors, prefix, id, error):
     """
-    Write a value in a dictionnary in a thread safe way.
+    Write a value in a dictionary in a thread safe way.
     """
     with lock:
         if prefix not in dict_errors:
