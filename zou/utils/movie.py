@@ -88,7 +88,8 @@ def extract_frame_from_movie(movie_path, frame_number, movie_fps):
     """
     Extract a frame from the movie at movie_path. It takes a picture at
     frame_number (1 is the first frame) and uses movie_fps to compute the
-    time. It returns the path of the PNG in the temporary folder.
+    time. It returns the path of the PNG in the temporary folder. If the
+    frame is past the end of the movie, it raises ValueError.
     """
     import opentimelineio as otio
 
@@ -115,6 +116,9 @@ def extract_frame_from_movie(movie_path, frame_number, movie_fps):
         log_ffmpeg_error(e, "extracting_frame")
         raise
 
+    # Past the end of the movie, ffmpeg exits with 0 and writes nothing.
+    if not os.path.exists(file_target_path):
+        raise ValueError(f"Frame {frame_number} is past the end of the movie.")
     return file_target_path
 
 

@@ -650,3 +650,12 @@ class MovieTestCase(unittest.TestCase):
                 video_track={"r_frame_rate": r_frame_rate}
             )
             self.assertAlmostEqual(fps, expected, places=2, msg=r_frame_rate)
+
+
+class ExtractFrameTestCase(unittest.TestCase):
+    def test_a_frame_past_the_end_is_a_value_error(self):
+        # ffmpeg exits with 0 and writes no picture past the last frame.
+        with self.assertRaises(ValueError):
+            movie.extract_frame_from_movie(
+                "./tests/fixtures/videos/test_preview_small.mp4", 500, 25
+            )
