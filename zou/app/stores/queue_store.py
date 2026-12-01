@@ -42,11 +42,10 @@ def count_workers():
     """
     Return the number of rq workers that listen to the job queue database.
     """
-    # Count the workers in-process rather than shelling out to `rq info
-    # --url redis://:<password>@...`: that put the Redis password in the
-    # argv of a subprocess any local user can read in ps, and the status
-    # probe is reachable without authentication, so its timing was the
-    # attacker's to choose.
+    # Do not shell out to `rq info --url redis://:<password>@...`: the
+    # Redis password goes in the argv of a subprocess any local user can
+    # read in ps, and the status probe is reachable without
+    # authentication, so an attacker chooses when it runs.
     connection = redis_client.get_client(
         config.KV_JOB_DB_INDEX, decode_responses=False
     )
@@ -55,6 +54,7 @@ def count_workers():
 
 def count_started_jobs():
     """
-    Return the number of jobs that run now in the job queue.
+    Return the number of jobs that run now in the job queue. The job
+    queue must be enabled (ENABLE_JOB_QUEUE).
     """
     return job_queue.started_job_registry.count

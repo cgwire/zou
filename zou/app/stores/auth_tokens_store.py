@@ -16,14 +16,15 @@ revoked_tokens_store = redis_client.get_client(
 
 def add(key, token, ttl=None):
     """
-    Store a token with key as access key.
+    Store the given value at given key. If ttl is set (seconds or
+    timedelta), the key expires after ttl.
     """
     return revoked_tokens_store.set(key, token, ex=ttl)
 
 
 def get(key):
     """
-    Retrieve auth token corresponding at given key.
+    Return the value stored at given key, or None if there is no value.
     """
     return revoked_tokens_store.get(key)
 
@@ -98,7 +99,8 @@ def _write_token_set(pipe, key, tokens, now):
 
 def delete(key):
     """
-    Remove auth token corresponding at given key.
+    Remove the value stored at given key. Return the number of removed
+    keys: 1 or 0.
     """
     return revoked_tokens_store.delete(key)
 
@@ -112,7 +114,8 @@ def keys():
 
 def clear():
     """
-    Clear all auth token stored in the store.
+    Remove all the keys of the store: revoked token IDs, password reset
+    tokens, email OTP counts and browser login codes.
     """
     for key in keys():
         delete(key)
@@ -120,6 +123,7 @@ def clear():
 
 def is_revoked(jti):
     """
-    Tell if a stored auth token is revoked or not.
+    Return True if the given token ID (jti) is in the blocklist. If Redis
+    is unreachable, the Redis error goes to the caller.
     """
     return get(jti) == "true"

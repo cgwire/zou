@@ -2,9 +2,9 @@
 Lazy, shared Redis client factory.
 
 redis.StrictRedis only opens a connection on the first command, so
-building a client is cheap and non-blocking; the stores used to force a
-connection at import time with a ping, which slowed startup and made the
-whole process fail when Redis was momentarily unreachable.
+building a client is cheap and non-blocking, and the process starts even
+when Redis is unreachable: the first command raises the connection
+error instead.
 
 Clients are memoized per (db index, decode_responses): a given logical
 store reuses the same client and its connection pool instead of opening

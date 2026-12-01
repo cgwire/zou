@@ -116,7 +116,8 @@ def sync_config():
     Read config values from environment variables and push them to
     Redis if absent or different. Called at app startup and by the
     ``reload-config`` CLI command.
-    Returns a dict of synced values.
+    Returns a dict of the environment values. If Redis is unreachable,
+    log a warning and return them anyway.
     """
     return {
         "user_limit": _sync(USER_LIMIT_KEY, config.USER_LIMIT),

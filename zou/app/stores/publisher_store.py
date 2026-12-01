@@ -8,6 +8,10 @@ socketio = None
 
 
 def publish(event, data):
+    """
+    Send the event to the ``/events`` namespace through the Redis message
+    queue. Do nothing if ``init`` could not connect to Redis.
+    """
     if socketio is not None:
         socketio.emit(event, data, namespace="/events")
 
@@ -17,6 +21,8 @@ def init():
     Initialize key value store that will be used for the event publishing.
     That way the main API takes advantage of Redis pub/sub capabilities to push
     events to the event stream API.
+    Return the Socket.IO client. If Redis is unreachable, return None and
+    leave the module without a client: ``publish`` then drops every event.
     """
     global socketio
 

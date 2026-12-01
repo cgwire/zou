@@ -243,6 +243,10 @@ LocalBackend.default_root = _default_root
 
 
 def make_storage(bucket):
+    """
+    Create the flask_fs storage of a bucket, its name prefixed with
+    FS_BUCKET_PREFIX. A write replaces the object of the same key.
+    """
     return flask_fs.Storage(
         f"{config.FS_BUCKET_PREFIX}{bucket}",
         overwrite=True,
@@ -274,7 +278,8 @@ def _setup_swift_auth(backend):
     sharing, each job asks Keystone for a new token. Every operation
     authenticates through get_auth, reads and exists() included. Private
     flask_fs members, flask-fs2 being pinned at 0.8.2 (see
-    _read_swift_range).
+    _read_swift_range). FS_SWIFT_TOKEN_CACHE_TTL at 0 or less turns the
+    sharing off.
     """
     import swiftclient
 
@@ -318,7 +323,8 @@ def _setup_swift_auth(backend):
 
 def clear_bucket(bucket):
     """
-    Delete all files in a storage bucket.
+    Delete all files in a storage bucket. The stored file registry is
+    not updated.
     """
     for filename in bucket.list_files():
         if isinstance(bucket.backend, LocalBackend):
@@ -332,6 +338,9 @@ def clear_bucket(bucket):
 
 
 def clear():
+    """
+    Delete all files of the pictures, movies and files buckets.
+    """
     clear_bucket(pictures)
     clear_bucket(movies)
     clear_bucket(files)
@@ -436,7 +445,7 @@ def exists_confirmed(bucket_name, prefix, id):
             return True
         # swift: flask-fs2 is pinned at 0.8.2, whose SwiftBackend._borrow is
         # a private pool-borrowing context manager (see _read_swift_range
-        # above for the same private-member trade-off).
+        # for the same private-member trade-off).
         backend = bucket.backend
         try:
             with backend._borrow() as conn:
@@ -454,7 +463,8 @@ def remove_files(files, force=False):
     stored file registry, and remove them right away when REMOVE_FILES
     or force is set: two registry transactions, whatever the number of
     objects. Without them, the objects stay in the storage until a purge
-    is allowed to remove them. If the registry cannot be reached, the
+    is allowed to remove them. A removal failure is recorded for the
+    purge job, not raised. If the registry cannot be reached, the
     objects are removed without it; the first failure is raised once
     they have all been tried.
     """
@@ -481,8 +491,9 @@ def _delete(bucket_name, prefix, id, force=False):
 def _delete_exact(bucket, key):
     """
     Remove the object of this exact key. Storage.delete removes every
-    object whose key starts with the given one on S3 (and GridFS): fine
-    for a UUID-suffixed key, a trap for anything else.
+    object whose key starts with the given one on S3 (and GridFS), and
+    on Swift when the exact key is missing: fine for a UUID-suffixed
+    key, a trap for anything else.
     """
     backend = bucket.backend
     if config.FS_BACKEND == "s3":
@@ -559,6 +570,9 @@ def make_read_generator(bucket, key, bucket_name=None):
 
     When ``bucket_name`` is provided and Prometheus is enabled, the generator
     records a ``download`` operation with cumulative byte count.
+
+    Raise ConfirmedFileNotFound when the object is missing: at the call,
+    or at the first chunk with the local backend.
     """
     return _measured_read(_read_chunks(bucket, key), key, bucket_name)
 
@@ -592,8 +606,8 @@ def _measured_read(read_stream, key, bucket_name=None):
 def can_stream_movie_ranges():
     """
     Tell whether a movie can be served straight from the object storage by
-    byte range. Encrypted Swift objects cannot: the cipher stream has to be
-    read from its start.
+    byte range. Encrypted objects (S3 or Swift) cannot: the cipher stream
+    has to be read from its start.
     """
     return (
         config.FS_BACKEND in ("s3", "swift")
@@ -633,7 +647,9 @@ def read_movie_range(prefix, id, range_header=None):
     Stream a movie from the object storage without caching it locally,
     the given ``Range`` header value (``bytes=start-end``) applied by the
     storage itself. Return ``(content_length, content_range, generator)``:
-    ``content_range`` is None when no range was asked.
+    ``content_range`` is None when no range was asked. Raise
+    ConfirmedFileNotFound when the movie is missing, and
+    RequestedRangeNotSatisfiable when the storage refuses the range.
     """
     key = make_key(prefix, id)
     backend = movies.backend

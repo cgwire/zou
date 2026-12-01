@@ -15,10 +15,9 @@ logger = logging.getLogger(__name__)
 
 def get_redis_client():
     """
-    The shared Redis client of the memoization database, where the locks
-    live. Opening a client and pinging it on every lock cost two round
-    trips per annotation save; the shared client connects lazily and is
-    reused. The tests replace this function with a fake store.
+    Return the shared Redis client of the memoization database, where the
+    locks live. The client connects lazily and all locks use it. The tests
+    replace this function with a fake store.
     """
     return redis_client.get_client(config.MEMOIZE_DB_INDEX)
 
@@ -31,6 +30,8 @@ def with_lock(lock_key, timeout=30, wait_timeout=35):
     (degraded mode: the operation proceeds without distributed
     serialization). Yields False only when Redis is reachable but
     the lock acquisition timed out (genuine contention).
+    The lock expires after timeout seconds, even if the body still runs.
+    Release errors (lock already expired, Redis unreachable) are ignored.
     """
     client = get_redis_client()
     if client is None:
