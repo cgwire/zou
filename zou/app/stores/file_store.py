@@ -392,15 +392,6 @@ def make_key(prefix, id):
     return f"{prefix}-{id}"
 
 
-def _read(bucket, key, bucket_name):
-    tracker = _ByteTracker()
-    with _measure("download", bucket_name, tracker=tracker):
-        data = bucket.read(key)
-        if data is not None:
-            tracker.add(len(data))
-    return data
-
-
 def _retry_on_auth_failure(operation):
     """
     Run an operation again, after a growing delay, as long as it fails
@@ -730,17 +721,9 @@ def add_picture(prefix, id, path):
     return _upload(pictures, prefix, id, path, "pictures")
 
 
-def get_picture(prefix, id):
-    return _read(pictures, make_key(prefix, id), "pictures")
-
-
 def open_picture(prefix, id):
     key = make_key(prefix, id)
     return make_read_generator(pictures, key, bucket_name="pictures")
-
-
-def read_picture(prefix, id):
-    return _read(pictures, make_key(prefix, id), "pictures")
 
 
 def exists_picture(prefix, id):
@@ -768,17 +751,9 @@ def add_movie(prefix, id, path):
     return _upload(movies, prefix, id, path, "movies")
 
 
-def get_movie(prefix, id):
-    return _read(movies, make_key(prefix, id), "movies")
-
-
 def open_movie(prefix, id):
     key = make_key(prefix, id)
     return make_read_generator(movies, key, bucket_name="movies")
-
-
-def read_movie(prefix, id):
-    return _read(movies, make_key(prefix, id), "movies")
 
 
 def exists_movie(prefix, id):
@@ -806,17 +781,9 @@ def add_file(prefix, id, path):
     return _upload(files, prefix, id, path, "files")
 
 
-def get_file(prefix, id):
-    return _read(files, make_key(prefix, id), "files")
-
-
 def open_file(prefix, id):
     key = make_key(prefix, id)
     return make_read_generator(files, key, bucket_name="files")
-
-
-def read_file(prefix, id):
-    return _read(files, make_key(prefix, id), "files")
 
 
 def exists_file(prefix, id):
