@@ -3,7 +3,10 @@ import unittest
 import uuid
 from unittest import mock
 
+from sqlalchemy import event
+
 from tests.base import ApiDBTestCase
+from zou.app import db
 from zou.app.commands import (
     sync_service,
 )
@@ -572,6 +575,44 @@ class RunMainDataSyncTestCase(ApiDBTestCase):
                 sync_service.event_name_model_path_map[event]
                 for event in sync_service.main_events
             ],
+        )
+
+
+class PushQueryTestCase(ApiDBTestCase):
+    """
+    The paged POST of a local query to the target instance.
+    """
+
+    def test_the_pages_are_read_in_a_stable_order(self):
+        """
+        Without ORDER BY, PostgreSQL may return two offset pages from
+        different orders: some rows are pushed twice, others never.
+        """
+        for index in range(3):
+            Studio.create(name=f"Studio {index}", color="#000000")
+        statements = []
+
+        def record(conn, cursor, statement, *args):
+            statements.append(statement)
+
+        event.listen(db.engine, "before_cursor_execute", record)
+        try:
+            with mock.patch.object(sync_service.gazu.client, "post") as post:
+                sync_service._push_query(
+                    "/import/kitsu/studios", Studio.query, batch_size=2
+                )
+        finally:
+            event.remove(db.engine, "before_cursor_execute", record)
+
+        pages = [statement for statement in statements if "LIMIT" in statement]
+        self.assertTrue(pages)
+        for statement in pages:
+            self.assertIn("ORDER BY studio.id", statement)
+        pushed = [
+            item["id"] for call in post.call_args_list for item in call.args[1]
+        ]
+        self.assertCountEqual(
+            pushed, [str(studio.id) for studio in Studio.get_all()]
         )
 
 

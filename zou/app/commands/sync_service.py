@@ -549,6 +549,8 @@ def _push_query(
 
     logger.info(f"  {display}: pushing {total_expected} rows...")
 
+    # Offset pages without ORDER BY can overlap: rows sent twice or never.
+    query = query.order_by(query.column_descriptions[0]["entity"].id)
     offset = 0
     total = 0
     failed = 0
