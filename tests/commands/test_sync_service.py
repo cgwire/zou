@@ -617,6 +617,27 @@ class RunMainDataSyncTestCase(ApiDBTestCase):
         )
 
 
+class PushProjectDataTestCase(ApiDBTestCase):
+    def test_a_production_unknown_locally_is_named(self):
+        """
+        Not reported as the traceback of a plain Exception.
+        """
+        with mock.patch.object(
+            sync_service.gazu, "set_host"
+        ), mock.patch.object(sync_service.gazu, "log_in"), mock.patch.object(
+            sync_service, "_push_batch"
+        ) as push_batch, self.assertRaises(
+            click.ClickException
+        ) as context:
+            sync_service.push_project_data(
+                "http://target", "login", "password", "Elsewhere"
+            )
+        push_batch.assert_not_called()
+        self.assertEqual(
+            context.exception.message, "Project Elsewhere not found locally."
+        )
+
+
 class PushQueryTestCase(ApiDBTestCase):
     """
     The paged POST of a local query to the target instance.

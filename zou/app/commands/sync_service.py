@@ -362,7 +362,8 @@ def push_project_data(
     types/statuses, asset types, studios) is assumed to already exist on
     the target with matching UUIDs: if it doesn't, the batches fail on a
     foreign-key violation. A failed batch is logged and the push goes on.
-    Raise an Exception when the project does not exist locally.
+    Raise a ClickException, which the CLI prints without a traceback, when
+    the project does not exist locally.
 
     ``throttle`` is a pause (in seconds) between every batch POST. Useful
     to spare the target instance under load: set it to 0.5 or 1.0 if the
@@ -378,7 +379,9 @@ def push_project_data(
 
     project = Project.get_by(name=project_name)
     if project is None:
-        raise Exception(f"Project '{project_name}' not found locally.")
+        raise click.ClickException(
+            f"Project {project_name} not found locally."
+        )
     project_id = str(project.id)
     logger.info(f"Pushing {project.name} ({project_id}) to {target}...")
 
