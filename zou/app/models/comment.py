@@ -91,6 +91,7 @@ class Comment(db.Model, BaseMixin, SerializerMixin):
     checklist = db.Column(JSONB, default=[])
     pinned = db.Column(db.Boolean)
     for_client = db.Column(db.Boolean(), default=False)
+    is_draft = db.Column(db.Boolean(), default=False)
     links = db.Column(db.ARRAY(db.String()))
 
     task_status_id = db.Column(

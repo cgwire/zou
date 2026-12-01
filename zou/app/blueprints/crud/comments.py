@@ -1,6 +1,7 @@
 from flask_jwt_extended import jwt_required
 
 from zou.app.blueprints.crud.base import BaseModelResource, BaseModelsResource
+from zou.app.exceptions import WrongParameterException
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.comment import Comment
 from zou.app.services import (
@@ -58,6 +59,7 @@ class CommentsResource(BaseModelsResource):
                 "task_id": instance_dict["object_id"],
                 "person_id": instance_dict["person_id"],
                 "for_client": instance_dict["for_client"],
+                "is_draft": instance_dict["is_draft"],
             },
             project_id=instance_dict.get("project_id", None),
         )
@@ -128,6 +130,24 @@ class CommentResource(BaseModelResource):
 
     def pre_update(self, instance_dict, data):
         self.task_status_change = False
+        self.publishing = (
+            instance_dict.get("is_draft", False)
+            and data.get("is_draft", None) is False
+        )
+        if data.get("is_draft", False) and not instance_dict.get(
+            "is_draft", False
+        ):
+            raise WrongParameterException(
+                "A comment cannot go back to draft once published."
+            )
+        if (
+            instance_dict.get("is_draft", False)
+            and data.get("task_status_id", None) is not None
+            and data["task_status_id"] != instance_dict["task_status_id"]
+        ):
+            raise WrongParameterException(
+                "A draft comment cannot change the task status."
+            )
         new_task_status_id = data.get("task_status_id", None)
         if new_task_status_id is not None and instance_dict[
             "task_status_id"
@@ -172,12 +192,32 @@ class CommentResource(BaseModelResource):
             )
 
         comments_service.clear_comment_cache(comment["id"])
-        if self.text_changed:
+        if (
+            self.text_changed
+            and not self.publishing
+            and not comment.get("is_draft", False)
+        ):
             notifications_service.reset_notifications_for_mentions(
                 comment,
                 persons_service.get_current_user()["id"],
                 self.previous_mentions,
             )
+        if self.publishing:
+            # A draft notifies nobody: its release is the post moment, so
+            # publishing runs the notifications and the news a comment of
+            # the task gets on creation.
+            task = tasks_service.get_task(task_id, relations=True)
+            comments_service.repost_comment_to_hashtag_tasks(comment)
+            comments_service.notify_comment_posted(task, comment, False)
+            # The draft was no activity of the task: it becomes the last
+            # comment now, unless a newer one already does.
+            if (
+                task["last_comment_date"] is None
+                or task["last_comment_date"] <= comment["created_at"]
+            ):
+                tasks_service.update_task(
+                    task["id"], {"last_comment_date": comment["created_at"]}
+                )
         return comment
 
     def emit_update_event(self, instance_dict):
@@ -192,6 +232,7 @@ class CommentResource(BaseModelResource):
                 "task_id": instance_dict["object_id"],
                 "person_id": instance_dict["person_id"],
                 "for_client": instance_dict["for_client"],
+                "is_draft": instance_dict["is_draft"],
             },
             project_id=task["project_id"],
         )
@@ -235,8 +276,12 @@ class CommentResource(BaseModelResource):
             change_for_client = "for_client" in data.keys() and data[
                 "for_client"
             ] != instance.get("for_client", False)
-            if change_for_client:
-                # Only managers (handled above) may toggle for_client.
+            change_is_draft = "is_draft" in data.keys() and data[
+                "is_draft"
+            ] != instance.get("is_draft", False)
+            if change_for_client or change_is_draft:
+                # Only managers (handled above) may toggle for_client and
+                # is_draft.
                 raise permissions.PermissionDenied
             is_supervisor = permissions.has_supervisor_permissions()
             is_supervisor_in_department = (

@@ -101,6 +101,7 @@ def create_comment(
     links=None,
     with_hashtags=True,
     for_client=False,
+    is_draft=False,
     posted_comments=None,
     _fired_automations=None,
     _automation_depth=0,
@@ -138,9 +139,10 @@ def create_comment(
         created_at=created_at,
         links=links,
         for_client=for_client,
+        is_draft=is_draft,
     )
 
-    if with_hashtags:
+    if with_hashtags and not is_draft:
         _handle_hashtags(author, task_type, task, text, posted_comments)
 
     # Read the value from the row: get_task is memoized, and a sync import
@@ -148,8 +150,15 @@ def create_comment(
     previous_task_status_id = str(
         tasks_service.get_task_raw(task_id).task_status_id
     )
-    task, status_changed = _manage_status_change(task_status, task, comment)
-    _manage_subscriptions(task, comment, status_changed)
+    if is_draft:
+        # A hidden comment is no activity of the task yet: the date of the
+        # last comment moves when the comment is published.
+        status_changed = False
+    else:
+        task, status_changed = _manage_status_change(
+            task_status, task, comment
+        )
+        notify_comment_posted(task, comment, status_changed)
     comment["task_status"] = task_status
     comment["person"] = author
 
@@ -204,6 +213,21 @@ def _handle_hashtags(person, task_type, task, text, posted_comments=None):
                     with_hashtags=False,
                 )
     return hashtags
+
+
+def repost_comment_to_hashtag_tasks(comment):
+    """
+    Post the sibling copies that the hashtags of a published comment ask for.
+
+    A draft expands no hashtags: its release is its post moment, so the copies
+    appear when it is published rather than while its text is still hidden.
+    """
+    if comment.get("is_draft", False):
+        return []
+    task = tasks_service.get_task(comment["object_id"], relations=True)
+    task_type = task_types_service.get_task_type(task["task_type_id"])
+    author = persons_service.get_person(comment["person_id"])
+    return _handle_hashtags(author, task_type, task, comment["text"])
 
 
 def _check_retake_capping(task_status, task, created_at=None):
@@ -321,10 +345,12 @@ def _manage_status_change(task_status, task, comment):
     return task, status_changed
 
 
-def _manage_subscriptions(task, comment, status_changed):
+def notify_comment_posted(task, comment, status_changed):
     """
     Notify the people who follow the task, and add news to the news stream.
-    Concepts are not in the news stream on purpose.
+    Concepts are not in the news stream on purpose. A comment reaches this
+    when it is posted: on creation, on its move to another task, or on the
+    publishing of a draft.
     """
     notifications_service.create_notifications_for_task_and_comment(
         task, comment, change=status_changed
@@ -804,6 +830,7 @@ def new_comment(
     created_at="",
     links=None,
     for_client=False,
+    is_draft=False,
 ):
     """
     Create a new comment for the given object, with its attachments. By
@@ -843,6 +870,7 @@ def new_comment(
         created_at=created_at_date,
         links=links,
         for_client=for_client,
+        is_draft=is_draft,
     )
 
     comment = comment.serialize(relations=True)
@@ -855,6 +883,7 @@ def new_comment(
             "task_status_id": task_status_id,
             "person_id": comment["person_id"],
             "for_client": comment["for_client"],
+            "is_draft": comment["is_draft"],
         },
         project_id=task["project_id"],
     )
@@ -916,22 +945,13 @@ def move_comment_to_task(comment_id, target_task_id):
             "task_status_id": comment_dict["task_status_id"],
             "person_id": comment_dict["person_id"],
             "for_client": comment_dict["for_client"],
+            "is_draft": comment_dict["is_draft"],
         },
         project_id=target_task["project_id"],
     )
 
-    notifications_service.create_notifications_for_task_and_comment(
-        target_task, comment_dict, change=False
-    )
-    if (
-        entities_service.get_entity(target_task["entity_id"])["entity_type_id"]
-        != entity_types_service.get_concept_type()["id"]
-    ):
-        news_service.create_news_for_task_and_comment(
-            target_task,
-            comment_dict,
-            created_at=comment_dict["created_at"],
-        )
+    if not comment_dict.get("is_draft", False):
+        notify_comment_posted(target_task, comment_dict, False)
 
     return comment_dict
 
@@ -1358,6 +1378,8 @@ def prepare_query(task_id, is_client, is_manager):
         ).filter(
             func.coalesce(ProjectPersonLink.role, Person.role) != "client"
         )
+    if not is_manager:
+        query = query.filter(Comment.is_draft.isnot(True))
     return query
 
 
@@ -1575,16 +1597,21 @@ def get_comment_preview_file(task_id, comment_id, preview_file_id):
     return preview_file.serialize()
 
 
-def get_comments_for_project(project_id, page=0, limit=None, cursor_id=None):
+def get_comments_for_project(
+    project_id, page=0, limit=None, cursor_id=None, is_manager=False
+):
     """
     Return all comments of the given project, a page of them, or the comments
-    after a cursor (see query_utils.get_paginated_results).
+    after a cursor (see query_utils.get_paginated_results). The drafts show
+    to a manager only.
     """
     query = (
         Comment.query.join(Task, Task.id == Comment.object_id)
         .filter(Task.project_id == project_id)
         .order_by(Comment.updated_at.desc())
     )
+    if not is_manager:
+        query = query.filter(Comment.is_draft.isnot(True))
     result = query_utils.get_paginated_results(
         query, page, limit, cursor_id=cursor_id
     )
@@ -1632,6 +1659,8 @@ def add_preview_file_to_comment(comment_id, person_id, task_id, revision=None):
     preview-file:new and comment:update, and return the preview file as a dict.
     """
     comment = get_comment_raw(comment_id)
+    if comment.is_draft:
+        raise WrongParameterException("A draft comment cannot carry previews.")
     news = News.get_by(comment_id=comment_id)
     task = Task.get(comment.object_id)
     project_id = str(task.project_id)

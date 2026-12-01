@@ -185,6 +185,9 @@ def create_notifications_for_task_and_reply(task, comment, reply):
     emit notification:new for each notification and return the ids of the
     recipients that are not mentions.
     """
+    if comment.get("is_draft", False):
+        # A draft notifies nobody, and the replies under it are part of it.
+        return []
     recipient_ids = get_notification_recipients(task, comment["replies"])
     if reply["person_id"] in recipient_ids:
         recipient_ids.remove(reply["person_id"])
@@ -256,6 +259,10 @@ def reset_notifications_for_mentions(comment, editor_id, previous_mentions):
     also have a row that the removal of old data deleted. Return the created
     notifications.
     """
+    if comment.get("is_draft", False):
+        # A draft notifies nobody: its release is the post moment, and the
+        # normal post path then creates the notifications of its final text.
+        return []
     task = tasks_service.get_task(comment["object_id"])
     # Use the author of the comment, also when another person adds the mention.
     # The listing uses the role of this author to hide the text of a client
