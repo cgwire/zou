@@ -28,7 +28,6 @@ from flask import jsonify, request
 from flask_jwt_extended import (
     get_current_user,
     get_jwt_identity,
-    jwt_required,
     verify_jwt_in_request,
 )
 from flask_socketio import (
@@ -307,12 +306,6 @@ def on_error(error):
     change: the connection stays open.
     """
     app.logger.error(error)
-
-
-@app.route("/rooms", methods=["GET", "POST"])
-@jwt_required()
-def rooms():
-    return jsonify({"name": f"{config.APP_NAME} Review rooms"})
 
 
 @socketio.on("preview-room:open-playlist", namespace="/events")
