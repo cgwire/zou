@@ -385,12 +385,7 @@ def push_project_data(
     project_id = str(project.id)
     logger.info(f"Pushing {project.name} ({project_id}) to {target}...")
 
-    _push_batch(
-        "/import/kitsu/projects",
-        [project.serialize(relations=True)],
-        batch_size,
-        silent=silent,
-    )
+    _push_project(project, silent=silent)
 
     _push_query(
         "/import/kitsu/metadata-descriptors",
@@ -610,29 +605,18 @@ def _push_query(
         logger.info(f"  {display}: pushed {total} rows")
 
 
-def _push_batch(path, payload, batch_size=200, label=None, silent=True):
+def _push_project(project, silent=True):
     """
-    One-shot POST helper for the small pre-built lists (e.g. the
-    project itself). For query-driven pushes, use _push_query.
+    POST the project itself to the target instance.
     """
-    display = label or path
+    path = "/import/kitsu/projects"
     post_path = f"{path}?silent=true" if silent else path
-    total = len(payload)
-    failed = 0
-    for offset in range(0, total, batch_size):
-        chunk = payload[offset : offset + batch_size]
-        try:
-            gazu.client.post(post_path, chunk)
-        except Exception:
-            logger.error(f"  {display}: batch {offset} failed", exc_info=1)
-            failed += len(chunk)
-    if failed:
-        logger.warning(
-            f"  {display}: pushed {total - failed}/{total} rows "
-            f"({failed} failed)"
-        )
+    try:
+        gazu.client.post(post_path, [project.serialize(relations=True)])
+    except Exception:
+        logger.error(f"  {path}: failed", exc_info=1)
     else:
-        logger.info(f"  {display}: pushed {total} rows")
+        logger.info(f"  {path}: pushed")
 
 
 def add_time_window(path, minutes):

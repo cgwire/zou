@@ -625,14 +625,14 @@ class PushProjectDataTestCase(ApiDBTestCase):
         with mock.patch.object(
             sync_service.gazu, "set_host"
         ), mock.patch.object(sync_service.gazu, "log_in"), mock.patch.object(
-            sync_service, "_push_batch"
-        ) as push_batch, self.assertRaises(
+            sync_service, "_push_project"
+        ) as push_project, self.assertRaises(
             click.ClickException
         ) as context:
             sync_service.push_project_data(
                 "http://target", "login", "password", "Elsewhere"
             )
-        push_batch.assert_not_called()
+        push_project.assert_not_called()
         self.assertEqual(
             context.exception.message, "Project Elsewhere not found locally."
         )
