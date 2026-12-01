@@ -216,7 +216,7 @@ def register_error_handlers(app):
     app.register_error_handler(Exception, server_error)
 
 
-def configure_auth(app):
+def configure_auth():
     """
     Register the JWT callbacks on the `jwt` extension. The blocklist
     check reads person tokens in the Redis token store and bot or API
@@ -305,7 +305,7 @@ def load_api(app, with_plugins=True):
     api.configure(app, with_plugins=with_plugins)
 
     fs.mkdir_p(app.config["TMP_DIR"])
-    configure_auth(app)
+    configure_auth()
 
 
 def create_app(config_object=config, with_plugins=True):
