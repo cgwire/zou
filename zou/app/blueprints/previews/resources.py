@@ -804,7 +804,8 @@ class BaseNewPreviewFilePicture:
             except Exception as e:
                 # Real processing failure on the server (ffmpeg, storage,
                 # normalization...): the client is not the cause. Report it as
-                # a 500 and keep the underlying error for diagnosis.
+                # a 500. The underlying error goes to the logs only: it can
+                # hold temporary paths and ffmpeg output.
                 current_app.logger.error(e, exc_info=1)
                 if normalize:
                     message = "Movie preview normalization failed."
@@ -818,9 +819,7 @@ class BaseNewPreviewFilePicture:
                     instance_id, force=True
                 )
                 if abort_on_failed:
-                    raise PreviewProcessingFailedException(
-                        message, dict={"reason": str(e)}
-                    )
+                    raise PreviewProcessingFailedException(message)
                 return None
             preview_file = preview_files_service.update_preview_file(
                 instance_id,

@@ -8,8 +8,8 @@ from zou.app.services import preview_files_service
 class PreviewProcessingFailureTestCase(ApiDBTestCase):
     """
     A server-side movie processing failure (ffmpeg, storage...) must be
-    reported as a 500 with the underlying reason, not as a 400 mislabelled
-    as a normalization problem.
+    reported as a 500, not as a 400 mislabelled as a normalization
+    problem. The underlying error stays in the logs.
     """
 
     def setUp(self):
@@ -43,8 +43,8 @@ class PreviewProcessingFailureTestCase(ApiDBTestCase):
     @mock.patch(
         "zou.app.services.preview_files_service.prepare_and_store_movie"
     )
-    def test_processing_failure_returns_500_with_reason(self, mocked):
-        mocked.side_effect = Exception("ffmpeg exploded")
+    def test_processing_failure_returns_500_without_the_error(self, mocked):
+        mocked.side_effect = Exception("ffmpeg exploded in /tmp/zou")
         preview_file_id, movie_path = self.add_movie_preview()
 
         response = self.upload_file(
@@ -55,9 +55,7 @@ class PreviewProcessingFailureTestCase(ApiDBTestCase):
         message = response.get("message", "")
         self.assertIn("processing failed", message)
         self.assertIn("normalization disabled", message)
-        self.assertEqual(
-            response.get("data", {}).get("reason"), "ffmpeg exploded"
-        )
+        self.assertNotIn("ffmpeg exploded", str(response))
 
     @mock.patch("zou.app.blueprints.previews.resources.movie.save_file")
     def test_truncated_upload_is_rejected_and_cleaned_up(self, mock_save):
@@ -86,8 +84,7 @@ class PreviewProcessingFailureTestCase(ApiDBTestCase):
             code=500,
         )
 
-        reason = response.get("data", {}).get("reason", "")
-        self.assertIn("partially written", reason)
+        self.assertIn("normalization failed", response["message"])
         self.assertFalse(os.path.exists(saved["path"]))
 
     @mock.patch("zou.app.config.ENABLE_JOB_QUEUE", True)
