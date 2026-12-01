@@ -123,7 +123,7 @@ def preview_processing_failed(error):
     return jsonify(error=True, message=str(error), data=error.dict), 500
 
 
-def wrong_token_signature(error):
+def expired_token(error):
     return jsonify(error=True, message=str(error)), 401
 
 
@@ -164,10 +164,6 @@ def two_factor_auth_required(error):
 
 
 def server_error(error):
-    # HTTPExceptions (404, 405, ...) carry their own status code; let
-    # Flask render them normally instead of masking every one as a 500.
-    if isinstance(error, HTTPException):
-        return error
     stacktrace = traceback.format_exc()
     current_app.logger.error(
         f"Unhandled error on {request.method} {request.path}\n{stacktrace}"
@@ -198,7 +194,7 @@ def register_error_handlers(app):
     app.register_error_handler(
         PreviewProcessingFailedException, preview_processing_failed
     )
-    app.register_error_handler(ExpiredSignatureError, wrong_token_signature)
+    app.register_error_handler(ExpiredSignatureError, expired_token)
     app.register_error_handler(
         ModelWithRelationsDeletionException, try_delete_model_with_relations
     )
