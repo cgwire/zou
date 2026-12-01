@@ -38,6 +38,7 @@ from flask_socketio import (
     emit,
     join_room,
     leave_room,
+    rooms as socket_rooms,
 )
 
 from zou.app import config, create_app
@@ -85,6 +86,14 @@ def _check_room_access(playlist_id):
         return True
     except Exception:
         return False
+
+
+def _is_in_room(room_id):
+    """
+    Tell whether the socket of the current event is in the given room, that
+    is, it opened that playlist with the room access check.
+    """
+    return room_id in socket_rooms()
 
 
 def _add_user_to_room_index(user_id, room_id):
@@ -394,12 +403,14 @@ def _is_preview_user():
 def on_room_updated(data, only_newcomer=False):
     """
     Store the playing state of the given room and send it to the room.
-    There is no access check on the room: only the preview accounts are
-    refused.
+    Only a socket in the room (see on_open_playlist) can change it, and the
+    preview accounts are refused.
     """
     if _is_preview_user():
         return
     room, room_id = _get_room_from_data(data)
+    if not _is_in_room(room_id):
+        return
     rooms_data[room_id] = _update_room_playing_status(data, room)
     event_data = {"only_newcomer": only_newcomer, **rooms_data[room_id]}
     emit("preview-room:room-updated", event_data, room=room_id)
@@ -409,12 +420,14 @@ def on_room_updated(data, only_newcomer=False):
 @authenticated
 def on_add_annotation(data):
     """
-    Send the data to the review room. There is no access check on the
-    room: only the preview accounts are refused.
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it, and the preview accounts are refused.
     """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:add-annotation", data, room=room_id)
 
 
@@ -422,12 +435,14 @@ def on_add_annotation(data):
 @authenticated
 def on_remove_annotation(data):
     """
-    Send the data to the review room. There is no access check on the
-    room: only the preview accounts are refused.
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it, and the preview accounts are refused.
     """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:remove-annotation", data, room=room_id)
 
 
@@ -435,12 +450,14 @@ def on_remove_annotation(data):
 @authenticated
 def on_update_annotation(data):
     """
-    Send the data to the review room. There is no access check on the
-    room: only the preview accounts are refused.
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it, and the preview accounts are refused.
     """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:update-annotation", data, room=room_id)
 
 
@@ -448,12 +465,14 @@ def on_update_annotation(data):
 @authenticated
 def on_change_version(data):
     """
-    Send the data to the review room. There is no access check on the
-    room: only the preview accounts are refused.
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it, and the preview accounts are refused.
     """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:change-version", data, room=room_id)
 
 
@@ -461,12 +480,14 @@ def on_change_version(data):
 @authenticated
 def on_panzoom_changed(data):
     """
-    Send the data to the review room. There is no access check on the
-    room: only the preview accounts are refused.
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it, and the preview accounts are refused.
     """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:panzoom-changed", data, room=room_id)
 
 
@@ -474,12 +495,14 @@ def on_panzoom_changed(data):
 @authenticated
 def on_comparison_panzoom_changed(data):
     """
-    Send the data to the review room. There is no access check on the
-    room: only the preview accounts are refused.
+    Send the data to the review room. Only a socket in the room (see
+    on_open_playlist) can send it, and the preview accounts are refused.
     """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
+    if not _is_in_room(room_id):
+        return
     emit("preview-room:comparison-panzoom-changed", data, room=room_id)
 
 

@@ -34,16 +34,16 @@ def called_names(node):
     return names
 
 
-def returns_when_refused(statement):
+def returns_when_refused(statement, check="_check_room_access"):
     """
-    Tell whether given statement is `if not _check_room_access(...):`
-    followed by a return.
+    Tell whether given statement is `if not <check>(...):` followed by a
+    return.
     """
     return (
         isinstance(statement, ast.If)
         and isinstance(statement.test, ast.UnaryOp)
         and isinstance(statement.test.op, ast.Not)
-        and "_check_room_access" in called_names(statement.test)
+        and check in called_names(statement.test)
         and any(isinstance(child, ast.Return) for child in statement.body)
     )
 
@@ -70,6 +70,34 @@ class EventStreamRoomAccessTestCase(unittest.TestCase):
                         checked = True
                         break
                     self.assertFalse(called_names(statement) & ROOM_WRITES)
+                self.assertTrue(checked)
+
+    def test_a_socket_outside_the_room_cannot_drive_it(self):
+        """
+        Only a socket that opened the playlist, thus passed the room check,
+        is in the room. Another socket must not change the room state,
+        create a room entry, or reach the members of the room.
+        """
+        self.assertIn(
+            "socket_rooms", called_names(function_node("_is_in_room"))
+        )
+        for handler in EventStreamPreviewAccountTestCase.WRITE_HANDLERS:
+            with self.subTest(handler=handler):
+                checked = False
+                for statement in function_node(handler).body:
+                    if returns_when_refused(statement, "_is_in_room"):
+                        checked = True
+                        break
+                    self.assertFalse(called_names(statement) & ROOM_WRITES)
+                    self.assertNotIn(
+                        "rooms_data",
+                        {
+                            n.value.id
+                            for n in ast.walk(statement)
+                            if isinstance(n, ast.Subscript)
+                            and isinstance(n.value, ast.Name)
+                        },
+                    )
                 self.assertTrue(checked)
 
 
