@@ -479,6 +479,9 @@ def add_empty_soundtrack(file_path, try_count=1):
         logger.error(f"Err code: {sp.returncode}")
         if try_count <= 1:
             width, height = get_movie_size(file_path)
+            # libx264 refuses an odd dimension with yuv420p.
+            if width % 2 == 1:
+                width = width + 1
             if height % 2 == 1:
                 height = height + 1
             stream = ffmpeg.input(file_path)

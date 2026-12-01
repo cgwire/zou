@@ -139,6 +139,24 @@ class MovieTestCase(unittest.TestCase):
         self.assertEqual(ret, 0)
         self.assertTrue(movie.has_soundtrack(webm_path))
 
+    def test_soundtrack_of_a_webm_upload_with_an_odd_width(self):
+        # The mp4 container refuses the VP8 video as is, so the retry
+        # re-encodes it with libx264, which needs even dimensions.
+        webm_path = str(Path(self.tmpdir) / "odd.webm.tmp")
+        ffmpeg.input(
+            "testsrc=size=321x241:rate=25:duration=1", f="lavfi"
+        ).output(
+            webm_path, vcodec="libvpx", pix_fmt="yuv420p", an=None, f="webm"
+        ).overwrite_output().run(
+            quiet=True
+        )
+
+        ret, _, _ = movie.add_empty_soundtrack(webm_path)
+
+        self.assertEqual(ret, 0)
+        self.assertTrue(movie.has_soundtrack(webm_path))
+        self.assertEqual(movie.get_movie_size(webm_path), (322, 242))
+
     def test_soundtrack_keeps_every_frame_of_a_movie_with_b_frames(self):
         # cgwire/zou#1310: the duration of an upload can change by a
         # fraction of a millisecond with the silent track, depending on the
