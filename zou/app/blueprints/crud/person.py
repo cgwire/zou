@@ -131,6 +131,17 @@ def check_display_date_format(data):
         )
 
 
+def check_email(email):
+    """
+    Return the normalized email. Reject the request with a 400 when the
+    address is not valid.
+    """
+    try:
+        return auth.validate_email(email)
+    except auth.EmailNotValidException as e:
+        raise WrongParameterException(str(e))
+
+
 def check_current_credentials(email):
     """
     Reject the request with a 400 if its body does not prove again the
@@ -301,10 +312,7 @@ class PersonsResource(BaseModelsResource):
                 raise WrongParameterException("Expiration date is not valid.")
 
         if "email" in data:
-            try:
-                data["email"] = auth.validate_email(data["email"])
-            except auth.EmailNotValidException as e:
-                raise WrongParameterException(str(e))
+            data["email"] = check_email(data["email"])
 
             if not data.get("is_bot", False):
                 if persons_service.is_email_used(data["email"]):
@@ -436,10 +444,7 @@ class PersonResource(BaseModelResource, ArgsMixin):
                 )
 
         if "email" in data:
-            try:
-                data["email"] = auth.validate_email(data["email"])
-            except auth.EmailNotValidException as e:
-                raise WrongParameterException(str(e))
+            data["email"] = check_email(data["email"])
 
             person = persons_service.get_person_raw(instance_id)
             is_bot = data.get("is_bot", person.is_bot)
@@ -481,12 +486,24 @@ class PersonResource(BaseModelResource, ArgsMixin):
             # admin can change the is_bot flag of the row on their own account.
             and permissions.has_person_permissions()
         ):
+            # The credentials use up an email code, a recovery code, or a
+            # FIDO challenge: the format and domain of the address are
+            # checked before them, a check that reads no account. Whether
+            # the address is in use is checked after them only: the person
+            # list does not answer it for a client, nor for the address of
+            # a preview account, and a session alone must not get it here.
+            check_email(data["email"])
             check_current_credentials(instance_dict["email"])
         if (
             not instance_dict.get("active", False)
             and data.get("active", False)
             and not instance_dict.get("is_bot", False)
             and not data.get("is_bot", False)
+            # A guest takes no seat, unless this request turns it into a user.
+            and not (
+                instance_dict.get("is_guest", False)
+                and data.get("is_guest", True)
+            )
             and persons_service.is_user_limit_reached()
         ):
             raise WrongParameterException("User limit reached.")

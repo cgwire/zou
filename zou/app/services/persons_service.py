@@ -660,7 +660,7 @@ def update_password(email, password):
 def update_person(person_id, data, bypass_protected_accounts=False):
     """
     Update the given person with the given data. Index the person again,
-    emit person:update and clear the person cache. If the person is a bot
+    clear the person cache and emit person:update. If the person is a bot
     and data has an expiration date, make a new access token. Return it
     with the person.
 
@@ -724,8 +724,8 @@ def update_person(person_id, data, bypass_protected_accounts=False):
     index_service.remove_person_index(person_id)
     if person.active:
         index_service.index_person(person)
-    events.emit("person:update", {"person_id": person_id})
     clear_person_cache()
+    events.emit("person:update", {"person_id": person_id})
     if regenerate_token:
         return {
             "access_token": access_token,

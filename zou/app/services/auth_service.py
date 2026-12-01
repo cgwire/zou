@@ -58,7 +58,7 @@ from zou.app.services import (
     templates_service,
 )
 from zou.app.stores import auth_tokens_store
-from zou.app.utils import auth, date_helpers, emails
+from zou.app.utils import auth, date_helpers, emails, events
 from zou.app.utils.email_i18n import get_email_translation
 
 MAX_LOGIN_FAILED_ATTEMPS = 5
@@ -839,27 +839,43 @@ def get_fido_attested_credential_data_from_person(
 ):
     """
     Make again the fido2 credential objects from the JSON stored on the
-    person.
+    person: one per stored key, or three for a key saved without the
+    length of its ID (see get_fido_credential_ids).
     """
     credentials = []
     if isinstance(fido_person_credentials, list):
         for credential in fido_person_credentials:
-            credentials.append(
+            aaguid = int2bytes(credential["aaguid"], 16)
+            public_key = {
+                1: credential["public_key"]["1"],
+                3: credential["public_key"]["3"],
+                -1: credential["public_key"]["-1"],
+                -2: int2bytes(credential["public_key"]["-2"]),
+                -3: int2bytes(credential["public_key"]["-3"]),
+            }
+            credentials.extend(
                 AttestedCredentialData.create(
-                    int2bytes(credential["aaguid"], 16),
-                    int2bytes(credential["credential_id"]),
-                    dict(
-                        {
-                            1: credential["public_key"]["1"],
-                            3: credential["public_key"]["3"],
-                            -1: credential["public_key"]["-1"],
-                            -2: int2bytes(credential["public_key"]["-2"]),
-                            -3: int2bytes(credential["public_key"]["-3"]),
-                        }
-                    ),
+                    aaguid, credential_id, public_key
                 )
+                for credential_id in get_fido_credential_ids(credential)
             )
     return credentials
+
+
+def get_fido_credential_ids(credential):
+    """
+    Return the binary IDs a stored FIDO credential may have. The ID is
+    stored as an integer, which drops its leading zero bytes, so its byte
+    length is stored next to it. A credential saved without that length
+    gets its shortest form and the forms with one or two leading zero
+    bytes: the key answers only to the one it made, and the signature is
+    still checked against the stored public key.
+    """
+    credential_id = credential["credential_id"]
+    if "credential_id_length" in credential:
+        return [int2bytes(credential_id, credential["credential_id_length"])]
+    shortest_id = int2bytes(credential_id)
+    return [b"\x00" * zeros + shortest_id for zeros in range(3)]
 
 
 def pre_register_fido(person_id):
@@ -909,10 +925,12 @@ def register_fido(
     # Keep the state until here: if the factor is refused, the
     # registration stays pending.
     session.pop(state_key)
+    credential_id = auth_data.credential_data.credential_id
     credential_data = {
         "device_name": device_name,
         "aaguid": bytes2int(auth_data.credential_data.aaguid),
-        "credential_id": bytes2int(auth_data.credential_data.credential_id),
+        "credential_id": bytes2int(credential_id),
+        "credential_id_length": len(credential_id),
         "public_key": dict(
             {
                 **auth_data.credential_data.public_key,
@@ -969,7 +987,8 @@ def get_challenge_fido(person_id):
 def disable_two_factor_authentication_for_person(person_id):
     """
     Disable all the 2FA methods of a person and remove their recovery
-    codes.
+    codes. Emit person:update, so that the open sessions of the person
+    reload it.
     """
     person = Person.get(person_id)
     if not person_two_factor_authentication_enabled_raw(person):
@@ -984,6 +1003,7 @@ def disable_two_factor_authentication_for_person(person_id):
     person.preferred_two_factor_authentication = None
     person.commit()
     persons_service.clear_person_cache()
+    events.emit("person:update", {"person_id": person_id})
     return True
 
 
