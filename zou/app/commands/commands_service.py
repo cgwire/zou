@@ -159,12 +159,10 @@ DOMAIN_TASK_TYPES = {
 
 def clean_auth_tokens():
     """
-    Remove all revoked tokens from the key value
-    store.
+    Do nothing: the revoked tokens leave the blocklist when they expire.
+    Deleting them earlier makes them valid again.
     """
-    for key in auth_tokens_store.keys():
-        if auth_tokens_store.is_revoked(key):
-            auth_tokens_store.delete(key)
+    print("Nothing to clean: revoked tokens leave the store when they expire.")
 
 
 def clear_all_auth_tokens():

@@ -382,7 +382,9 @@ def create_admin(email, password):
 
 @cli.command()
 def clean_auth_tokens():
-    "Remove revoked tokens."
+    """
+    Do nothing. Revoked tokens leave the store when they expire.
+    """
     from zou.app.commands import commands_service as commands
 
     commands.clean_auth_tokens()
@@ -390,7 +392,11 @@ def clean_auth_tokens():
 
 @cli.command()
 def clear_all_auth_tokens():
-    "Remove all authentication tokens."
+    """
+    Remove all authentication data: the revoked tokens (logged-out
+    sessions become valid again until they expire), the reset links, the
+    email OTP counts and the login codes.
+    """
     from zou.app.commands import commands_service as commands
 
     commands.clear_all_auth_tokens()
