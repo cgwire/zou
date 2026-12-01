@@ -20,6 +20,7 @@ from zou.app import config
 from zou.app.blueprints.previews.schemas import (
     AnnotationsUpdateSchema,
     ExtractAnnotatedFrameSchema,
+    ExtractFrameSchema,
     PreviewFilePositionSchema,
     PreviewFileTrimSchema,
     PreviewFileUploadSchema,
@@ -1743,7 +1744,7 @@ class RunningPreviewFiles(MethodView, ArgsMixin):
         )
 
 
-class ExtractFrameFromPreview(MethodView, ArgsMixin):
+class ExtractFrameFromPreview(MethodView):
     """
     Extract the current frame of the preview.
     """
@@ -1754,13 +1755,13 @@ class ExtractFrameFromPreview(MethodView, ArgsMixin):
         """
         Extract frame from preview
         """
-        args = self.get_args([("frame_number", 0, False, int)])
+        args = validation_utils.validate_request_body(ExtractFrameSchema)
         preview_file = files_service.get_preview_file(preview_file_id)
         task = tasks_service.get_task(preview_file["task_id"])
         permissions_service.check_manager_project_access(task["project_id"])
         extracted_frame_path = (
             preview_files_service.extract_frame_from_preview_file(
-                preview_file, args["frame_number"]
+                preview_file, args.frame_number
             )
         )
         if extracted_frame_path is None:

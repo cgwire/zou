@@ -525,7 +525,7 @@ ExtractAnnotatedFrameFromPreview_get:
 ExtractFrameFromPreview_get:
   summary: Get a frame of a movie preview
   description: Get a frame of a movie preview as a PNG picture. The default
-    frame number is 0. You must be a manager of the project.
+    frame number is 1, the first frame. You must be a manager of the project.
   tags:
     - Previews
   parameters:
@@ -542,7 +542,8 @@ ExtractFrameFromPreview_get:
       required: false
       schema:
         type: integer
-      description: Number of the frame. The default value is 0.
+        minimum: 1
+      description: Number of the frame. The default value is 1.
       example: 120
   responses:
     200:
@@ -552,6 +553,8 @@ ExtractFrameFromPreview_get:
           schema:
             type: string
             format: binary
+    400:
+      description: frame_number is below 1
     403:
       description: You are not a manager of the project
     404:
