@@ -45,6 +45,18 @@ class ProjectTemplateTestCase(ApiDBTestCase):
         templates = self.get("data/project-templates")
         self.assertEqual(len(templates), 4)
 
+    def test_create_and_update_project_template_fps(self):
+        self.post(
+            "data/project-templates", {"name": "Feature", "fps": "0"}, 400
+        )
+        template = self.post(
+            "data/project-templates", {"name": "Feature", "fps": "23.976"}
+        )
+        path = f"data/project-templates/{template['id']}"
+        for fps in ("0", "-1", "abc"):
+            self.put(path, {"fps": fps}, 400)
+        self.put(path, {"fps": "24.00"})
+
     def test_create_project_template_duplicate_name_fails(self):
         self.post(
             "data/project-templates",

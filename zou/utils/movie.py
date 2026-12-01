@@ -21,8 +21,8 @@ formatter = logging.Formatter(
 loghandler.setFormatter(formatter)
 logger.addHandler(loghandler)
 
-# Encoding defaults, in Mbit/s for the bitrates. The web app overrides them
-# from its config; the remote worker reads them from its payload.
+# Encoding defaults. The bitrates are in Mbit/s. The web app overrides them
+# with its config. The remote worker reads them from its payload.
 DEFAULT_HIGHDEF_BITRATE = 28
 DEFAULT_LOWDEF_BITRATE = 6
 DEFAULT_ENCODING_PRESET = "medium"
@@ -34,6 +34,10 @@ EncodingParameters = namedtuple(
 
 
 def log_ffmpeg_error(e, action):
+    """
+    Log the stdout and stderr of a failed ffmpeg run. If the run did not
+    capture them, both are empty.
+    """
     logger.info(f"Error (in action {action}):")
     if e.stdout:
         logger.info(f"stdout:\n{e.stdout.decode(errors='replace')}\n======")
@@ -43,12 +47,12 @@ def log_ffmpeg_error(e, action):
 
 def save_file(tmp_folder, instance_id, file_to_save):
     """
-    Save given flask file in given path. This function should only be used for
-    temporary storage.
+    Save the given flask file in tmp_folder as
+    `<instance_id><extension>.tmp` and return its path. Use this function
+    only for temporary storage.
     """
-    # The last four characters are not the extension: "clip.webm" gave
-    # "webm" without its dot, and the path lost the extension the later
-    # steps rebuild their temporary names from.
+    # Keep the real extension with its dot: the later steps rebuild their
+    # temporary names from it.
     extension = os.path.splitext(file_to_save.filename or "")[1].lower()
     file_name = f"{instance_id}{extension}.tmp"
     file_path = os.path.join(tmp_folder, file_name)
@@ -58,35 +62,34 @@ def save_file(tmp_folder, instance_id, file_to_save):
 
 def generate_thumbnail(movie_path):
     """
-    Generate a thumbnail to represent the movie given at movie path. It
-    takes a picture at the first frame of the movie.
+    Generate a thumbnail for the movie at movie_path. It takes a picture
+    of the first frame of the movie.
     """
     file_source_name = os.path.basename(movie_path)
-    # Unique suffix: two concurrent processings of the same movie must
-    # not write to the same temp path.
+    # Use a unique suffix. Two parallel runs on the same movie must not
+    # write to the same temporary path.
     file_target_name = f"{file_source_name[:-4]}_{uuid.uuid4().hex}.png"
     file_target_path = os.path.join(tempfile.gettempdir(), file_target_name)
 
     try:
-        # `update=1` lets the image2 muxer write a single PNG to a
-        # plain (non-pattern) filename on ffmpeg ≥ 6, which otherwise
-        # refuses the path and skips the write.
         ffmpeg.input(movie_path, ss="00:00:00").output(
             file_target_path, vframes=1, update=1
         ).overwrite_output().run(quiet=True)
     except ffmpeg._run.Error as e:
-        log_ffmpeg_error(e, "an error occured during generate_thumbnail")
-        raise (e)
+        log_ffmpeg_error(e, "an error occurred during generate_thumbnail")
+        raise
     except Exception:
-        logger.error("Error while generating thumbnail", exc_info=1)
+        logger.error("Error while generating thumbnail", exc_info=True)
         raise
     return file_target_path
 
 
 def extract_frame_from_movie(movie_path, frame_number, movie_fps):
     """
-    Extract a frame from the movie given at movie path. It
-    takes a picture at the specified time of the movie.
+    Extract a frame from the movie at movie_path. It takes a picture at
+    frame_number (1 is the first frame) and uses movie_fps to compute the
+    time. It returns the path of the PNG in the temporary folder. If the
+    frame is past the end of the movie, it raises ValueError.
     """
     import opentimelineio as otio
 
@@ -101,18 +104,21 @@ def extract_frame_from_movie(movie_path, frame_number, movie_fps):
     ).to_time_string()
 
     try:
-        # ffmpeg ≥ 6 rejects non-pattern filenames in the image2 muxer
-        # unless `-update 1` is set. Without it the muxer logs "filename
-        # does not contain an image sequence pattern" and the frame is
-        # not always written. `update=1` keeps the single-PNG path
-        # explicit and works on older ffmpeg too.
+        # If `-update 1` is not set, ffmpeg 6 and later reject a filename
+        # without a pattern in the image2 muxer. The muxer then logs
+        # "filename does not contain an image sequence pattern" and does
+        # not always write the frame. `update=1` makes the single PNG path
+        # explicit. It also works on older ffmpeg versions.
         ffmpeg.input(movie_path, ss=frame_time).output(
             file_target_path, vframes=1, update=1
         ).overwrite_output().run(quiet=False)
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, "extracting_frame")
-        raise (e)
+        raise
 
+    # Past the end of the movie, ffmpeg exits with 0 and writes nothing.
+    if not os.path.exists(file_target_path):
+        raise ValueError(f"Frame {frame_number} is past the end of the movie.")
     return file_target_path
 
 
@@ -126,8 +132,8 @@ def generate_tile(movie_path):
     video_track = get_video_track(movie_path, "generate_tile")
     duration = get_movie_duration(video_track=video_track)
     fps = get_movie_fps(video_track=video_track)
-    # round, not int: a probed duration a hair under the frame count
-    # (64.9999 for 65 frames) would drop the last frame (#1248).
+    # Use round, not int. If the probed duration is a little less than the
+    # frame count (64.9999 for 65 frames), int drops the last frame (#1248).
     duration_in_frames = round(duration * fps)
     rows = min(math.ceil(duration_in_frames / 8), 480)
     ratio = get_movie_display_aspect_ratio(video_track=video_track)
@@ -140,10 +146,10 @@ def generate_tile(movie_path):
     else:
         select = ""
     try:
-        # One decoding thread: the tile is built next to the API. The
-        # duration can be underestimated, so the filter emits a second,
-        # partial sheet: keep the first one, the muxer refuses to write
-        # two frames to a plain filename.
+        # Use one decoding thread: the tile build runs next to the API. If
+        # the probed duration is too low, the filter makes a second,
+        # partial sheet. Keep only the first sheet: the muxer refuses to
+        # write two frames to a plain filename.
         ffmpeg.input(movie_path, threads=1).output(
             file_target_path,
             vf=f"{select}scale={width}:{height},tile=8x{rows}",
@@ -152,7 +158,7 @@ def generate_tile(movie_path):
             threads=1,
         ).overwrite_output().run(quiet=True)
     except ffmpeg._run.Error as e:
-        log_ffmpeg_error(e, "An error occured while generating the tile.")
+        log_ffmpeg_error(e, "An error occurred while generating the tile.")
         raise e
 
     return file_target_path
@@ -166,7 +172,7 @@ def get_video_track(movie_path, action_name="get_video_track"):
         probe = ffmpeg.probe(movie_path, select_streams="v")
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, action_name)
-        raise (e)
+        raise
     video_track = next(
         (
             stream
@@ -180,7 +186,8 @@ def get_video_track(movie_path, action_name="get_video_track"):
 
 def get_movie_size(movie_path=None, video_track=None):
     """
-    Returns movie resolution (extract a frame and returns its size).
+    Returns the movie resolution as a (width, height) tuple, read from the
+    video track. If the movie has no video track, returns (1, 1).
     """
     if video_track is None:
         video_track = get_video_track(movie_path, "get_movie_size")
@@ -194,14 +201,15 @@ def get_movie_size(movie_path=None, video_track=None):
 
 def get_movie_fps(movie_path=None, video_track=None):
     """
-    Returns movie fps.
+    Returns the movie fps as a float. If the movie has no video track or
+    its frame rate is unknown, returns 25.
     """
     if video_track is None:
         video_track = get_video_track(movie_path, "get_movie_fps")
     fps = 25
     if video_track is not None:
-        # ffprobe reports "0/0" for streams without reliable timing
-        # (attached cover art for instance): keep the default then.
+        # For a stream without reliable timing (for example, attached cover
+        # art), ffprobe gives "0/0". Keep the default then.
         try:
             fps = float(Fraction(video_track["r_frame_rate"]))
         except (ValueError, ZeroDivisionError):
@@ -211,8 +219,8 @@ def get_movie_fps(movie_path=None, video_track=None):
 
 def get_movie_display_aspect_ratio(movie_path=None, video_track=None):
     """
-    Returns movie display aspect ratio, if display aspect ratio
-    is not set, fallback on width / height.
+    Returns the display aspect ratio of the movie. If the display aspect
+    ratio is not set, uses width / height.
     """
     if video_track is None:
         video_track = get_video_track(
@@ -230,7 +238,9 @@ def get_movie_display_aspect_ratio(movie_path=None, video_track=None):
 
 def get_movie_duration(movie_path=None, video_track=None):
     """
-    Returns movie duration in seconds.
+    Returns the movie duration in seconds, read from the video track. If
+    the movie has no video track, returns 0. If the track has no duration,
+    raises KeyError (WebM and Matroska streams often have none).
     """
     if video_track is None:
         video_track = get_video_track(movie_path, "get_movie_duration")
@@ -248,25 +258,27 @@ def normalize_encoding(
     bitrate,
     width,
     height,
-    keyframes=1,
+    keyframes=2,
     preset=DEFAULT_ENCODING_PRESET,
     vbv_bufsize_factor=DEFAULT_VBV_BUFSIZE_FACTOR,
 ):
     """
-    Encode a movie with libx264 at given bitrate in Mbit/s. The bitrate
-    also caps the rate over the VBV buffer, so a player receiving that
-    rate never starves; a zero factor drops the cap.
+    Encode a movie with libx264 at the given bitrate in Mbit/s. The
+    bitrate is also the maximum rate over the VBV buffer, so that a player
+    that receives that rate never runs out of data. If vbv_bufsize_factor
+    is 0, there is no maximum rate.
     """
-    # ffmpeg's color_primaries/trc/colorspace output flags only tag the
-    # metadata; they shift perceived colors on untagged sources.
+    # The color_primaries, trc and colorspace output flags of ffmpeg only
+    # tag the metadata. On untagged sources, they change the visible colors.
     logger.info(task)
     rate_control = {"b": f"{bitrate}M"}
     if vbv_bufsize_factor > 0:
         rate_control["maxrate"] = f"{bitrate}M"
         rate_control["bufsize"] = f"{bitrate * vbv_bufsize_factor}M"
-    # Pad the audio with silence to the end of the video. Sources often
-    # carry a shorter soundtrack (and the silent one add_empty_soundtrack
-    # builds ends early too): Firefox then stalls on the last frames.
+    # Add silence to the audio until the end of the video. Sources often
+    # have a shorter soundtrack, and the silent soundtrack of
+    # add_empty_soundtrack also ends early. Then Firefox stops on the last
+    # frames.
     audio_filters = {}
     try:
         video_duration = get_movie_duration(movie_path)
@@ -287,11 +299,12 @@ def normalize_encoding(
         movflags="+faststart",
         x264opts=f"keyint={keyframes}:scenecut=0",
         vf=(
-            # De-anamorph first so anamorphic sources (non-square pixels)
-            # are fit by their *display* size, not their raster size; a
-            # no-op for the common square-pixel case (sar == 1). Then fit
-            # inside the target canvas preserving the ratio and pad with
-            # black bars instead of stretching.
+            # First, de-anamorph the source, so that the next scale fits
+            # anamorphic sources (non-square pixels) by their *display*
+            # size, not their raster size. For square pixels (sar == 1),
+            # this step does nothing. Then fit the movie in the target
+            # canvas with the same ratio, and add black bars. Do not
+            # stretch the movie.
             "scale=trunc(iw*sar/2)*2:ih,"
             f"scale={width}:{height}:"
             "force_original_aspect_ratio=decrease:force_divisible_by=2,"
@@ -306,7 +319,7 @@ def normalize_encoding(
         stream.run(quiet=False, capture_stderr=True, overwrite_output=True)
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, task)
-        raise (e)
+        raise
 
 
 def normalize_movie(
@@ -321,10 +334,14 @@ def normalize_movie(
     vbv_bufsize_factor=DEFAULT_VBV_BUFSIZE_FACTOR,
 ):
     """
-    Normalize movie using resolution, width and height given in parameter.
-    Generates a high def movie and a low def movie, at given bitrates in
-    Mbit/s. When skip_high_def is True, only the low def movie is generated
-    and the returned high def path is None.
+    Normalize the movie with the given fps, width and height. If width is
+    None, compute it from height and the source ratio.
+    Generate a high def movie and a low def movie, at the given bitrates in
+    Mbit/s. If skip_high_def is True, generate only the low def movie and
+    return None as the high def path. If the movie has no soundtrack,
+    first add a silent one, written in place over movie_path.
+    Return (high def path, low def path, error). If the silent soundtrack
+    cannot be added, encode no movie and set error.
     """
     file_source_name = os.path.basename(movie_path)
     unique_suffix = uuid.uuid4().hex
@@ -399,22 +416,29 @@ def normalize_movie(
 
 def get_empty_soundtrack_path(file_path):
     """
-    Path of the temporary output add_empty_soundtrack writes for given movie,
-    with the same container extension so ffmpeg picks the right muxer. A
-    trailing .tmp (the upload marker) is looked through, not taken as the
-    extension.
+    Return the path of the temporary output that add_empty_soundtrack
+    writes for the given movie. The path keeps the container extension, so
+    that ffmpeg selects the correct muxer. A trailing .tmp (the upload
+    marker) is not the extension: the function uses the extension before
+    it.
     """
     base_path = file_path[:-4] if file_path.endswith(".tmp") else file_path
     extension = os.path.splitext(base_path)[1].lstrip(".").lower() or "mp4"
     if extension == "webm":
-        # WebM only takes Vorbis or Opus audio: the aac track goes into an
-        # mp4 container instead, which the retry below re-encodes the
-        # video for when the muxer refuses it as is.
+        # WebM accepts only Vorbis or Opus audio, so put the aac track in
+        # an mp4 container. If the muxer refuses the video as is, the retry
+        # below re-encodes it.
         extension = "mp4"
     return f"{file_path}_empty_audio.{extension}"
 
 
 def add_empty_soundtrack(file_path, try_count=1):
+    """
+    Add a silent aac soundtrack to the movie at file_path, in place. If
+    ffmpeg fails, re-encode the video with libx264 (in place too) and try
+    again one time. Returns (ffmpeg return code, stdout, stderr text). If
+    the return code is 0, the stderr text is None.
+    """
     tmp_file_path = get_empty_soundtrack_path(file_path)
 
     with contextlib.suppress(FileNotFoundError):
@@ -445,21 +469,23 @@ def add_empty_soundtrack(file_path, try_count=1):
     out, error = sp.communicate()
 
     err = None
-    if error:
+    if sp.returncode != 0 and error:
         err = "\n".join(str(error).split("\\n"))
 
     logger.info(f"add_empty_soundtrack.sp.returncode: {sp.returncode}")
     if sp.returncode == 0:
-        # The video is copied as is, so the movie needs no trim. A stream
-        # copy cut with -ss would drop the first keyframe of a movie with
-        # B-frames, and every frame up to the next one.
+        # ffmpeg copies the video as is, so the movie needs no trim. On a
+        # movie with B-frames, a stream copy cut with -ss drops the first
+        # keyframe and all the frames until the next keyframe.
         shutil.copyfile(tmp_file_path, file_path)
-        os.remove(tmp_file_path)
     else:
         logger.error(f"Err in soundtrack: {err}")
         logger.error(f"Err code: {sp.returncode}")
         if try_count <= 1:
             width, height = get_movie_size(file_path)
+            # libx264 refuses an odd dimension with yuv420p.
+            if width % 2 == 1:
+                width = width + 1
             if height % 2 == 1:
                 height = height + 1
             stream = ffmpeg.input(file_path)
@@ -483,19 +509,27 @@ def add_empty_soundtrack(file_path, try_count=1):
                     e,
                     "Try to convert video after first add_empty_soundtrack fail",
                 )
-                raise (e)
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(tmp_file_path)
+                raise
             shutil.copyfile(tmp_file_path, file_path)
             return add_empty_soundtrack(file_path, try_count=2)
 
+    # A failed run can leave a partial output behind.
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(tmp_file_path)
     return sp.returncode, out, err
 
 
 def has_soundtrack(file_path):
+    """
+    Returns True if the movie has at least one audio stream.
+    """
     try:
         audio = ffmpeg.probe(file_path, select_streams="a")
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, "has_soundtrack")
-        raise (e)
+        raise
     return len(audio["streams"]) > 0
 
 
@@ -503,17 +537,19 @@ def build_playlist_movie(
     concat, tmp_file_paths, movie_file_path, width, height, fps
 ):
     """
-    Build a single movie file from a playlist.
+    Build a single movie file from a playlist. If a movie has no
+    soundtrack, first add a silent one in place. Then concat joins the
+    movies. The function does not use fps: the movies keep their own frame
+    rate. Returns a dict with a success flag and a message.
     """
     in_files = []
     result = {"message": "", "success": False}
     if len(tmp_file_paths) > 0:
-        # Get movie dimensions
         first_movie_file_path, _ = tmp_file_paths[0]
         if width is None:
             width, height = get_movie_size(first_movie_file_path)
 
-        # Clean empty audio tracks
+        # The concatenation maps an audio stream from every movie.
         for tmp_file_path, file_name in tmp_file_paths:
             if not has_soundtrack(tmp_file_path):
                 ret, _, err = add_empty_soundtrack(tmp_file_path)
@@ -523,8 +559,7 @@ def build_playlist_movie(
                     return result
             in_files.append(tmp_file_path)
 
-        # Run concatenation
-        concat_result = concat(in_files, movie_file_path, width, height, fps)
+        concat_result = concat(in_files, movie_file_path, width, height)
         if concat_result.get("message"):
             result["message"] += concat_result.get("message")
         result["success"] = concat_result.get("success", True)
@@ -532,11 +567,13 @@ def build_playlist_movie(
     return result
 
 
-def concat_demuxer(in_files, output_path, *args):
+def concat_demuxer(in_files, output_path, width, height):
     """
-    Concatenate media files with exactly the same codec and codec
-    parameters. Different container formats can be used and it can be used
-    with any container formats.
+    Concatenate media files that have exactly the same codec and codec
+    parameters. The container formats can be different, and all container
+    formats are accepted. The function copies the streams, so it does not
+    use width and height. Returns the run_ffmpeg dict. If the stream
+    layouts of the files are different, returns a failure dict.
     """
 
     first_layout = None
@@ -546,7 +583,7 @@ def concat_demuxer(in_files, output_path, *args):
             info = ffmpeg.probe(input_path)
         except ffmpeg._run.Error as e:
             log_ffmpeg_error(e, "concat_demuxer")
-            raise (e)
+            raise
         # The concat demuxer matches streams across files by index, so
         # every file must share the stream layout of the first one.
         codec_types = [stream["codec_type"] for stream in info["streams"]]
@@ -560,9 +597,9 @@ def concat_demuxer(in_files, output_path, *args):
                     f"different from the first file's ({first_layout})"
                 ),
             }
-        # NLE exports often carry a timecode (tmcd) or other data stream
-        # next to video and audio. The output only maps video and audio,
-        # so ignore anything else instead of rejecting the file.
+        # NLE exports often have a timecode (tmcd) or other data stream
+        # next to the video and audio. The output maps only video and
+        # audio, so ignore the other streams and do not reject the file.
         streams = [
             stream
             for stream in info["streams"]
@@ -594,10 +631,10 @@ def concat_demuxer(in_files, output_path, *args):
     with tempfile.NamedTemporaryFile(mode="w") as temp:
         for input_path in in_files:
             temp.write(f"file '{input_path}'\n")
-            # The demuxer offsets the next file by the container duration,
-            # which follows the audio: AAC overshoots the last video frame
-            # by a few ms, and the CFR output fills the accumulated gap with
-            # a duplicated frame. Offset by the video duration instead.
+            # The demuxer moves the next file by the container duration,
+            # which follows the audio. AAC goes a few ms past the last video
+            # frame, and the CFR output fills the total gap with a duplicate
+            # frame. Use the video duration as the offset.
             if video_durations[input_path]:
                 temp.write(f"duration {video_durations[input_path]}\n")
         temp.flush()
@@ -607,18 +644,19 @@ def concat_demuxer(in_files, output_path, *args):
             stream.video,
             stream.audio,
             output_path,
-            # setpts: AAC priming shifts the first video frame off zero,
-            # which the CFR output pads with a duplicated frame.
+            # setpts: the AAC priming moves the first video frame away from
+            # zero. The CFR output fills this gap with a duplicate frame.
             vf="select=concatdec_select,setpts=N/FR/TB",
             af="aselect=concatdec_select,aresample=async=1",
         )
         return run_ffmpeg(stream, "-xerror")
 
 
-def concat_filter(in_files, output_path, width, height, *args):
+def concat_filter(in_files, output_path, width, height):
     """
-    Concatenate media files with different codecs or different codec
-    properties
+    Concatenate media files that have different codecs or different codec
+    properties. Scales each video to width x height, and does not keep its
+    ratio. Returns the run_ffmpeg dict.
     """
     streams = []
     for input_path in in_files:
@@ -637,8 +675,8 @@ def concat_filter(in_files, output_path, width, height, *args):
 
 def run_ffmpeg(stream, *args):
     """
-    Run ffmpeg and handles the result by creating a dict containing a success
-    flag and a error message if success is set to False.
+    Run ffmpeg and return a dict with a success flag. If success is False,
+    the dict also has an error message.
     """
     result = {}
     try:

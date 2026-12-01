@@ -1,5 +1,6 @@
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,9 +56,10 @@ class MovieTestCase(unittest.TestCase):
         shutil.copyfile(self.video_only_path, video)
 
         self.assertFalse(movie.has_soundtrack(video))
-        ret, out, _ = movie.add_empty_soundtrack(video)
+        ret, _, err = movie.add_empty_soundtrack(video)
         self.assertEqual(ret, 0)
-        self.assertFalse(out)  # check this value because we ignore it.
+        # ffmpeg always writes the stream info to stderr: it is no error.
+        self.assertIsNone(err)
         self.assertTrue(movie.has_soundtrack(video))
 
     def test_generate_tile_when_the_duration_is_underestimated(self):
@@ -137,6 +139,49 @@ class MovieTestCase(unittest.TestCase):
         self.assertEqual(ret, 0)
         self.assertTrue(movie.has_soundtrack(webm_path))
 
+    def test_soundtrack_of_a_webm_upload_with_an_odd_width(self):
+        # The mp4 container refuses the VP8 video as is, so the retry
+        # re-encodes it with libx264, which needs even dimensions.
+        webm_path = str(Path(self.tmpdir) / "odd.webm.tmp")
+        ffmpeg.input(
+            "testsrc=size=321x241:rate=25:duration=1", f="lavfi"
+        ).output(
+            webm_path, vcodec="libvpx", pix_fmt="yuv420p", an=None, f="webm"
+        ).overwrite_output().run(
+            quiet=True
+        )
+
+        ret, _, _ = movie.add_empty_soundtrack(webm_path)
+
+        self.assertEqual(ret, 0)
+        self.assertTrue(movie.has_soundtrack(webm_path))
+        self.assertEqual(movie.get_movie_size(webm_path), (322, 242))
+
+    def test_failed_soundtrack_leaves_no_temporary_file(self):
+        # Both soundtrack runs fail after a partial write.
+        popen = subprocess.Popen
+
+        def failing_soundtrack_run(args, **kwargs):
+            if "anullsrc" not in args:
+                return popen(args, **kwargs)
+            Path(args[-1]).write_bytes(b"partial")
+            return SimpleNamespace(
+                returncode=1, communicate=lambda: (b"", b"failure")
+            )
+
+        with patch.object(
+            movie.subprocess, "Popen", side_effect=failing_soundtrack_run
+        ):
+            ret, _, err = movie.add_empty_soundtrack(self.video_only_path)
+
+        self.assertEqual(ret, 1)
+        self.assertTrue(err)
+        self.assertFalse(
+            os.path.exists(
+                movie.get_empty_soundtrack_path(self.video_only_path)
+            )
+        )
+
     def test_soundtrack_keeps_every_frame_of_a_movie_with_b_frames(self):
         # cgwire/zou#1310: the duration of an upload can change by a
         # fraction of a millisecond with the silent track, depending on the
@@ -167,11 +212,6 @@ class MovieTestCase(unittest.TestCase):
         video = ffmpeg.probe(clip_path, select_streams="v", count_frames=None)
         self.assertEqual(len(video["streams"]), 1)
         self.assertEqual(int(video["streams"][0]["nb_read_frames"]), 72)
-
-    def test_get_movie_size(self):
-        width, height = movie.get_movie_size(self.video_only_path)
-        self.assertEqual(width, 320)
-        self.assertEqual(height, 240)
 
     def test_normalize_encoding_rate_control(self):
         """
@@ -266,18 +306,45 @@ class MovieTestCase(unittest.TestCase):
         video = str(Path(self.tmpdir) / "test_normalize_skip_high_def.m4v")
         shutil.copyfile(self.video_only_path, video)
 
-        with patch.object(
-            movie, "normalize_encoding", wraps=movie.normalize_encoding
-        ) as normalize_encoding:
-            high_def, low_def, err = movie.normalize_movie(
-                video, 5, 320, 240, skip_high_def=True
-            )
+        high_def, low_def, err = movie.normalize_movie(
+            video, 5, 320, 240, skip_high_def=True
+        )
 
         self.assertIsNone(high_def)
         self.assertIsNone(err)
-        normalize_encoding.assert_called_once()
-        self.assertEqual(normalize_encoding.call_args.args[2], low_def)
         self.assertEqual(movie.get_movie_size(low_def), (1280, 960))
+        # No high def movie was encoded.
+        self.assertEqual(
+            sorted(os.listdir(self.tmpdir)),
+            sorted(
+                [
+                    "demo.m4v",
+                    os.path.basename(video),
+                    os.path.basename(low_def),
+                ]
+            ),
+        )
+
+    def test_normalize_returns_the_error_of_a_failed_soundtrack(self):
+        popen = subprocess.Popen
+
+        def failing_soundtrack_run(args, **kwargs):
+            if "anullsrc" not in args:
+                return popen(args, **kwargs)
+            return SimpleNamespace(
+                returncode=1, communicate=lambda: (b"", b"failure")
+            )
+
+        with patch.object(
+            movie.subprocess, "Popen", side_effect=failing_soundtrack_run
+        ):
+            high_def, low_def, err = movie.normalize_movie(
+                self.video_only_path, 25, 320, 240
+            )
+
+        self.assertTrue(err)
+        self.assertFalse(os.path.exists(high_def))
+        self.assertFalse(os.path.exists(low_def))
 
     def test_normalize_letterbox(self):
         # A 4:3 source normalized into a 16:9 canvas must be letterboxed
@@ -497,6 +564,14 @@ class MovieTestCase(unittest.TestCase):
             int(probe["streams"][0]["nb_read_frames"]), sum(lengths)
         )
 
+    def test_concat_filter_reports_a_failed_ffmpeg_run(self):
+        # libx264 refuses an odd width.
+        out = str(Path(self.tmpdir) / "odd.mp4")
+        source = "./tests/fixtures/videos/test_preview_small.mp4"
+        result = movie.concat_filter([source], out, 321, 241)
+        self.assertFalse(result["success"])
+        self.assertTrue(result["message"])
+
     def test_concat_filter_testing(self):
         test_name = "test_concate_filter"
         self.concat_testing(movie.concat_filter, test_name)
@@ -575,3 +650,12 @@ class MovieTestCase(unittest.TestCase):
                 video_track={"r_frame_rate": r_frame_rate}
             )
             self.assertAlmostEqual(fps, expected, places=2, msg=r_frame_rate)
+
+
+class ExtractFrameTestCase(unittest.TestCase):
+    def test_a_frame_past_the_end_is_a_value_error(self):
+        # ffmpeg exits with 0 and writes no picture past the last frame.
+        with self.assertRaises(ValueError):
+            movie.extract_frame_from_movie(
+                "./tests/fixtures/videos/test_preview_small.mp4", 500, 25
+            )

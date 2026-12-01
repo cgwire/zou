@@ -66,6 +66,18 @@ class PreviewActionsTestCase(ApiDBTestCase):
         picture.update({"extension": "png"})
         self.get(f"/actions/preview-files/{picture.id}/extract-frame", 404)
 
+    def test_extract_frame_below_the_first_frame(self):
+        """
+        Frame 1 is the first frame. A lower frame number is a 400, not a
+        negative seek time in ffmpeg. The check comes before the read of the
+        preview, so a picture shows it without a movie on disk.
+        """
+        picture = self.generate_fixture_preview_file(name="picture")
+        picture.update({"extension": "png"})
+        path = f"/actions/preview-files/{picture.id}/extract-frame"
+        self.get(f"{path}?frame_number=0", 400)
+        self.get(f"{path}?frame_number=-1", 400)
+
 
 class PreviewTrimTestCase(ApiDBTestCase):
     def setUp(self):

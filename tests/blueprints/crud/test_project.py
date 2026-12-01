@@ -214,6 +214,25 @@ class ProjectTestCase(ApiDBTestCase):
                 },
             )
 
+    def test_create_and_update_project_fps(self):
+        for fps in ("0", "-1", "abc"):
+            self.post(
+                "data/projects",
+                {"name": "Cosmos Landromat 2", "fps": fps},
+                400,
+            )
+        project = self.post(
+            "data/projects", {"name": "Cosmos Landromat 2", "fps": "23.976"}
+        )
+        self.assertEqual(project["fps"], "23.976")
+        path = f"data/projects/{project['id']}"
+        for fps in ("0", "-1", "abc", "23.97602397"):
+            self.put(path, {"fps": fps}, 400)
+        self.put(path, {"fps": "24.00"})
+        self.assertEqual(self.get(path)["fps"], "24.00")
+        # A cleared fps falls back to 25 at runtime.
+        self.put(path, {"fps": ""})
+
     def test_create_project_leaves_the_bitrates_to_the_instance(self):
         project = self.post("data/projects", {"name": "Cosmos Landromat 2"})
         self.assertIsNone(project["hd_bitrate_compression"])
