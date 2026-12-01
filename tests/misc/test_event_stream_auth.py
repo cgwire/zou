@@ -105,7 +105,10 @@ class EventStreamAuthTestCase(unittest.TestCase):
 
     def test_connect_keeps_the_identity_of_the_connection(self):
         node = function_node("connected")
-        self.assertIn("_set_connection_identity", called_names(node))
+        self.assertIn(
+            "socket_tokens",
+            {n.id for n in ast.walk(node) if isinstance(n, ast.Name)},
+        )
 
     def test_a_refused_connection_tells_why(self):
         node = function_node("connected")
@@ -146,14 +149,14 @@ class EventStreamAuthTestCase(unittest.TestCase):
         """
         connect = function_node("connected")
         disconnect = function_node("disconnected")
-        self.assertIn("_connection_identity", called_names(connect))
+        self.assertIn("_current_user_id", called_names(connect))
         for node in (connect, disconnect):
             self.assertIn(
                 "socket_users",
                 {n.id for n in ast.walk(node) if isinstance(n, ast.Name)},
             )
         self.assertNotIn("_authenticate", called_names(disconnect))
-        self.assertNotIn("_connection_identity", called_names(disconnect))
+        self.assertNotIn("_current_user_id", called_names(disconnect))
 
     def test_the_connection_count_is_the_accepted_connections(self):
         """

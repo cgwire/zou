@@ -222,10 +222,6 @@ def stats():
     return jsonify({"nb_connections": len(socket_users)})
 
 
-def _set_connection_identity(token):
-    socket_tokens[request.sid] = token
-
-
 def _authenticate():
     """
     Load the JWT of the connection for the current event: the token of the
@@ -238,7 +234,7 @@ def _authenticate():
         load_socket_token(token)
 
 
-def _connection_identity():
+def _current_user_id():
     return get_jwt_identity()
 
 
@@ -281,12 +277,12 @@ def connected(auth):
             if token is None:
                 raise request_error
             load_socket_token(token)
-            _set_connection_identity(token)
+            socket_tokens[request.sid] = token
     except Exception as error:
         message = auth_error_message(error)
         app.logger.info(f"New websocket client refused: {message}")
         raise ConnectionRefusedError(message)
-    socket_users[request.sid] = _connection_identity()
+    socket_users[request.sid] = _current_user_id()
     app.logger.info("New websocket client connected")
 
 
@@ -358,7 +354,7 @@ def on_join(data):
     The socket must already be in the websocket room (open-playlist) to get
     these messages.
     """
-    user_id = _connection_identity()
+    user_id = _current_user_id()
     room, room_id = _get_room_from_data(data)
     if not _check_room_access(room_id):
         return
@@ -380,7 +376,7 @@ def on_leave(data):
     Remove the user from the people list of the review room and send the
     new list to the room. The socket stays in the websocket room.
     """
-    user_id = _connection_identity()
+    user_id = _current_user_id()
     room_id = data.get("playlist_id", "")
     _leave_room(room_id, user_id)
 
