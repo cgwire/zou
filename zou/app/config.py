@@ -13,7 +13,6 @@ DEBUG_HOST = os.getenv("DEBUG_HOST", "127.0.0.1")
 DEBUG_PORT = int(os.getenv("DEBUG_PORT", 5000))
 
 APP_NAME = "Zou"
-APP_SYSTEM_ERROR_SUBJECT_LINE = f"{APP_NAME} system error"
 SECRET_KEY = os.getenv("SECRET_KEY", "mysecretkey")
 # The default key is public: since JWT signing falls back to SECRET_KEY, an
 # unconfigured production deployment lets anyone forge admin tokens. Refuse to
@@ -57,8 +56,6 @@ KV_EVENTS_DB_INDEX = 2
 KV_JOB_DB_INDEX = 3
 KV_CONFIG_DB_INDEX = 4
 
-JWT_BLACKLIST_ENABLED = True
-JWT_BLACKLIST_TOKEN_CHECKS = ["access", "refresh"]
 JWT_ACCESS_TOKEN_EXPIRES = datetime.timedelta(days=7)
 JWT_REFRESH_TOKEN_EXPIRES = datetime.timedelta(days=15)
 JWT_TOKEN_LOCATION = ["cookies", "headers"]
