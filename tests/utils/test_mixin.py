@@ -33,3 +33,8 @@ class ArgsMixinTestCase(unittest.TestCase):
         self.assertIn(
             "for due_date argument. Expected", str(context.exception)
         )
+
+    def test_a_project_id_that_is_not_an_id_is_refused(self):
+        with app.test_request_context("/?project_id=not-a-uuid"):
+            with self.assertRaises(WrongParameterException):
+                ArgsMixin().get_project_id()

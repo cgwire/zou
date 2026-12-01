@@ -179,9 +179,14 @@ class ArgsMixin(object):
 
     def get_project_id(self):
         """
-        Returns project ID parameter.
+        Returns the project ID parameter, or None when it is missing or
+        blank. Raise WrongParameterException when it is not a valid ID.
         """
-        return self.get_text_parameter("project_id")
+        project_id = (self.get_text_parameter("project_id") or "").strip()
+        if not project_id:
+            return None
+        self.check_id_parameter(project_id)
+        return project_id
 
     def get_episode_id(self):
         """
