@@ -66,6 +66,24 @@ class FileStoreTestCase(unittest.TestCase):
         result_path = file_store.path(file_store.pictures, file_name)
         self.assertTrue(os.path.exists(result_path))
 
+    def test_a_failed_local_write_keeps_the_previous_file(self):
+        key = "thumbnails-63e453f1-9655-49ad-acba-ff7f27c49e9d"
+        file_store.pictures.write(key, b"good")
+
+        class Broken:
+            def read(self):
+                raise OSError("disk full")
+
+        with self.assertRaises(OSError):
+            file_store.pictures.write(key, Broken())
+        file_path = file_store.path(file_store.pictures, key)
+        with open(file_path, "rb") as f:
+            self.assertEqual(f.read(), b"good")
+        self.assertEqual(os.listdir(os.path.dirname(file_path)), [key[11:]])
+        self.assertEqual(
+            os.stat(file_path).st_mode & 0o777, file_store._FILE_MODE
+        )
+
 
 class ReadGeneratorTestCase(unittest.TestCase):
     """

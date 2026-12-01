@@ -1,5 +1,6 @@
 import logging
 import os
+import tempfile
 import time
 from contextlib import contextmanager
 
@@ -217,6 +218,39 @@ def path(self, filename):
 
 
 LocalBackend.path = path
+
+# The mode a plain open() gives a new file. mkstemp creates it as 0600.
+_umask = os.umask(0)
+os.umask(_umask)
+_FILE_MODE = 0o666 & ~_umask
+
+
+def write(self, filename, content):
+    """
+    Write the content to a temporary file next to the target, then move
+    it over the target in one step. If the write fails, the previous file
+    stays intact and readers never see a partial file.
+    """
+    self.ensure_path(filename)
+    file_path = self.path(filename)
+    fd, tmp_path = tempfile.mkstemp(
+        dir=os.path.dirname(file_path), prefix=".tmp-"
+    )
+    try:
+        with os.fdopen(fd, "wb") as f:
+            if hasattr(content, "read"):
+                written = f.write(content.read())
+            else:
+                written = f.write(self.as_binary(content))
+        os.chmod(tmp_path, _FILE_MODE)
+        os.replace(tmp_path, file_path)
+    except BaseException:
+        os.remove(tmp_path)
+        raise
+    return written
+
+
+LocalBackend.write = write
 
 
 @cached_property
