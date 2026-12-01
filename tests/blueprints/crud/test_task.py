@@ -1,11 +1,19 @@
 import datetime
 import json
+from unittest import mock
+
+from sqlalchemy.exc import IntegrityError
 
 from tests.base import ApiDBTestCase
+from zou.app import app
 from zou.app.models.person import Person
 from zou.app.models.task import Task
 from zou.app.models.time_spent import TimeSpent
-from zou.app.services import projects_service, tasks_service
+from zou.app.services import (
+    deletion_service,
+    projects_service,
+    tasks_service,
+)
 from zou.app.utils import fields
 
 
@@ -183,8 +191,8 @@ class TaskTestCase(ApiDBTestCase):
 
     def test_delete_task_with_time_spents_without_force(self):
         """
-        The refusal of the database used to reach the client raw, SQL
-        statement and values included.
+        Without force, the database refuses to delete a task with time
+        spents: the answer says to force the deletion, with no SQL.
         """
         task_id = str(self.tasks[0].id)
         TimeSpent.create(
@@ -196,8 +204,66 @@ class TaskTestCase(ApiDBTestCase):
         result = json.loads(self.delete(f"data/tasks/{task_id}", 400))
         self.assertEqual(
             result["message"],
+            "The task has comments, files, or other related data. "
+            "Pass force=true to delete them with the task.",
+        )
+
+    def test_refused_task_deletion_says_to_force_it(self):
+        """
+        Without force, the database refuses to delete a task with comments,
+        here for the news of its comment. That refusal is the expected
+        answer: a warning in the logs, and a message that says how to
+        delete the task, not the SQL of the refusal.
+        """
+        task_id = str(self.tasks[0].id)
+        self.post(
+            f"actions/tasks/{task_id}/comment",
+            {"task_status_id": str(self.task_status.id), "comment": "Done"},
+        )
+        self.spare_fixtures_from_rollbacks()
+        with self.assertLogs(app.logger, "WARNING") as logs:
+            body = self.delete(f"data/tasks/{task_id}", 400)
+        self.assertEqual(
+            json.loads(body)["message"],
+            "The task has comments, files, or other related data. "
+            "Pass force=true to delete them with the task.",
+        )
+        self.assertEqual({r.levelname for r in logs.records}, {"WARNING"})
+        self.get(f"data/tasks/{task_id}")
+
+    def test_refused_forced_task_deletion_keeps_the_sql_out(self):
+        """
+        A forced deletion removes the related rows first, so a refusal
+        means a link it misses: it stays an error in the logs, and the
+        answer still carries no SQL.
+        """
+        task_id = str(self.tasks[0].id)
+        refusal = IntegrityError(
+            "DELETE FROM task WHERE task.id = %(id)s::UUID",
+            {"id": task_id},
+            Exception('violates foreign key constraint "news_task_id_fkey"'),
+        )
+        with mock.patch.object(
+            deletion_service, "remove_task", side_effect=refusal
+        ), self.assertLogs(app.logger, "ERROR"):
+            body = self.delete(f"data/tasks/{task_id}?force=true", 400)
+        self.assertEqual(
+            json.loads(body)["message"],
             "The change conflicts with records referencing this one.",
         )
+
+    def test_create_an_existing_task_is_an_expected_refusal(self):
+        data = {
+            "name": self.tasks[0].name,
+            "task_type_id": self.task_type.id,
+            "task_status_id": self.task_status.id,
+            "entity_id": self.asset.id,
+        }
+        self.spare_fixtures_from_rollbacks()
+        with self.assertLogs(app.logger, "WARNING") as logs:
+            result = self.post("data/tasks", data, 400)
+        self.assertEqual(result["message"], "Task already exists.")
+        self.assertEqual({r.levelname for r in logs.records}, {"WARNING"})
 
     def test_filter_by_assignee(self):
         tasks = self.get(f"data/tasks?assignees={self.person.id}")
