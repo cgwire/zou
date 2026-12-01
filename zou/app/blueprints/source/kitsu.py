@@ -326,7 +326,7 @@ class ImportKitsuPlaylistsResource(_ProjectScopedImportResource):
         # As stored: an imported update may leave the client flag out.
         emit_playlist_event(
             f"{self.event_name}:{event_type}",
-            Playlist.get(entry["id"]).serialize(),
+            playlists_service.get_playlist(entry["id"]),
         )
 
 
