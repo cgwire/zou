@@ -81,6 +81,7 @@ def get_last_events(
         query = query.filter(
             ApiEvent.name.in_(
                 (
+                    "preview-background-file:add-file",
                     "preview-file:add-file",
                     "organisation:set-thumbnail",
                     "person:set-thumbnail",

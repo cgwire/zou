@@ -113,6 +113,17 @@ class EventLogTestCase(ApiDBTestCase):
             ["preview-file:add-file", "person:set-thumbnail"],
         )
 
+    def test_the_log_holds_the_background_files_added(self):
+        """
+        The file sync catches up on them from this log.
+        """
+        self.an_event("preview-background-file:add-file", seconds_ago=1)
+
+        self.assertEqual(
+            self.names(only_files=True),
+            ["preview-background-file:add-file"],
+        )
+
     def test_the_log_holds_the_events_of_one_production(self):
         self.an_event("task:update", project_id=self.project.id)
         self.an_event("person:update")

@@ -6,6 +6,9 @@ import unittest
 import uuid
 from unittest import mock
 
+import click
+import gazu
+
 from tests.base import ApiDBTestCase
 from zou.app.commands import (
     sync_files_service,
@@ -52,25 +55,54 @@ class FileCallbackTestCase(ApiDBTestCase):
         self.assertEqual(len(captured), 1)
 
     def test_a_downloaded_preview_is_announced_locally(self):
+        self.generate_base_context()
+        self.generate_fixture_asset()
+        self.generate_fixture_task()
+        preview_file = self.generate_fixture_preview_file()
         captured = self.capture_events("preview-file:add-file")
         with mock.patch.object(
             sync_files_service, "download_preview_from_another_instance"
         ):
             sync_files_service.retrieve_preview_file(
-                {"preview_file_id": str(uuid.uuid4())}
+                {"preview_file_id": str(preview_file.id)}
             )
         self.assertEqual(len(captured), 1)
 
     def test_a_downloaded_preview_background_is_announced_locally(self):
+        preview_background_file = (
+            self.generate_fixture_preview_background_file()
+        )
         captured = self.capture_events("preview-background-file:add-file")
         with mock.patch.object(
             sync_files_service,
             "download_preview_background_from_another_instance",
         ):
             sync_files_service.retrieve_preview_background_file(
-                {"preview_background_file_id": str(uuid.uuid4())}
+                {"preview_background_file_id": str(preview_background_file.id)}
             )
         self.assertEqual(len(captured), 1)
+
+    def test_a_preview_not_synced_yet_is_skipped(self):
+        """
+        The event can arrive before the row: the handler must not die on
+        the missing row.
+        """
+        captured = self.capture_events("preview-file:add-file")
+        with mock.patch.object(gazu.client, "download") as download:
+            sync_files_service.retrieve_preview_file(
+                {"preview_file_id": str(uuid.uuid4())}
+            )
+        download.assert_not_called()
+        self.assertEqual(captured, [])
+
+    def test_a_preview_background_not_synced_yet_is_skipped(self):
+        captured = self.capture_events("preview-background-file:add-file")
+        with mock.patch.object(gazu.client, "download") as download:
+            sync_files_service.retrieve_preview_background_file(
+                {"preview_background_file_id": str(uuid.uuid4())}
+            )
+        download.assert_not_called()
+        self.assertEqual(captured, [])
 
     def test_a_file_event_this_instance_emitted_is_ignored(self):
         with mock.patch.object(
@@ -96,6 +128,39 @@ class FileCallbackTestCase(ApiDBTestCase):
         download_background.assert_not_called()
         download_preview.assert_not_called()
         download_thumbnail.assert_not_called()
+
+    def test_a_preview_event_without_its_row_does_not_stop_the_replay(self):
+        """
+        The rows of the last events can be missing here. The file events
+        after them must still be downloaded.
+        """
+        with mock.patch.object(
+            gazu.client,
+            "fetch_all",
+            return_value=[
+                {
+                    "id": "ev-2",
+                    "name": "person:set-thumbnail",
+                    "data": {"person_id": self.person_id},
+                },
+                {
+                    "id": "ev-1",
+                    "name": "preview-file:add-file",
+                    "data": {"preview_file_id": str(uuid.uuid4())},
+                },
+            ],
+        ), mock.patch.object(
+            gazu.client,
+            "download",
+            return_value=mock.Mock(status_code=404),
+        ) as download, mock.patch.object(
+            sync_files_service.time, "sleep"
+        ):
+            sync_files_service.run_last_events_files()
+        self.assertIn(
+            f"/pictures/thumbnails/persons/{self.person_id}.png",
+            [call.args[0] for call in download.call_args_list],
+        )
 
 
 class DownloadFileTestCase(unittest.TestCase):
@@ -135,6 +200,51 @@ class DownloadFileTestCase(unittest.TestCase):
             self.assertEqual(downloaded.read(), b"full content")
 
 
+class DownloadEntityThumbnailTestCase(ApiDBTestCase):
+    """
+    The local copy of an avatar read from the object storage. With the
+    local backend, the storage file and the local copy are the same file.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_person()
+        self.person.update({"has_avatar": True})
+        fixture = os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "fixtures",
+            "thumbnails",
+            "th01.png",
+        )
+        with open(fixture, "rb") as fixture_file:
+            self.content = fixture_file.read()
+        file_store.add_picture("thumbnails", str(self.person.id), fixture)
+        self.file_path = sync_files_service.local_picture.path(
+            f"thumbnails-{self.person.id}"
+        )
+
+    def read_local_avatar(self):
+        with open(self.file_path, "rb") as avatar:
+            return avatar.read()
+
+    def test_the_avatar_stored_locally_is_not_emptied(self):
+        self.assertEqual(self.read_local_avatar(), self.content)
+        sync_files_service.download_entity_thumbnail(self.person)
+        self.assertEqual(self.read_local_avatar(), self.content)
+
+    def test_a_failed_read_does_not_truncate_the_avatar(self):
+        def failing_open_picture(prefix, id):
+            yield b"partial"
+            raise RuntimeError("stream interrupted")
+
+        with mock.patch.object(
+            file_store, "open_picture", failing_open_picture
+        ):
+            sync_files_service.download_entity_thumbnail(self.person)
+        self.assertEqual(self.read_local_avatar(), self.content)
+
+
 class DownloadFromAnotherInstanceTestCase(unittest.TestCase):
     """
     The transfer of one stored file from the source instance: download to a
@@ -146,15 +256,27 @@ class DownloadFromAnotherInstanceTestCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
         self.file_path = os.path.join(self.folder, "thumbnail.png")
         self.saved = []
+        self.save_error = None
         self.errors = {}
 
     def save(self, prefix, id, file_path):
+        if self.save_error is not None:
+            raise self.save_error
         self.saved.append((prefix, id, file_path))
 
-    def download(self, exists=False, force=False, status_code=200, attemps=3):
+    def download(
+        self,
+        exists=False,
+        force=False,
+        status_code=200,
+        attemps=3,
+        error=None,
+    ):
         def fake_download(path, file_path, **kwargs):
             with open(file_path, "wb") as downloaded:
                 downloaded.write(b"content")
+            if error is not None:
+                raise error
             return mock.Mock(status_code=status_code)
 
         # A failed attempt waits half a second before the next one: the
@@ -200,6 +322,22 @@ class DownloadFromAnotherInstanceTestCase(unittest.TestCase):
         self.assertEqual(downloaded.call_count, 3)
         self.assertIn("person-id", self.errors["thumbnails"])
 
+    def test_an_interrupted_download_leaves_no_partial_file(self):
+        self.download(error=ConnectionError("connection reset"))
+        self.assertFalse(os.path.exists(self.file_path))
+        self.assertEqual(self.saved, [])
+        self.assertIn("person-id", self.errors["thumbnails"])
+
+    def test_a_failed_upload_is_reported_and_cleaned_up(self):
+        """
+        The store can refuse the file: the sync goes on, the error reaches
+        the report and the temporary file does not fill the disk.
+        """
+        self.save_error = OSError("bucket unreachable")
+        self.download()
+        self.assertIn("Upload failed", str(self.errors))
+        self.assertFalse(os.path.exists(self.file_path))
+
     def test_a_file_the_source_does_not_have_is_not_an_error(self):
         """
         A 404 means the row exists without its file on the source side.
@@ -217,6 +355,25 @@ class DownloadFromAnotherInstanceTestCase(unittest.TestCase):
         downloaded = self.download()
         self.assertEqual(
             downloaded.call_args.kwargs.get("processing_timeout"), 0
+        )
+
+
+class UnknownSourceProjectTestCase(ApiDBTestCase):
+    def test_a_production_unknown_to_the_source_is_named(self):
+        """
+        Not reported as the TypeError of a lookup on None.
+        """
+        with mock.patch.object(
+            sync_files_service.gazu.project,
+            "get_project_by_name",
+            return_value=None,
+        ), self.assertRaises(click.ClickException) as context:
+            sync_files_service.download_preview_files_from_another_instance(
+                project="Elsewhere"
+            )
+        self.assertEqual(
+            context.exception.message,
+            "Project Elsewhere not found on the source instance.",
         )
 
 
@@ -244,28 +401,38 @@ class MultithreadErrorsTestCase(unittest.TestCase):
             },
         )
 
-    def test_nothing_is_lost_under_threads(self):
-        """
-        The function exists to be called from a worker pool, so the point is
-        that concurrent writers do not drop each other's entries.
-        """
+
+class PoolWorkerErrorTestCase(ApiDBTestCase):
+    """
+    A multithreaded sync runs each download in a pool worker: an error
+    raised outside the download retries must still reach the report.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_person()
+        self.person.update({"has_avatar": True})
+
+    def test_a_worker_error_is_recorded(self):
+        # The workers close the session: read the ID before.
+        person_id = str(self.person.id)
         errors = {}
-
-        def write(index):
-            sync_files_service.write_multithread_dict_errors(
-                errors, "previews", f"id-{index}", index
+        pool = sync_files_service.Pool(2)
+        with mock.patch.object(
+            file_store,
+            "exists_picture",
+            side_effect=RuntimeError("storage down"),
+        ), mock.patch.object(gazu.client, "download") as download:
+            sync_files_service.download_thumbnails_from_another_instance(
+                "person", pool=pool, dict_errors=errors
             )
-
-        threads = [
-            threading.Thread(target=write, args=(index,))
-            for index in range(50)
-        ]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-
-        self.assertEqual(len(errors["previews"]), 50)
+            pool.close()
+            pool.join()
+        download.assert_not_called()
+        thumbnail_errors = {
+            str(id): error for id, error in errors["thumbnails"].items()
+        }
+        self.assertIn("storage down", thumbnail_errors[person_id])
 
 
 class SyncSourceMovieTestCase(ApiDBTestCase):

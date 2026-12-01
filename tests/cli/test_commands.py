@@ -1,22 +1,27 @@
 import datetime
 import io
 import json as stdlib_json
+import os
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import MagicMock, patch
 
+import pytest
+import redis
 from alembic.script import ScriptDirectory
 from click.testing import CliRunner
+from sqlalchemy.engine.url import make_url
 
 from tests.base import ApiDBTestCase
+from zou.app import config
 from zou.app.commands import commands_service as commands
 from zou.app.models.entity_type import EntityType
 from zou.app.models.person import Person
 from zou.app.models.plugin import Plugin
 from zou.app.models.task_type import TaskType
-from zou.app.services import preview_files_service
-from zou.app.stores import auth_tokens_store, file_store
-from zou.app.utils import fields, progress as progress_utils
+from zou.app.services import persons_service, preview_files_service
+from zou.app.stores import auth_tokens_store, config_store, file_store
+from zou.app.utils import auth, fields, progress as progress_utils
 from zou.cli import _get_alembic_config, cli
 
 
@@ -128,6 +133,109 @@ class DisableTwoFactorAuthenticationCommandTestCase(ApiDBTestCase):
         )
         self.assertEqual(result.exit_code, 1)
         self.assertIn("can't be disabled", result.output)
+
+
+class ChangePasswordCommandTestCase(ApiDBTestCase):
+    def test_change_password_person_not_found(self):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "change-password",
+                "nonexistent@example.com",
+                "--password",
+                "mysecretpwd",
+            ],
+        )
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("not listed in database", result.output)
+
+    @pytest.mark.real_bcrypt
+    def test_change_password(self):
+        self.generate_fixture_person()
+
+        result = CliRunner().invoke(
+            cli,
+            ["change-password", self.person.email, "--password", "n3wsecret"],
+        )
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        password = Person.get(self.person.id).password
+        self.assertTrue(auth.check_password(password, "n3wsecret"))
+
+    @pytest.mark.real_bcrypt
+    def test_a_short_password_is_refused(self):
+        person_id = self.generate_fixture_person().id
+        self.spare_fixtures_from_rollbacks()
+
+        result = CliRunner().invoke(
+            cli, ["change-password", self.person.email, "--password", "short"]
+        )
+
+        self.assertEqual(result.exit_code, 1)
+        password = Person.get(person_id).password
+        self.assertTrue(auth.check_password(password, "mypassword"))
+
+
+class ReloadConfigCommandTestCase(ApiDBTestCase):
+    def test_reload_config_fails_when_redis_is_down(self):
+        with patch.object(
+            config_store.config_store,
+            "ping",
+            side_effect=redis.ConnectionError(),
+        ):
+            result = CliRunner().invoke(cli, ["reload-config"])
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("Cannot connect to Redis", result.output)
+        self.assertNotIn("Config synced", result.output)
+
+
+class SetPersonAsActiveCommandTestCase(ApiDBTestCase):
+    def test_already_active_person_at_the_user_limit(self):
+        self.generate_fixture_person()
+        self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
+        config.USER_LIMIT = persons_service.count_active_users()
+
+        result = CliRunner().invoke(
+            cli, ["set-person-as-active", self.person.email]
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("is set as an active user", result.output)
+
+    def test_an_inactive_person_is_not_activated_past_the_user_limit(self):
+        self.generate_fixture_person()
+        self.person.update({"active": False})
+        self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
+        config.USER_LIMIT = persons_service.count_active_users()
+        person_id = self.person.id
+        self.spare_fixtures_from_rollbacks()
+
+        result = CliRunner().invoke(
+            cli, ["set-person-as-active", self.person.email]
+        )
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertFalse(Person.get(person_id).active)
+
+    def test_unactive_deactivates_the_person(self):
+        self.generate_fixture_person()
+
+        result = CliRunner().invoke(
+            cli, ["set-person-as-active", self.person.email, "--unactive"]
+        )
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertFalse(Person.get(self.person.id).active)
+
+
+class SyncWithLdapServerCommandTestCase(ApiDBTestCase):
+    def test_the_sync_stops_at_the_user_limit(self):
+        self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
+        config.USER_LIMIT = persons_service.count_active_users()
+
+        with patch.object(commands, "sync_with_ldap_server"):
+            result = CliRunner().invoke(cli, ["sync-with-ldap-server"])
+
+        self.assertEqual(result.exit_code, 1)
 
 
 class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):
@@ -382,6 +490,40 @@ class SyncCommandsTestCase(ApiDBTestCase):
         self.assertIn("--project-id", result.output)
         reset.assert_not_called()
 
+    def test_sync_credentials_come_from_the_environment(self):
+        env = {"SYNC_LOGIN": "bot@studio.com", "SYNC_PASSWORD": "s3cret-pass"}
+        with patch.dict(os.environ, env), patch.object(
+            commands, "import_data_from_another_instance"
+        ) as sync:
+            result = CliRunner().invoke(cli, ["sync-full"])
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(
+            sync.call_args.args[1:3], ("bot@studio.com", "s3cret-pass")
+        )
+        self.assertNotIn("s3cret-pass", result.output)
+
+    def test_sync_full_files_exits_1_on_errors(self):
+        # Scripts chain the sync with other steps on the exit code.
+        errors = {"previews": {"preview-id": "Connection reset"}}
+        with patch.object(
+            commands, "import_files_from_another_instance", return_value=errors
+        ):
+            result = CliRunner().invoke(cli, ["sync-full-files"])
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("Connection reset", result.output)
+
+    def test_sync_push_is_silent_by_default(self):
+        # A bulk import with events floods the target with live events.
+        with patch.object(commands, "push_project_to_target") as push:
+            result = CliRunner().invoke(
+                cli, ["sync-push", "--target", "http://t", "--project", "p"]
+            )
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertTrue(push.call_args.kwargs["silent"])
+
 
 class CreateAdminCommandTestCase(ApiDBTestCase):
     """
@@ -440,6 +582,19 @@ class CreateAdminCommandTestCase(ApiDBTestCase):
         )
         self.assertEqual(result.exit_code, 1)
         self.assertIn("Email is not valid", result.output)
+
+    def test_create_admin_respects_the_user_limit(self):
+        self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
+        config.USER_LIMIT = persons_service.count_active_users()
+
+        result = self.runner.invoke(
+            cli,
+            ["create-admin", "admin@example.com", "--password", "mysecretpwd"],
+        )
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("User limit reached", result.output)
+        self.assertIsNone(Person.get_by(email="admin@example.com"))
 
 
 class CreateBotCommandTestCase(ApiDBTestCase):
@@ -515,30 +670,43 @@ class UpgradeDbTelemetryTestCase(ApiDBTestCase):
         super().setUp()
         self.runner = CliRunner()
 
-    def run_upgrade_db(self, current_rev, head_rev="head-rev", *args):
+    def run_upgrade_db(
+        self,
+        current_rev,
+        head_rev="head-rev",
+        *args,
+        known_revs=None,
+        read_error=None,
+        send_error=None,
+    ):
         connection = MagicMock()
         connection.execute.return_value.first.return_value = (
             (current_rev,) if current_rev is not None else None
         )
+        connection.execute.side_effect = read_error
         engine = MagicMock()
         engine.connect.return_value.__enter__.return_value = connection
 
+        if known_revs is None:
+            known_revs = [
+                rev for rev in (current_rev, head_rev) if rev is not None
+            ]
         script = MagicMock()
         script.get_current_head.return_value = head_rev
         script.walk_revisions.return_value = [
-            MagicMock(revision=rev)
-            for rev in (current_rev, head_rev)
-            if rev is not None
+            MagicMock(revision=rev) for rev in known_revs
         ]
 
         with patch("sqlalchemy.create_engine", return_value=engine), patch(
             "alembic.script.ScriptDirectory.from_config", return_value=script
-        ), patch("alembic.command.upgrade"), patch(
-            "zou.app.commands.telemetry_service.send_main_infos"
+        ), patch("alembic.command.upgrade") as upgrade, patch(
+            "zou.app.commands.telemetry_service.send_main_infos",
+            side_effect=send_error,
         ) as send:
             result = self.runner.invoke(cli, ["upgrade-db", *args])
 
         self.assertEqual(result.exit_code, 0, result.output)
+        self.upgrade = upgrade
         return send
 
     def test_no_telemetry_when_the_schema_did_not_move(self):
@@ -556,6 +724,27 @@ class UpgradeDbTelemetryTestCase(ApiDBTestCase):
         self.run_upgrade_db(
             "old-rev", "head-rev", "--no-telemetry"
         ).assert_not_called()
+
+    def test_no_telemetry_on_a_hosted_instance(self):
+        with patch.dict(os.environ, {"IS_SELF_HOSTED": "false"}):
+            self.run_upgrade_db("old-rev").assert_not_called()
+
+    def test_a_telemetry_failure_does_not_fail_the_upgrade(self):
+        # A boot script stops on a non-zero exit code.
+        self.run_upgrade_db("old-rev", send_error=RuntimeError("offline"))
+
+    def test_a_database_with_no_alembic_version_table_is_upgraded(self):
+        send = self.run_upgrade_db(None, read_error=Exception("no table"))
+
+        send.assert_called_once()
+
+    def test_a_pre_squash_revision_catches_up_with_the_legacy_chain(self):
+        self.run_upgrade_db("pre-squash-rev", known_revs=["head-rev"])
+
+        self.assertEqual(
+            [call.args[1] for call in self.upgrade.call_args_list],
+            ["a1b2c3d4e5f6", "head"],
+        )
 
 
 class ProbePreviewFilesCommandTestCase(ApiDBTestCase):
@@ -702,3 +891,11 @@ class MigrationGraphTestCase(unittest.TestCase):
         """
         heads = ScriptDirectory.from_config(_get_alembic_config()).get_heads()
         self.assertEqual(len(heads), 1, heads)
+
+    def test_the_database_password_reaches_alembic_unchanged(self):
+        # configparser reads the % of the percent-encoded URI as
+        # interpolation tokens.
+        with patch.dict(os.environ, {"DB_PASSWORD": "p=ss%word"}):
+            url = _get_alembic_config().get_main_option("sqlalchemy.url")
+
+        self.assertEqual(make_url(url).password, "p=ss%word")
