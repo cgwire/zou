@@ -964,7 +964,11 @@ TempPlaylistResource_post:
   description: Make a temporary playlist from tasks or entities. The playlist
     is not saved. For each entity, the route uses the task of the entity that
     has a preview. An entity with no task that has a preview is skipped. You
-    must have access to each task.
+    must have access to each task. The previews come without their
+    annotations, which the route that gets one preview file returns. The
+    entries of the tasks of a production where you are a vendor keep them,
+    since that route returns only the preview files of the tasks assigned
+    to a vendor.
   tags:
     - Playlists
   parameters:
