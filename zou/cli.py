@@ -36,6 +36,10 @@ def _get_db_uri():
     ).render_as_string(hide_password=False)
 
 
+def _get_sync_credentials():
+    return os.getenv("SYNC_LOGIN"), os.getenv("SYNC_PASSWORD")
+
+
 def _get_alembic_config():
     """
     Build an Alembic config that talks directly to the DB.
@@ -664,8 +668,7 @@ def sync_full(
     from zou.app.commands import commands_service as commands
 
     print("Start syncing.")
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.import_data_from_another_instance(
         source,
         login,
@@ -690,8 +693,7 @@ def sync_verify(source, project):
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.verify_project_against_source(source, login, password, project)
 
 
@@ -726,8 +728,7 @@ def sync_push(target, project, batch_size, throttle, broadcast):
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.push_project_to_target(
         target,
         login,
@@ -751,8 +752,7 @@ def sync_push_verify(target, project):
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.verify_project_against_target(target, login, password, project)
 
 
@@ -804,8 +804,7 @@ def sync_full_files(
     from zou.app.commands import commands_service as commands
 
     print("Start syncing.")
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     dict_errors = commands.import_files_from_another_instance(
         source,
         login,
@@ -841,8 +840,7 @@ def sync_changes(event_source, source, logs_directory):
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.run_sync_change_daemon(
         event_source, source, login, password, logs_directory
     )
@@ -860,8 +858,7 @@ def sync_file_changes(event_source, source, logs_directory):
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.run_sync_file_change_daemon(
         event_source, source, login, password, logs_directory
     )
@@ -880,8 +877,7 @@ def sync_last_events(source, minutes, page_size):
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.import_last_changes_from_another_instance(
         source, login, password, minutes=minutes, limit=page_size
     )
@@ -899,8 +895,7 @@ def sync_last_files(source, minutes, page_size):
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.import_last_file_changes_from_another_instance(
         source, login, password, minutes=minutes, limit=page_size
     )
