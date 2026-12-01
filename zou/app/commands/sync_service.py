@@ -802,6 +802,8 @@ def sync_entity_thumbnails(project, model_name):
     for result in results:
         if result.get("preview_file_id") is not None:
             entity = Entity.get(result["id"])
+            if entity is None:
+                continue
             try:
                 entity.update(
                     {

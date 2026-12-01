@@ -518,6 +518,24 @@ class SyncProjectEntriesTestCase(ApiDBTestCase):
         )
         self.assertEqual(Playlist.query.count(), 2)
 
+    def test_a_thumbnail_of_an_entity_missing_locally_is_skipped(self):
+        """
+        The import can skip an entity of the source. Its thumbnail must be
+        left out, not raise and stop the sync of the remaining productions.
+        """
+        with mock.patch.object(
+            sync_service.gazu.client,
+            "fetch_all",
+            return_value=[
+                {
+                    "id": str(uuid.uuid4()),
+                    "preview_file_id": str(uuid.uuid4()),
+                    "updated_at": "2024-01-01T00:00:00",
+                }
+            ],
+        ):
+            sync_service.sync_entity_thumbnails(self.project, "assets")
+
 
 class RunMainDataSyncTestCase(ApiDBTestCase):
     """
