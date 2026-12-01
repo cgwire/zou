@@ -520,10 +520,18 @@ def reload_config():
     environment variables and push them to Redis so that all workers pick
     up the new values immediately.
     """
-    from zou.app.stores.config_store import sync_config
+    import redis
+
+    from zou.app.stores import config_store
 
     with _get_app().app_context():
-        values = sync_config()
+        # sync_config swallows a Redis failure, as it must at app startup.
+        try:
+            config_store.config_store.ping()
+        except redis.ConnectionError:
+            print("Cannot connect to Redis: config not synced.")
+            sys.exit(1)
+        values = config_store.sync_config()
         for key, value in values.items():
             print(f"  {key} = {value}")
         print("Config synced to Redis.")

@@ -5,6 +5,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import MagicMock, patch
 
+import redis
 from alembic.script import ScriptDirectory
 from click.testing import CliRunner
 
@@ -15,7 +16,7 @@ from zou.app.models.person import Person
 from zou.app.models.plugin import Plugin
 from zou.app.models.task_type import TaskType
 from zou.app.services import preview_files_service
-from zou.app.stores import auth_tokens_store, file_store
+from zou.app.stores import auth_tokens_store, config_store, file_store
 from zou.app.utils import fields, progress as progress_utils
 from zou.cli import _get_alembic_config, cli
 
@@ -143,6 +144,19 @@ class ChangePasswordCommandTestCase(ApiDBTestCase):
         )
         self.assertEqual(result.exit_code, 1)
         self.assertIn("not listed in database", result.output)
+
+
+class ReloadConfigCommandTestCase(ApiDBTestCase):
+    def test_reload_config_fails_when_redis_is_down(self):
+        with patch.object(
+            config_store.config_store,
+            "ping",
+            side_effect=redis.ConnectionError(),
+        ):
+            result = CliRunner().invoke(cli, ["reload-config"])
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("Cannot connect to Redis", result.output)
+        self.assertNotIn("Config synced", result.output)
 
 
 class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):
