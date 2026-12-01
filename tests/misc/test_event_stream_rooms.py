@@ -55,12 +55,6 @@ class EventStreamRoomAccessTestCase(unittest.TestCase):
     room check of the permissions service, which its own tests cover.
     """
 
-    def test_the_room_access_runs_the_playlist_room_check(self):
-        self.assertIn(
-            "check_playlist_room_access",
-            called_names(function_node("_check_room_access")),
-        )
-
     def test_opening_and_joining_a_room_stop_when_refused(self):
         for handler in ("on_open_playlist", "on_join"):
             with self.subTest(handler=handler):
@@ -99,6 +93,24 @@ class EventStreamRoomAccessTestCase(unittest.TestCase):
                         },
                     )
                 self.assertTrue(checked)
+
+    def test_a_failed_room_check_refuses_the_room(self):
+        """
+        Any error of the room check (denied, unknown playlist, bad id)
+        refuses the room: no error lets the socket in.
+        """
+
+        def refuse(playlist_id):
+            raise PermissionError(playlist_id)
+
+        namespace = {"check_playlist_room_access": refuse}
+        module = ast.Module(
+            body=[function_node("_check_room_access")], type_ignores=[]
+        )
+        exec(compile(module, str(EVENT_STREAM), "exec"), namespace)
+        self.assertFalse(namespace["_check_room_access"]("playlist-id"))
+        namespace["check_playlist_room_access"] = lambda playlist_id: None
+        self.assertTrue(namespace["_check_room_access"]("playlist-id"))
 
     def test_a_tab_leaving_keeps_the_other_tabs_of_the_user(self):
         """
