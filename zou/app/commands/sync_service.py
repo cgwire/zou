@@ -3,7 +3,7 @@ Pull-based synchronization from another Kitsu instance through gazu.
 
 The service logs in to a remote instance and mirrors its data locally,
 model by model. It can also replay the events of the last minutes (see
-_fetch_events / cursor_event_id) or listen to the event stream of the
+fetch_events / cursor_event_id) or listen to the event stream of the
 source. It never pushes local changes back, except for
 push_project_data, which sends one local project to a target instance.
 File synchronization lives in sync_files_service.
@@ -635,7 +635,7 @@ def _push_batch(path, payload, batch_size=200, label=None, silent=True):
         logger.info(f"  {display}: pushed {total} rows")
 
 
-def _add_time_window(path, minutes):
+def add_time_window(path, minutes):
     """
     Append before/after query parameters covering the last given minutes.
     """
@@ -647,7 +647,7 @@ def _add_time_window(path, minutes):
     return path
 
 
-def _fetch_events(path, limit, paginate):
+def fetch_events(path, limit, paginate):
     """
     Fetch events from the source instance, newest first. When paginate is
     set, follow the cursor until the whole time window is covered, so a
@@ -674,8 +674,8 @@ def run_last_events_sync(minutes=0, limit=300):
     """
     path = f"events/last?limit={limit}"
     if minutes > 0:
-        path = _add_time_window(path, minutes)
-    events = _fetch_events(path, limit, paginate=minutes > 0)
+        path = add_time_window(path, minutes)
+    events = fetch_events(path, limit, paginate=minutes > 0)
     events.reverse()
     for event in events:
         event_name = event["name"].split(":")[0]

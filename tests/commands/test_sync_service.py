@@ -726,7 +726,7 @@ class FetchEventsTestCase(unittest.TestCase):
         with mock.patch.object(
             sync_service.gazu.client, "fetch_all", side_effect=fake_fetch_all
         ):
-            events = sync_service._fetch_events(
+            events = sync_service.fetch_events(
                 "events/last?limit=3", 3, paginate=True
             )
         self.assertEqual(len(events), 5)
@@ -738,7 +738,7 @@ class FetchEventsTestCase(unittest.TestCase):
         with mock.patch.object(
             sync_service.gazu.client, "fetch_all", return_value=full_page
         ) as fetch_all:
-            events = sync_service._fetch_events(
+            events = sync_service.fetch_events(
                 "events/last?limit=3", 3, paginate=False
             )
         self.assertEqual(len(events), 3)
@@ -749,7 +749,7 @@ class FetchEventsTestCase(unittest.TestCase):
         with mock.patch.object(
             sync_service.date_helpers, "get_utc_now_datetime", return_value=now
         ):
-            path = sync_service._add_time_window("events/last?limit=300", 90)
+            path = sync_service.add_time_window("events/last?limit=300", 90)
         self.assertEqual(
             path,
             "events/last?limit=300"

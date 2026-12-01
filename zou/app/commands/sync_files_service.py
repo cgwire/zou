@@ -17,9 +17,9 @@ from flask_fs.backends.local import LocalBackend
 
 from zou.app import config
 from zou.app.commands.sync_service import (
-    _add_time_window,
-    _fetch_events,
+    add_time_window,
     event_name_model_map,
+    fetch_events,
     forward_local_event,
     get_source_project,
     logger,
@@ -75,8 +75,8 @@ def run_last_events_files(minutes=0, limit=50):
     """
     path = f"events/last?only_files=true&limit={limit}"
     if minutes > 0:
-        path = _add_time_window(path, minutes)
-    events = _fetch_events(path, limit, paginate=minutes > 0)
+        path = add_time_window(path, minutes)
+    events = fetch_events(path, limit, paginate=minutes > 0)
     events.reverse()
     for event in events:
         event_name = event["name"].split(":")[0]
