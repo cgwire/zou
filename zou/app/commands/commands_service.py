@@ -556,12 +556,12 @@ def import_last_changes_from_another_instance(
 
 
 def import_last_file_changes_from_another_instance(
-    source, login, password, minutes=20, limit=50, force=False
+    source, login, password, minutes=20, limit=50
 ):
     """
     Retrieve and save the files related to the most recent file events
     from another API instance (new previews and thumbnails).
-    It doesn't change the IDs. ``force`` is ignored.
+    It doesn't change the IDs.
     """
     with app.app_context():
         sync_service.init(source, login, password)
