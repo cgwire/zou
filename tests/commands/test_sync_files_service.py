@@ -167,6 +167,51 @@ class DownloadFileTestCase(unittest.TestCase):
             self.assertEqual(downloaded.read(), b"full content")
 
 
+class DownloadEntityThumbnailTestCase(ApiDBTestCase):
+    """
+    The local copy of an avatar read from the object storage. With the
+    local backend, the storage file and the local copy are the same file.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_person()
+        self.person.update({"has_avatar": True})
+        fixture = os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "fixtures",
+            "thumbnails",
+            "th01.png",
+        )
+        with open(fixture, "rb") as fixture_file:
+            self.content = fixture_file.read()
+        file_store.add_picture("thumbnails", str(self.person.id), fixture)
+        self.file_path = sync_files_service.local_picture.path(
+            f"thumbnails-{self.person.id}"
+        )
+
+    def read_local_avatar(self):
+        with open(self.file_path, "rb") as avatar:
+            return avatar.read()
+
+    def test_the_avatar_stored_locally_is_not_emptied(self):
+        self.assertEqual(self.read_local_avatar(), self.content)
+        sync_files_service.download_entity_thumbnail(self.person)
+        self.assertEqual(self.read_local_avatar(), self.content)
+
+    def test_a_failed_read_does_not_truncate_the_avatar(self):
+        def failing_open_picture(prefix, id):
+            yield b"partial"
+            raise RuntimeError("stream interrupted")
+
+        with mock.patch.object(
+            file_store, "open_picture", failing_open_picture
+        ):
+            sync_files_service.download_entity_thumbnail(self.person)
+        self.assertEqual(self.read_local_avatar(), self.content)
+
+
 class DownloadFromAnotherInstanceTestCase(unittest.TestCase):
     """
     The transfer of one stored file from the source instance: download to a

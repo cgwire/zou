@@ -233,13 +233,10 @@ def download_entity_thumbnail(entity):
     )
 
     file_path = local.path("thumbnails-" + str(entity.id))
-    dirname = os.path.dirname(file_path)
     if entity.has_avatar:
-        if not os.path.exists(dirname):
-            os.makedirs(dirname)
-        with open(file_path, "wb") as tmp_file:
-            for chunk in file_store.open_picture("thumbnails", str(entity.id)):
-                tmp_file.write(chunk)
+        download_file(
+            file_path, "thumbnails", file_store.open_picture, str(entity.id)
+        )
 
 
 def download_file(file_path, prefix, dl_func, preview_file_id):
