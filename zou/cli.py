@@ -764,7 +764,14 @@ def sync_push_verify(target, project):
     "--multithreaded", is_flag=True, show_default=True, default=False
 )
 @click.option("--number-workers", default=30, show_default=True, type=int)
-@click.option("--number-attemps", default=3, show_default=True, type=int)
+@click.option(
+    "--number-attempts",
+    "--number-attemps",
+    "number_attemps",
+    default=3,
+    show_default=True,
+    type=int,
+)
 @click.option("--force-resync", is_flag=True, show_default=True, default=False)
 @click.option(
     "--skip-broken",
