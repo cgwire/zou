@@ -34,9 +34,6 @@ def with_lock(lock_key, timeout=30, wait_timeout=35):
     Release errors (lock already expired, Redis unreachable) are ignored.
     """
     client = get_redis_client()
-    if client is None:
-        yield True
-        return
     try:
         lock = client.lock(
             lock_key, timeout=timeout, blocking_timeout=wait_timeout

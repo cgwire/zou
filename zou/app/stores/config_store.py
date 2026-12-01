@@ -20,33 +20,30 @@ config_store = redis_client.get_client(config.KV_CONFIG_DB_INDEX)
 
 
 def _get_redis_raw(key):
-    if config_store is not None:
-        try:
-            return config_store.get(key)
-        except redis.ConnectionError:
-            logger.warning(f"Redis unavailable while reading {key}")
+    try:
+        return config_store.get(key)
+    except redis.ConnectionError:
+        logger.warning(f"Redis unavailable while reading {key}")
     return None
 
 
 def _get(key, fallback):
-    if config_store is not None:
-        try:
-            value = config_store.get(key)
-            if value is not None:
-                return value
-        except redis.ConnectionError:
-            logger.warning(f"Redis unavailable while reading {key}")
+    try:
+        value = config_store.get(key)
+        if value is not None:
+            return value
+    except redis.ConnectionError:
+        logger.warning(f"Redis unavailable while reading {key}")
     return fallback
 
 
 def _sync(key, env_value):
-    if config_store is not None:
-        try:
-            current = config_store.get(key)
-            if current is None or str(current) != str(env_value):
-                config_store.set(key, env_value)
-        except redis.ConnectionError:
-            logger.warning(f"Redis unavailable while syncing {key}")
+    try:
+        current = config_store.get(key)
+        if current is None or str(current) != str(env_value):
+            config_store.set(key, env_value)
+    except redis.ConnectionError:
+        logger.warning(f"Redis unavailable while syncing {key}")
     return env_value
 
 
