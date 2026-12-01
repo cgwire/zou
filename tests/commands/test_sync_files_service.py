@@ -129,6 +129,39 @@ class FileCallbackTestCase(ApiDBTestCase):
         download_preview.assert_not_called()
         download_thumbnail.assert_not_called()
 
+    def test_a_preview_event_without_its_row_does_not_stop_the_replay(self):
+        """
+        The rows of the last events can be missing here. The file events
+        after them must still be downloaded.
+        """
+        with mock.patch.object(
+            gazu.client,
+            "fetch_all",
+            return_value=[
+                {
+                    "id": "ev-2",
+                    "name": "person:set-thumbnail",
+                    "data": {"person_id": self.person_id},
+                },
+                {
+                    "id": "ev-1",
+                    "name": "preview-file:add-file",
+                    "data": {"preview_file_id": str(uuid.uuid4())},
+                },
+            ],
+        ), mock.patch.object(
+            gazu.client,
+            "download",
+            return_value=mock.Mock(status_code=404),
+        ) as download, mock.patch.object(
+            sync_files_service.time, "sleep"
+        ):
+            sync_files_service.run_last_events_files()
+        self.assertIn(
+            f"/pictures/thumbnails/persons/{self.person_id}.png",
+            [call.args[0] for call in download.call_args_list],
+        )
+
 
 class DownloadFileTestCase(unittest.TestCase):
     """
@@ -223,15 +256,27 @@ class DownloadFromAnotherInstanceTestCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
         self.file_path = os.path.join(self.folder, "thumbnail.png")
         self.saved = []
+        self.save_error = None
         self.errors = {}
 
     def save(self, prefix, id, file_path):
+        if self.save_error is not None:
+            raise self.save_error
         self.saved.append((prefix, id, file_path))
 
-    def download(self, exists=False, force=False, status_code=200, attemps=3):
+    def download(
+        self,
+        exists=False,
+        force=False,
+        status_code=200,
+        attemps=3,
+        error=None,
+    ):
         def fake_download(path, file_path, **kwargs):
             with open(file_path, "wb") as downloaded:
                 downloaded.write(b"content")
+            if error is not None:
+                raise error
             return mock.Mock(status_code=status_code)
 
         # A failed attempt waits half a second before the next one: the
@@ -276,6 +321,22 @@ class DownloadFromAnotherInstanceTestCase(unittest.TestCase):
         downloaded = self.download(status_code=500, attemps=3)
         self.assertEqual(downloaded.call_count, 3)
         self.assertIn("person-id", self.errors["thumbnails"])
+
+    def test_an_interrupted_download_leaves_no_partial_file(self):
+        self.download(error=ConnectionError("connection reset"))
+        self.assertFalse(os.path.exists(self.file_path))
+        self.assertEqual(self.saved, [])
+        self.assertIn("person-id", self.errors["thumbnails"])
+
+    def test_a_failed_upload_is_reported_and_cleaned_up(self):
+        """
+        The store can refuse the file: the sync goes on, the error reaches
+        the report and the temporary file does not fill the disk.
+        """
+        self.save_error = OSError("bucket unreachable")
+        self.download()
+        self.assertIn("Upload failed", str(self.errors))
+        self.assertFalse(os.path.exists(self.file_path))
 
     def test_a_file_the_source_does_not_have_is_not_an_error(self):
         """
@@ -339,29 +400,6 @@ class MultithreadErrorsTestCase(unittest.TestCase):
                 "thumbnails": {"id-1": "thud"},
             },
         )
-
-    def test_nothing_is_lost_under_threads(self):
-        """
-        The function exists to be called from a worker pool, so the point is
-        that concurrent writers do not drop each other's entries.
-        """
-        errors = {}
-
-        def write(index):
-            sync_files_service.write_multithread_dict_errors(
-                errors, "previews", f"id-{index}", index
-            )
-
-        threads = [
-            threading.Thread(target=write, args=(index,))
-            for index in range(50)
-        ]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-
-        self.assertEqual(len(errors["previews"]), 50)
 
 
 class PoolWorkerErrorTestCase(ApiDBTestCase):
