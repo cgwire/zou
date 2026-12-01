@@ -57,6 +57,9 @@ server_stats = {"nb_connections": 0}
 # The access token of the connections that sent it in the socket.io auth
 # payload, by socket id. The other connections use the handshake request.
 socket_tokens = {}
+# The user id of each accepted connection, by socket id: the disconnect
+# needs it when the token is not valid any more.
+socket_users = {}
 rooms_data = {}
 user_rooms = {}
 
@@ -278,6 +281,7 @@ def connected(auth):
         message = auth_error_message(error)
         app.logger.info(f"New websocket client refused: {message}")
         raise ConnectionRefusedError(message)
+    socket_users[request.sid] = _connection_identity()
     server_stats["nb_connections"] += 1
     app.logger.info("New websocket client connected")
 
@@ -286,20 +290,14 @@ def connected(auth):
 def disconnected(_):
     """
     Remove the user from all the review rooms of the user and update the
-    connection count. If the token is not valid any more, the user stays
-    in the people list of the rooms.
+    connection count. The user id is the one kept at connect: the token
+    may not be valid any more.
     """
-    try:
-        _authenticate()
-        user_id = _connection_identity()
-        room_ids = list(user_rooms.get(user_id, set()))
-        for room_id in room_ids:
-            _leave_room(room_id, user_id)
-            leave_room(room_id, user_id)
-        app.logger.info("Websocket client disconnected")
-    except Exception:
-        app.logger.info("Websocket client disconnected (no valid token)")
+    user_id = socket_users.pop(request.sid, None)
+    for room_id in list(user_rooms.get(user_id, set())):
+        _leave_room(room_id, user_id)
     socket_tokens.pop(request.sid, None)
+    app.logger.info("Websocket client disconnected")
     server_stats["nb_connections"] -= 1
     if server_stats["nb_connections"] < 0:
         server_stats["nb_connections"] = 0

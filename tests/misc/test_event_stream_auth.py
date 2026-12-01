@@ -138,3 +138,19 @@ class EventStreamAuthTestCase(unittest.TestCase):
         for name, node in socket_handlers().items():
             if name != "disconnected":
                 self.assertIn("authenticated", decorator_names(node), name)
+
+    def test_disconnect_uses_the_user_kept_at_connect(self):
+        """
+        At disconnect, the token can be expired or revoked: authenticating
+        again fails and the user stays in the review rooms for good.
+        """
+        connect = function_node("connected")
+        disconnect = function_node("disconnected")
+        self.assertIn("_connection_identity", called_names(connect))
+        for node in (connect, disconnect):
+            self.assertIn(
+                "socket_users",
+                {n.id for n in ast.walk(node) if isinstance(n, ast.Name)},
+            )
+        self.assertNotIn("_authenticate", called_names(disconnect))
+        self.assertNotIn("_connection_identity", called_names(disconnect))
