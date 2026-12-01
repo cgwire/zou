@@ -34,6 +34,7 @@ from zou.app.models.subscription import Subscription
 from zou.app.models.task import Task
 from zou.app.models.time_spent import TimeSpent
 from zou.app.models.working_file import WorkingFile
+from zou.app.utils import cli_output as output
 
 
 def _project_sync_specs(pid):
@@ -203,7 +204,9 @@ def verify_project_sync(project_name, direction="pull"):
     ``Source``=local, ``Target``=remote. Use it to find the rows that did
     not get to the target after a sync-push.
 
-    The function only reads: it prints the report and returns None.
+    The function only reads: it prints the report and returns True when
+    all the counts match. If Zou cannot compare the project, it stops the
+    command with exit code 1.
     """
     remote_role = "source" if direction == "pull" else "target"
 
@@ -212,28 +215,30 @@ def verify_project_sync(project_name, direction="pull"):
     except Exception as exception:
         # gazu returns None for a production that it does not know. Thus,
         # an exception here comes from the connection itself.
-        print(f"Could not reach the {remote_role} instance: {exception}")
-        return
+        output.fail(
+            f"Zou cannot connect to the {remote_role} instance: {exception}"
+        )
 
     if remote_project is None:
-        print(f"Project '{project_name}' not found on {remote_role}.")
-        return
+        output.fail(
+            f"The {remote_role} instance does not have the project "
+            f"'{project_name}'."
+        )
 
     pid = remote_project["id"]
     local_project = Project.get(pid)
     if local_project is None:
         if direction == "pull":
-            print(
-                f"Project '{project_name}' ({pid}) is not present locally."
-                f" Run `zou sync-full --only-projects --project "
+            hint = (
+                "Run `zou sync-full --only-projects --project "
                 f"'{project_name}'` first."
             )
         else:
-            print(
-                f"Project '{project_name}' ({pid}) is not present locally."
-                " Nothing to push-verify against."
-            )
-        return
+            hint = "Zou cannot compare the push."
+        output.fail(
+            f"The project '{project_name}' ({pid}) is not present locally. "
+            f"{hint}"
+        )
 
     specs = _project_sync_specs(pid)
 
@@ -282,31 +287,34 @@ def verify_project_sync(project_name, direction="pull"):
     print()
     if diffs:
         if direction == "pull":
-            print(
-                f"{diffs} synced model(s) show a row-count delta — likely due "
-                "to IntegrityError rows skipped by the import. Grep the "
-                "sync-full logs for 'Failed to import'."
+            output.warning(
+                f"{diffs} synced models have a different row count. "
+                "Possibly, the import skipped rows with an IntegrityError. "
+                "Find 'Failed to import' in the sync-full logs."
             )
         else:
-            print(
-                f"{diffs} synced model(s) show a row-count delta — some "
-                "rows did not reach the target. Inspect the sync-push logs "
-                "for failed batches."
+            output.warning(
+                f"{diffs} synced models have a different row count: "
+                "some rows did not get to the target. Examine the "
+                "sync-push logs for failed batches."
             )
     if missing_with_data:
         held_on = "source" if direction == "pull" else "the local instance"
-        print(
-            f"{missing_with_data} non-synced model(s) hold data on "
-            f"{held_on} — they are out of scope for sync. Plan a manual "
-            "transfer."
+        output.warning(
+            f"{missing_with_data} models that Zou does not sync have data "
+            f"on {held_on}. Transfer them manually."
         )
     if failed:
-        print(
-            f"{failed} synced model(s) could not be counted, so they are not "
+        output.warning(
+            f"Zou cannot count {failed} synced models, so they are not "
             "verified. See the 'Verify count failed' warnings."
         )
-    if not diffs and not failed and not missing_with_data:
-        print("All comparable models match and no unsynced tables hold data.")
+    if diffs or failed or missing_with_data:
+        return False
+    output.success(
+        "All comparable models match and no unsynced table has data."
+    )
+    return True
 
 
 def _safe(fn):

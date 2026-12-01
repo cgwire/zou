@@ -8,7 +8,6 @@ contain the application logic and print their progress.
 import datetime
 import os
 import shutil
-import sys
 import tempfile
 
 import click
@@ -52,7 +51,11 @@ from zou.app.services import (
     tasks_service,
 )
 from zou.app.stores import auth_tokens_store, file_store
-from zou.app.utils import auth, thumbnail as thumbnail_utils
+from zou.app.utils import (
+    auth,
+    cli_output as output,
+    thumbnail as thumbnail_utils,
+)
 from zou.app.utils.progress import NullProgress
 
 # The departments (name, color) and the task types (department, name,
@@ -221,21 +224,21 @@ def init_data(domain="3d"):
     with app.app_context():
         projects_service.get_open_status()
         projects_service.get_closed_status()
-        print("Project status initialized.")
+        output.info("The project statuses are ready.")
 
         _init_asset_types_for_domain(domain)
-        print(f"Asset types initialized (domain: {domain}).")
+        output.info(f"The asset types of the {domain} domain are ready.")
 
         entity_types_service.get_episode_type()
         entity_types_service.get_sequence_type()
         entity_types_service.get_shot_type()
-        print("Shot types initialized.")
+        output.info("The shot types are ready.")
 
         entity_types_service.get_edit_type()
-        print("Edit type initialized.")
+        output.info("The edit type is ready.")
 
         _init_task_types_for_domain(domain)
-        print("Task types initialized.")
+        output.info("The task types are ready.")
 
         task_types_service.get_default_task_status()
         task_types_service.get_or_create_task_status(
@@ -282,7 +285,7 @@ def init_data(domain="3d"):
             is_client_allowed=True,
         )
 
-        print("Task status initialized.")
+        output.success("The task statuses are ready.")
 
 
 def _ldap_update_persons(users):
@@ -294,7 +297,10 @@ def _ldap_update_persons(users):
     - update the persons whose user is in the directory,
     - create a person for each active user that has no person,
     - store the directory photos as avatars.
+
+    Return the number of users that Zou cannot update or create.
     """
+    failures = 0
     persons_to_update = []
     persons_to_create = []
     for user in sorted(users, key=lambda k: k["active"]):
@@ -317,9 +323,9 @@ def _ldap_update_persons(users):
         if person is None:
             persons_to_create.append(user)
         elif person["email"] in config.PROTECTED_ACCOUNTS:
-            print(
-                f"User {user['desktop_login']} skipped: it matches the "
-                f"protected account {person['email']}."
+            output.info(
+                f"The user {user['desktop_login']} is skipped: it matches "
+                f"the protected account {person['email']}."
             )
         else:
             persons_to_update.append((person, user))
@@ -332,7 +338,10 @@ def _ldap_update_persons(users):
         persons_service.update_person(
             person.id, {"active": False}, bypass_protected_accounts=True
         )
-        print(f"User {person.desktop_login} disabled (not found in LDAP).")
+        output.info(
+            f"The user {person.desktop_login} is disabled: "
+            "the LDAP server does not have this user."
+        )
 
     for person, user in persons_to_update:
         try:
@@ -364,17 +373,26 @@ def _ldap_update_persons(users):
                     },
                     bypass_protected_accounts=True,
                 )
-                print(f"User {user['desktop_login']} updated.")
+                output.info(f"The user {user['desktop_login']} is updated.")
         except IsUserLimitReachedException:
-            print(
-                f"User {user['desktop_login']} update failed (limit reached, limit {organisation_service.get_user_limit()})."
+            failures += 1
+            limit = organisation_service.get_user_limit()
+            output.error(
+                f"Zou cannot update the user {user['desktop_login']}: "
+                f"the user limit ({limit}) is reached."
             )
         except IntegrityError:
-            print(
-                f"User {user['desktop_login']} update failed (email duplicated?)."
+            failures += 1
+            output.error(
+                f"Zou cannot update the user {user['desktop_login']}: "
+                "another user possibly has the same email."
             )
         except Exception as e:
-            print(f"User {user['desktop_login']} update failed ({e}).")
+            failures += 1
+            output.error(
+                f"Zou cannot update the user {user['desktop_login']}: "
+                f"{output.describe_exception(e)}"
+            )
 
         if user["thumbnail"] is not None:
             _ldap_save_thumbnail(person, user["thumbnail"])
@@ -396,20 +414,30 @@ def _ldap_update_persons(users):
                     is_generated_from_ldap=True,
                     ldap_uid=user["ldap_uid"],
                 )
-                print(f"User {user['desktop_login']} created.")
+                output.info(f"The user {user['desktop_login']} is created.")
             except IsUserLimitReachedException:
-                print(
-                    f"User {user['desktop_login']} creation failed (limit reached, limit {organisation_service.get_user_limit()})."
+                failures += 1
+                limit = organisation_service.get_user_limit()
+                output.error(
+                    f"Zou cannot create the user {user['desktop_login']}: "
+                    f"the user limit ({limit}) is reached."
                 )
             except IntegrityError:
-                print(
-                    f"User {user['desktop_login']} creation failed (email duplicated?)."
+                failures += 1
+                output.error(
+                    f"Zou cannot create the user {user['desktop_login']}: "
+                    "another user possibly has the same email."
                 )
             except Exception as e:
-                print(f"User {user['desktop_login']} creation failed ({e}).")
+                failures += 1
+                output.error(
+                    f"Zou cannot create the user {user['desktop_login']}: "
+                    f"{output.describe_exception(e)}"
+                )
 
         if person is not None and user["thumbnail"] is not None:
             _ldap_save_thumbnail(person, user["thumbnail"])
+    return failures
 
 
 def _ldap_save_thumbnail(person, thumbnail):
@@ -434,6 +462,7 @@ def sync_with_ldap_server():
     """
     Connect to the LDAP server and align the persons with its users. If the
     directory returns no user, exit with code 1 and change no account.
+    Return the number of users that Zou cannot update or create.
     """
     settings = ldap_service.get_settings()
     conn = ldap_service.open_service_connection(settings)
@@ -441,12 +470,11 @@ def sync_with_ldap_server():
     if len(users) == 0:
         # An empty list deactivates every LDAP person. A wrong base DN or
         # group filter is more likely than an empty directory.
-        print(
-            "No user found in the directory: check LDAP_BASE_DN and "
-            "LDAP_GROUP. No account was changed."
+        output.fail(
+            "The directory has no user. Examine LDAP_BASE_DN and "
+            "LDAP_GROUP. Zou did not change an account."
         )
-        sys.exit(1)
-    _ldap_update_persons(users)
+    return _ldap_update_persons(users)
 
 
 def import_data_from_another_instance(
@@ -475,12 +503,14 @@ def import_data_from_another_instance(
 def verify_project_against_source(source, login, password, project_name):
     """
     Connect to the source instance and compare the row counts for each
-    project-scoped model. Print the two counts side by side. The exit code is
-    always 0 because the report is only for information.
+    project-scoped model. Print the two counts side by side. Return True
+    when all the counts match.
     """
     with app.app_context():
         sync_service.init(source, login, password)
-        sync_verify_service.verify_project_sync(project_name, direction="pull")
+        return sync_verify_service.verify_project_sync(
+            project_name, direction="pull"
+        )
 
 
 def verify_project_against_target(target, login, password, project_name):
@@ -491,7 +521,9 @@ def verify_project_against_target(target, login, password, project_name):
     """
     with app.app_context():
         sync_service.init(target, login, password)
-        sync_verify_service.verify_project_sync(project_name, direction="push")
+        return sync_verify_service.verify_project_sync(
+            project_name, direction="push"
+        )
 
 
 def push_project_to_target(
@@ -531,7 +563,7 @@ def run_sync_change_daemon(event_source, source, login, password, logs_dir):
         sync_service.add_main_sync_listeners(event_client)
         sync_service.add_project_sync_listeners(event_client)
         sync_service.add_special_sync_listeners(event_client)
-        print("Start listening.")
+        output.info("Zou listens to the events.")
         sync_service.run_listeners(event_client)
 
 
@@ -547,7 +579,7 @@ def run_sync_file_change_daemon(
             source, event_source, login, password, logs_dir
         )
         sync_files_service.add_file_listeners(event_client)
-        print("Start listening.")
+        output.info("Zou listens to the events.")
         sync_service.run_listeners(event_client)
 
 
@@ -560,9 +592,9 @@ def import_last_changes_from_another_instance(
     """
     with app.app_context():
         sync_service.init(source, login, password)
-        print("Last events syncing started.")
+        output.info("The sync of the last events starts.")
         sync_service.run_last_events_sync(minutes=minutes, limit=limit)
-        print("Last events syncing ended.")
+        output.success("The sync of the last events is complete.")
 
 
 def import_last_file_changes_from_another_instance(
@@ -574,9 +606,9 @@ def import_last_file_changes_from_another_instance(
     """
     with app.app_context():
         sync_service.init(source, login, password)
-        print("Last files syncing started.")
+        output.info("The sync of the last files starts.")
         sync_files_service.run_last_events_files(minutes=minutes, limit=limit)
-        print("Last files syncing ended.")
+        output.success("The sync of the last files is complete.")
 
 
 def import_files_from_another_instance(
@@ -643,11 +675,14 @@ def dump_database(store=False):
     if store:
         backup_service.store_db_backup(os.path.basename(filename), filename)
         os.remove(filename)
-        print(
-            f"Postgres dump added to store (dbbackup/{os.path.basename(filename)})."
+        output.success(
+            "The Postgres dump is in the store: "
+            f"dbbackup/{os.path.basename(filename)}"
         )
     else:
-        print(f"Postgres dump created ({os.path.realpath(filename)}).")
+        output.success(
+            f"The Postgres dump is created: {os.path.realpath(filename)}"
+        )
 
 
 def upload_files_to_cloud_storage(days):
@@ -675,14 +710,16 @@ def remove_old_data(days_old=90):
     ``days_old`` days.
     """
     with app.app_context():
-        print(f"Start removing non critical data older than {days_old} days.")
-        print("Removing old events...")
+        output.info(
+            f"Zou removes the non-critical data older than {days_old} days."
+        )
+        output.info("Zou removes the old events...")
         deletion_service.remove_old_events(days_old)
-        print("Removing old login logs...")
+        output.info("Zou removes the old login logs...")
         deletion_service.remove_old_login_logs(days_old)
-        print("Removing old notifications...")
+        output.info("Zou removes the old notifications...")
         deletion_service.remove_old_notifications(days_old)
-        print("Old data removed.")
+        output.success("The old data is removed.")
 
 
 def reset_search_index():
@@ -691,9 +728,9 @@ def reset_search_index():
     database.
     """
     with app.app_context():
-        print("Resetting search index.")
+        output.info("Zou resets the search index...")
         index_service.reset_index()
-        print("Search index reset.")
+        output.success("The search index is reset.")
 
 
 def search_asset(query):
@@ -704,9 +741,9 @@ def search_asset(query):
     with app.app_context():
         assets = index_service.search_assets(query)
         if len(assets) == 0:
-            print("No asset found")
+            output.info("No asset matches the query.")
         for asset in assets:
-            print(asset["name"], asset["id"])
+            click.echo(f"{asset['name']} {asset['id']}")
         return assets
 
 
@@ -754,7 +791,12 @@ class ClickProgress:
         self.bar = None
 
     def start(self, total):
-        self.bar = click.progressbar(length=total, label=self.label)
+        # stderr, so the bar does not mix with the data on stdout.
+        self.bar = click.progressbar(
+            length=total,
+            label=self.label,
+            file=click.get_text_stream("stderr"),
+        )
         self.bar.__enter__()
 
     def advance(self):
@@ -858,9 +900,11 @@ def reset_breakdown_data():
     Calculate again the casting stats of the shots of all open projects.
     """
     with app.app_context():
-        print("Resetting breakdown data for all open projects.")
+        output.info(
+            "Zou resets the breakdown data of all the open projects..."
+        )
         breakdown_service.refresh_all_shot_casting_stats()
-        print("Resetting done.")
+        output.success("The breakdown data is reset.")
 
 
 def create_bot(
@@ -885,7 +929,7 @@ def create_bot(
             role=role,
             is_bot=True,
         )
-        print(bot["access_token"])
+        click.echo(bot["access_token"])
 
 
 class _SourceMovieMissing(RuntimeError):
@@ -909,24 +953,12 @@ def renormalize_movie_preview_files(
     """
     Normalize again the selected movie previews from their stored source movie.
     If the source of a preview is not in the storage, mark the preview as
-    missing. If the run fails, mark it as broken. If no flag is given or no
-    preview matches, exit with code 1.
+    missing. If the run fails, mark it as broken. If no preview matches,
+    exit with code 1. Return the number of preview files that failed.
     """
     with app.app_context():
         if isinstance(preview_file_id, str):
             preview_file_id = [preview_file_id]
-
-        if (
-            not preview_file_id
-            and not all_broken
-            and not all_processing
-            and not all_missing
-        ):
-            print(
-                "You must specify at least one flag from --preview-file-id, "
-                "--all-broken, --all-missing or --all-processing."
-            )
-            sys.exit(1)
 
         query = PreviewFile.query.order_by(PreviewFile.created_at.asc())
 
@@ -960,80 +992,78 @@ def renormalize_movie_preview_files(
         preview_files = query.all()
         len_preview_files = len(preview_files)
         if len_preview_files == 0:
-            print("No preview files found.")
-            sys.exit(1)
-        else:
-            for i, preview_file in enumerate(preview_files):
-                try:
-                    preview_file_id = str(preview_file.id)
-                    print(
-                        f"Renormalizing preview file {preview_file_id} ({i+1}/{len_preview_files})."
+            output.fail("No preview file matches the options.")
+        failures = 0
+        for i, preview_file in enumerate(preview_files):
+            try:
+                preview_file_id = str(preview_file.id)
+                output.info(
+                    f"Zou renormalizes the preview file {preview_file_id} "
+                    f"({i + 1}/{len_preview_files})..."
+                )
+                extension = preview_file.extension
+                uploaded_movie_path = os.path.join(
+                    config.TMP_DIR,
+                    f"{preview_file_id}.{extension}.tmp",
+                )
+                if not file_store.exists_movie("source", preview_file_id):
+                    raise _SourceMovieMissing(
+                        "The storage does not have the source movie."
                     )
-                    extension = preview_file.extension
-                    uploaded_movie_path = os.path.join(
-                        config.TMP_DIR,
-                        f"{preview_file_id}.{extension}.tmp",
-                    )
-                    if not file_store.exists_movie("source", preview_file_id):
-                        raise _SourceMovieMissing(
-                            f"Source movie missing in storage for preview "
-                            f"{preview_file_id}; skipping renormalization."
-                        )
-                    if config.FS_BACKEND == "local":
-                        shutil.copyfile(
-                            file_store.get_local_movie_path(
-                                "source", preview_file_id
-                            ),
-                            uploaded_movie_path,
-                        )
-                    else:
-                        sync_files_service.download_file(
-                            uploaded_movie_path,
-                            "source",
-                            file_store.open_movie,
-                            str(preview_file_id),
-                        )
-                    if (
-                        not os.path.exists(uploaded_movie_path)
-                        or os.path.getsize(uploaded_movie_path) == 0
-                    ):
-                        raise RuntimeError(
-                            f"Local copy of source movie is missing or "
-                            f"empty at {uploaded_movie_path}; skipping "
-                            f"renormalization of {preview_file_id}."
-                        )
-                    preview_files_service.dispatch_movie_processing(
-                        preview_file_id,
+                if config.FS_BACKEND == "local":
+                    shutil.copyfile(
+                        file_store.get_local_movie_path(
+                            "source", preview_file_id
+                        ),
                         uploaded_movie_path,
-                        normalize=True,
-                        add_source_to_file_store=False,
                     )
-                except _SourceMovieMissing as e:
-                    print(
-                        f"Renormalization of preview file {preview_file_id} failed: {e}"
+                else:
+                    sync_files_service.download_file(
+                        uploaded_movie_path,
+                        "source",
+                        file_store.open_movie,
+                        str(preview_file_id),
                     )
-                    try:
+                if (
+                    not os.path.exists(uploaded_movie_path)
+                    or os.path.getsize(uploaded_movie_path) == 0
+                ):
+                    raise RuntimeError(
+                        "The local copy of the source movie is missing "
+                        f"or empty: {uploaded_movie_path}"
+                    )
+                preview_files_service.dispatch_movie_processing(
+                    preview_file_id,
+                    uploaded_movie_path,
+                    normalize=True,
+                    add_source_to_file_store=False,
+                )
+            except Exception as e:
+                failures += 1
+                status = (
+                    "missing"
+                    if isinstance(e, _SourceMovieMissing)
+                    else "broken"
+                )
+                output.error(
+                    "The renormalization of the preview file "
+                    f"{preview_file_id} failed: {e}"
+                )
+                try:
+                    if status == "missing":
                         preview_files_service.set_preview_file_as_missing(
                             preview_file_id
                         )
-                    except Exception as mark_err:
-                        print(
-                            f"Could not mark {preview_file_id} as missing: {mark_err}"
-                        )
-                    continue
-                except Exception as e:
-                    print(
-                        f"Renormalization of preview file {preview_file_id} failed: {e}"
-                    )
-                    try:
+                    else:
                         preview_files_service.set_preview_file_as_broken(
                             preview_file_id
                         )
-                    except Exception as mark_err:
-                        print(
-                            f"Could not mark {preview_file_id} as broken: {mark_err}"
-                        )
-                    continue
+                except Exception as mark_err:
+                    output.error(
+                        f"Zou cannot set the preview file "
+                        f"{preview_file_id} as {status}: {mark_err}"
+                    )
+        return failures
 
 
 def normalize_annotation_times(project_id=None, dry_run=False):
@@ -1041,8 +1071,10 @@ def normalize_annotation_times(project_id=None, dry_run=False):
     For each preview file, merge the annotation entries that are on the same
     frame. Move their times to the frame grid of the Kitsu player. Old Kitsu
     versions stored times that were not rounded. This made duplicate entries,
-    and the player cannot show their drawings.
+    and the player cannot show their drawings. Return the number of preview
+    files that failed.
     """
+    failures = 0
     with app.app_context():
         query = PreviewFile.query.filter(
             PreviewFile.annotations.isnot(None)
@@ -1078,19 +1110,22 @@ def normalize_annotation_times(project_id=None, dry_run=False):
                     )
                 if changed:
                     changed_count += 1
-                    print(
-                        f"Preview file {preview_file_id} "
-                        f"{'needs normalization' if dry_run else 'normalized'}."
+                    state = (
+                        "needs normalization" if dry_run else "is normalized"
                     )
+                    output.info(f"The preview file {preview_file_id} {state}.")
             except Exception as e:
-                print(
-                    f"Normalization of preview file {preview_file_id} "
-                    f"failed: {e}"
+                failures += 1
+                output.error(
+                    "The normalization of the preview file "
+                    f"{preview_file_id} failed: {e}"
                 )
-        print(
-            f"{changed_count}/{scanned_count} annotated preview files "
-            f"{'need normalization' if dry_run else 'normalized'}."
+        state = "need normalization" if dry_run else "are normalized"
+        output.success(
+            f"{changed_count} of {scanned_count} annotated preview files "
+            f"{state}."
         )
+    return failures
 
 
 def list_plugins(output_format, verbose, filter_field, filter_value):
@@ -1114,7 +1149,10 @@ def list_plugins(output_format, verbose, filter_field, filter_value):
         plugins = query.order_by(Plugin.name).all()
 
         if not plugins:
-            click.echo("No plugins found matching the criteria.")
+            if output_format == "json":
+                click.echo("[]")
+            else:
+                output.info("No plugin matches the criteria.")
             return
 
         plugin_list = []

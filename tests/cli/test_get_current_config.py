@@ -96,7 +96,7 @@ class GetCurrentConfigCommandTestCase(unittest.TestCase):
         result = self.runner.invoke(cli, ["get-current-config"], color=True)
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("✗", result.output)
-        self.assertIn("out of sync", result.output)
+        self.assertIn("are different", result.output)
 
     @patch.dict(os.environ, CLI_ENV, clear=False)
     @patch("requests.get")
@@ -127,7 +127,7 @@ class GetCurrentConfigCommandTestCase(unittest.TestCase):
 
         result = self.runner.invoke(cli, ["get-current-config"])
         self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("Cannot connect", result.output)
+        self.assertIn("cannot connect", result.output)
 
     @patch.dict(os.environ, CLI_ENV, clear=False)
     @patch("requests.get")
@@ -136,7 +136,7 @@ class GetCurrentConfigCommandTestCase(unittest.TestCase):
 
         result = self.runner.invoke(cli, ["get-current-config"])
         self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("Error 403", result.output)
+        self.assertIn("status 403", result.output)
 
     @patch.dict(os.environ, CLI_ENV, clear=False)
     @patch("requests.get")

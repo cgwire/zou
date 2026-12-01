@@ -3,9 +3,10 @@ import io
 import json as stdlib_json
 import os
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import MagicMock, patch
 
+import click
 import pytest
 import redis
 from alembic.script import ScriptDirectory
@@ -91,7 +92,7 @@ class DisableTwoFactorAuthenticationCommandTestCase(ApiDBTestCase):
             ["disable-two-factor-authentication", self.person_email],
         )
         self.assertEqual(result.exit_code, 0)
-        self.assertIn("Two factor authentication disabled", result.output)
+        self.assertIn("Two-factor authentication is disabled", result.output)
         person = Person.get(self.person_id)
         self.assertFalse(person.totp_enabled)
         self.assertIsNone(person.totp_secret)
@@ -106,7 +107,7 @@ class DisableTwoFactorAuthenticationCommandTestCase(ApiDBTestCase):
             ],
         )
         self.assertEqual(result.exit_code, 0)
-        self.assertIn("Two factor authentication disabled", result.output)
+        self.assertIn("Two-factor authentication is disabled", result.output)
         person = Person.get(self.person_id)
         self.assertFalse(person.totp_enabled)
         self.assertIsNone(person.totp_secret)
@@ -120,7 +121,7 @@ class DisableTwoFactorAuthenticationCommandTestCase(ApiDBTestCase):
             ],
         )
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("not listed in database", result.output)
+        self.assertIn("No user has the email", result.output)
 
     def test_disable_two_factor_not_enabled(self):
         result = self.runner.invoke(
@@ -128,7 +129,7 @@ class DisableTwoFactorAuthenticationCommandTestCase(ApiDBTestCase):
             ["disable-two-factor-authentication", self.person_email],
         )
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("can't be disabled", result.output)
+        self.assertIn("is not enabled", result.output)
 
 
 class ChangePasswordCommandTestCase(ApiDBTestCase):
@@ -143,7 +144,7 @@ class ChangePasswordCommandTestCase(ApiDBTestCase):
             ],
         )
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("not listed in database", result.output)
+        self.assertIn("No user has the email", result.output)
 
     @pytest.mark.real_bcrypt
     def test_change_password(self):
@@ -181,8 +182,8 @@ class ReloadConfigCommandTestCase(ApiDBTestCase):
         ):
             result = CliRunner().invoke(cli, ["reload-config"])
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("Cannot connect to Redis", result.output)
-        self.assertNotIn("Config synced", result.output)
+        self.assertIn("cannot connect to Redis", result.output)
+        self.assertNotIn("is sent to Redis", result.output)
 
 
 class SetPersonAsActiveCommandTestCase(ApiDBTestCase):
@@ -195,7 +196,7 @@ class SetPersonAsActiveCommandTestCase(ApiDBTestCase):
             cli, ["set-person-as-active", self.person.email]
         )
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertIn("is set as an active user", result.output)
+        self.assertIn(f"The user {self.person.email} is active", result.output)
 
     def test_an_inactive_person_is_not_activated_past_the_user_limit(self):
         self.generate_fixture_person()
@@ -245,7 +246,7 @@ class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):
 
     def _run_renormalize(self):
         buf = io.StringIO()
-        with redirect_stdout(buf):
+        with redirect_stderr(buf):
             commands.renormalize_movie_preview_files(
                 preview_file_id=self.preview_file_id,
                 all_broken=True,
@@ -260,7 +261,7 @@ class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):
         ) as mock_prepare:
             output = self._run_renormalize()
 
-        self.assertIn("Source movie missing in storage", output)
+        self.assertIn("The storage does not have the source movie", output)
         mock_prepare.assert_not_called()
 
     def test_skips_when_local_copy_missing(self):
@@ -282,7 +283,7 @@ class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):
         ) as mock_prepare:
             output = self._run_renormalize()
 
-        self.assertIn("Local copy of source movie is missing or", output)
+        self.assertIn("The local copy of the source movie is missing", output)
         mock_prepare.assert_not_called()
 
     def test_source_missing_marks_preview_as_missing(self):
@@ -418,8 +419,7 @@ class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):
             seen_ids.append(pid)
             return False
 
-        buf = io.StringIO()
-        with redirect_stdout(buf), patch.object(
+        with redirect_stderr(io.StringIO()), patch.object(
             file_store, "exists_movie", side_effect=fake_exists
         ), patch.object(preview_files_service, "prepare_and_store_movie"):
             commands.renormalize_movie_preview_files(
@@ -428,18 +428,18 @@ class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):
             # The run above marked the preview as missing. The command
             # exits on an empty selection, and the app teardown then rolls
             # the test transaction back: this call has to come last.
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(click.ClickException) as context:
                 commands.renormalize_movie_preview_files(
                     all_missing=True, project_id=fields.gen_uuid()
                 )
 
         self.assertEqual(seen_ids, [self.preview_file_id])
-        self.assertIn("No preview files found.", buf.getvalue())
+        self.assertIn("No preview file matches", context.exception.message)
 
     def test_cli_accepts_repeated_preview_file_id_option(self):
         runner = CliRunner()
         with patch.object(
-            commands, "renormalize_movie_preview_files"
+            commands, "renormalize_movie_preview_files", return_value=0
         ) as mock_cmd:
             result = runner.invoke(
                 cli,
@@ -540,7 +540,7 @@ class CreateAdminCommandTestCase(ApiDBTestCase):
             ["create-admin", "admin@example.com", "--password", "mysecretpwd"],
         )
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertIn("Admin admin@example.com created", result.output)
+        self.assertIn("The admin admin@example.com is created", result.output)
 
         person = Person.get_by(email="admin@example.com")
         self.assertEqual(person.role.code, "admin")
@@ -560,7 +560,7 @@ class CreateAdminCommandTestCase(ApiDBTestCase):
         )
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertIn(
-            f"User {self.person.email} upgraded to admin", result.output
+            f"The user {self.person.email} is now an admin", result.output
         )
         self.assertEqual(Person.get(self.person.id).role.code, "admin")
 
@@ -569,7 +569,7 @@ class CreateAdminCommandTestCase(ApiDBTestCase):
             cli, ["create-admin", "admin@example.com", "--password", "short"]
         )
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("Password is too short", result.output)
+        self.assertIn("The password is too short", result.output)
         self.assertIsNone(Person.get_by(email="admin@example.com"))
 
     def test_create_admin_refuses_an_invalid_email(self):
@@ -577,7 +577,7 @@ class CreateAdminCommandTestCase(ApiDBTestCase):
             cli, ["create-admin", "not-an-email", "--password", "mysecretpwd"]
         )
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("Email is not valid", result.output)
+        self.assertIn("The email is not valid", result.output)
 
     def test_create_admin_respects_the_user_limit(self):
         self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
@@ -589,7 +589,7 @@ class CreateAdminCommandTestCase(ApiDBTestCase):
         )
 
         self.assertEqual(result.exit_code, 1)
-        self.assertIn("User limit reached", result.output)
+        self.assertIn("user limit", result.output)
         self.assertIsNone(Person.get_by(email="admin@example.com"))
 
 
@@ -895,3 +895,57 @@ class MigrationGraphTestCase(unittest.TestCase):
             url = _get_alembic_config().get_main_option("sqlalchemy.url")
 
         self.assertEqual(make_url(url).password, "p=ss%word")
+
+
+class ExitCodeTestCase(ApiDBTestCase):
+    """
+    Scripts and agents read the exit code: 0 for success, 1 for a
+    failure, 2 for incorrect arguments.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.runner = CliRunner()
+
+    def test_an_unexpected_error_is_one_line_with_exit_code_1(self):
+        with patch.object(
+            commands, "reset_search_index", side_effect=ValueError("boom")
+        ):
+            result = self.runner.invoke(cli, ["reset-search-index"])
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("Error: ValueError: boom", result.output)
+        self.assertNotIn("Traceback", result.output)
+
+    def test_is_db_ready_fails_when_the_database_is_not_initialized(self):
+        with patch("zou.app.utils.dbhelpers.is_init", return_value=False):
+            result = self.runner.invoke(cli, ["is-db-ready"])
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("not initialized", result.output)
+
+    def test_sync_verify_fails_when_the_counts_differ(self):
+        with patch.object(
+            commands, "verify_project_against_source", return_value=False
+        ):
+            result = self.runner.invoke(
+                cli, ["sync-verify", "--project", "Agent 327"]
+            )
+        self.assertEqual(result.exit_code, 1)
+
+    def test_renormalize_without_a_selection_is_a_usage_error(self):
+        result = self.runner.invoke(cli, ["renormalize-movie-preview-files"])
+        self.assertEqual(result.exit_code, 2)
+
+    def test_renormalize_fails_when_a_preview_fails(self):
+        with patch.object(
+            commands, "renormalize_movie_preview_files", return_value=2
+        ):
+            result = self.runner.invoke(
+                cli, ["renormalize-movie-preview-files", "--all-broken"]
+            )
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("2 preview files failed", result.output)
+
+    def test_list_plugins_as_json_without_plugin_is_an_empty_list(self):
+        result = self.runner.invoke(cli, ["list-plugins", "--format", "json"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(stdlib_json.loads(result.stdout), [])

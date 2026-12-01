@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import unittest
 import uuid
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from tests.base import ApiDBTestCase
@@ -152,13 +152,6 @@ class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):
             self.generate_fixture_preview_file(status="processing").id
         )
 
-    def test_no_selection_flag_exits_with_code_1(self):
-        with redirect_stdout(io.StringIO()), self.assertRaises(
-            SystemExit
-        ) as exit_info:
-            commands_service.renormalize_movie_preview_files()
-        self.assertEqual(exit_info.exception.code, 1)
-
     def test_failed_processing_marks_the_preview_as_broken(self):
         tmp_dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp_dir)
@@ -177,12 +170,13 @@ class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):
             preview_files_service,
             "dispatch_movie_processing",
             side_effect=RuntimeError("ffmpeg failed"),
-        ), redirect_stdout(
+        ), redirect_stderr(
             io.StringIO()
         ):
-            commands_service.renormalize_movie_preview_files(
+            failures = commands_service.renormalize_movie_preview_files(
                 all_processing=True
             )
+        self.assertEqual(failures, 1)
         self.assertEqual(
             PreviewFile.get(self.preview_file_id).status.code, "broken"
         )
