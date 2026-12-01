@@ -432,7 +432,7 @@ def add_empty_soundtrack(file_path, try_count=1):
     Add a silent aac soundtrack to the movie at file_path, in place. If
     ffmpeg fails, re-encode the video with libx264 (in place too) and try
     again once. Returns (ffmpeg return code, stdout, stderr text). The
-    stderr text is set even when the return code is 0.
+    stderr text is None when the return code is 0.
     """
     tmp_file_path = get_empty_soundtrack_path(file_path)
 
@@ -464,7 +464,7 @@ def add_empty_soundtrack(file_path, try_count=1):
     out, error = sp.communicate()
 
     err = None
-    if error:
+    if sp.returncode != 0 and error:
         err = "\n".join(str(error).split("\\n"))
 
     logger.info(f"add_empty_soundtrack.sp.returncode: {sp.returncode}")

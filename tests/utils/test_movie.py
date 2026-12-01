@@ -55,9 +55,11 @@ class MovieTestCase(unittest.TestCase):
         shutil.copyfile(self.video_only_path, video)
 
         self.assertFalse(movie.has_soundtrack(video))
-        ret, out, _ = movie.add_empty_soundtrack(video)
+        ret, out, err = movie.add_empty_soundtrack(video)
         self.assertEqual(ret, 0)
         self.assertFalse(out)  # check this value because we ignore it.
+        # ffmpeg always writes the stream info to stderr: it is no error.
+        self.assertIsNone(err)
         self.assertTrue(movie.has_soundtrack(video))
 
     def test_generate_tile_when_the_duration_is_underestimated(self):
