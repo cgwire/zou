@@ -21,6 +21,7 @@ from zou.app.commands.sync_service import (
     _fetch_events,
     event_name_model_map,
     forward_local_event,
+    get_source_project,
     logger,
 )
 from zou.app.models.attachment_file import AttachmentFile
@@ -385,7 +386,7 @@ def download_thumbnails_from_another_instance(
     if project is None:
         instances = model.query
     else:
-        project = gazu.project.get_project_by_name(project)
+        project = get_source_project(project)
         instances = model.query.filter_by(id=project.get("id"))
 
     number_of_thumbnails = instances.count()
@@ -462,7 +463,7 @@ def download_preview_files_from_another_instance(
     if dict_errors is None:
         dict_errors = {}
     if project:
-        project_dict = gazu.project.get_project_by_name(project)
+        project_dict = get_source_project(project)
         preview_files = PreviewFile.query.join(Task).filter(
             Task.project_id == project_dict["id"]
         )
@@ -508,7 +509,7 @@ def download_preview_background_files_from_another_instance(
     if dict_errors is None:
         dict_errors = {}
     if project:
-        project_dict = gazu.project.get_project_by_name(project)
+        project_dict = get_source_project(project)
         project = projects_service.get_project_raw(project_dict["id"])
         preview_background_files = project.preview_background_files
         number_of_preview_background_files = len(preview_background_files)
@@ -724,7 +725,7 @@ def download_attachment_files_from_another_instance(
     if dict_errors is None:
         dict_errors = {}
     if project:
-        project_dict = gazu.project.get_project_by_name(project)
+        project_dict = get_source_project(project)
         attachment_files = (
             AttachmentFile.query.join(Comment)
             .join(Task, Comment.object_id == Task.id)

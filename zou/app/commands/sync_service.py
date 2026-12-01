@@ -15,6 +15,7 @@ import os
 import sys
 import time
 
+import click
 import gazu
 import requests
 import sqlalchemy
@@ -239,6 +240,20 @@ def init(source, login, password, multithreaded=False, number_workers=30):
     check_sync_account()
 
 
+def get_source_project(project_name):
+    """
+    Return the production with the given name on the source instance.
+    Raise a ClickException, which the CLI prints without a traceback, when
+    the source does not know it.
+    """
+    project = gazu.project.get_project_by_name(project_name)
+    if project is None:
+        raise click.ClickException(
+            f"Project {project_name} not found on the source instance."
+        )
+    return project
+
+
 def init_events_listener(source, event_source, login, password, logs_dir=None):
     """
     Set parameters for the client that will listen to events from the source,
@@ -299,7 +314,7 @@ def run_project_data_sync(project=None):
     with the given name) from source instance, then the entity thumbnails.
     """
     if project:
-        projects = [gazu.project.get_project_by_name(project)]
+        projects = [get_source_project(project)]
     else:
         projects = gazu.project.all_open_projects()
     for project in projects:
@@ -716,7 +731,7 @@ def sync_entries(model_name, model, project=None):
         # Added to the parameters, never substituted for them: the team and
         # the task types of a production are only serialized when the
         # relations are asked for.
-        project = gazu.project.get_project_by_name(project)
+        project = get_source_project(project)
         if model_name == "projects":
             params["id"] = project["id"]
         else:

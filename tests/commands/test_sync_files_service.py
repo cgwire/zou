@@ -6,6 +6,8 @@ import unittest
 import uuid
 from unittest import mock
 
+import click
+
 from tests.base import ApiDBTestCase
 from zou.app.commands import (
     sync_files_service,
@@ -217,6 +219,25 @@ class DownloadFromAnotherInstanceTestCase(unittest.TestCase):
         downloaded = self.download()
         self.assertEqual(
             downloaded.call_args.kwargs.get("processing_timeout"), 0
+        )
+
+
+class UnknownSourceProjectTestCase(ApiDBTestCase):
+    def test_a_production_unknown_to_the_source_is_named(self):
+        """
+        Not reported as the TypeError of a lookup on None.
+        """
+        with mock.patch.object(
+            sync_files_service.gazu.project,
+            "get_project_by_name",
+            return_value=None,
+        ), self.assertRaises(click.ClickException) as context:
+            sync_files_service.download_preview_files_from_another_instance(
+                project="Elsewhere"
+            )
+        self.assertEqual(
+            context.exception.message,
+            "Project Elsewhere not found on the source instance.",
         )
 
 

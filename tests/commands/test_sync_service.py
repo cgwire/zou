@@ -3,6 +3,7 @@ import unittest
 import uuid
 from unittest import mock
 
+import click
 from sqlalchemy import event
 
 from tests.base import ApiDBTestCase
@@ -572,6 +573,26 @@ class RunMainDataSyncTestCase(ApiDBTestCase):
         ) as fetch:
             sync_service.run_main_data_sync(project=project)
         return [call.args[0] for call in fetch.call_args_list]
+
+    def test_a_production_unknown_to_the_source_is_named(self):
+        """
+        Not reported as the TypeError of a lookup on None.
+        """
+        with mock.patch.object(
+            sync_service.gazu.project,
+            "get_project_by_name",
+            return_value=None,
+        ), mock.patch.object(
+            sync_service.gazu.client, "fetch_all"
+        ) as fetch_all, self.assertRaises(
+            click.ClickException
+        ) as context:
+            sync_service.run_project_data_sync(project="Elsewhere")
+        fetch_all.assert_not_called()
+        self.assertEqual(
+            context.exception.message,
+            "Project Elsewhere not found on the source instance.",
+        )
 
     def test_a_full_sync_imports_the_productions(self):
         """
