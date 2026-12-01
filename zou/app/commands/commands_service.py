@@ -404,8 +404,8 @@ def _ldap_save_thumbnail(person, thumbnail):
     """
     Store the directory photo as the avatar of given person.
     """
-    thumbnail_path = "/tmp/ldap_th.jpg"
-    with open(thumbnail_path, "wb") as th_file:
+    fd, thumbnail_path = tempfile.mkstemp(suffix=".jpg")
+    with os.fdopen(fd, "wb") as th_file:
         th_file.write(thumbnail)
     thumbnail_png_path = thumbnail_utils.convert_jpg_to_png(thumbnail_path)
     thumbnail_utils.turn_into_thumbnail(
