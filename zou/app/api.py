@@ -75,7 +75,9 @@ def register_event_handlers(app):
     `event_handlers` package, if it exists. Then register in the event
     manager each event handler listed in its `event_map`.
     """
-    sys.path.insert(0, app.config["EVENT_HANDLERS_FOLDER"])
+    event_handlers_folder = app.config["EVENT_HANDLERS_FOLDER"]
+    if event_handlers_folder not in sys.path:
+        sys.path.insert(0, event_handlers_folder)
     try:
         import event_handlers
     except ModuleNotFoundError as exception:
