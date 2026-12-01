@@ -7,6 +7,7 @@ import uuid
 from unittest import mock
 
 import click
+import gazu
 
 from tests.base import ApiDBTestCase
 from zou.app.commands import (
@@ -54,25 +55,54 @@ class FileCallbackTestCase(ApiDBTestCase):
         self.assertEqual(len(captured), 1)
 
     def test_a_downloaded_preview_is_announced_locally(self):
+        self.generate_base_context()
+        self.generate_fixture_asset()
+        self.generate_fixture_task()
+        preview_file = self.generate_fixture_preview_file()
         captured = self.capture_events("preview-file:add-file")
         with mock.patch.object(
             sync_files_service, "download_preview_from_another_instance"
         ):
             sync_files_service.retrieve_preview_file(
-                {"preview_file_id": str(uuid.uuid4())}
+                {"preview_file_id": str(preview_file.id)}
             )
         self.assertEqual(len(captured), 1)
 
     def test_a_downloaded_preview_background_is_announced_locally(self):
+        preview_background_file = (
+            self.generate_fixture_preview_background_file()
+        )
         captured = self.capture_events("preview-background-file:add-file")
         with mock.patch.object(
             sync_files_service,
             "download_preview_background_from_another_instance",
         ):
             sync_files_service.retrieve_preview_background_file(
-                {"preview_background_file_id": str(uuid.uuid4())}
+                {"preview_background_file_id": str(preview_background_file.id)}
             )
         self.assertEqual(len(captured), 1)
+
+    def test_a_preview_not_synced_yet_is_skipped(self):
+        """
+        The event can arrive before the row: the handler must not die on
+        the missing row.
+        """
+        captured = self.capture_events("preview-file:add-file")
+        with mock.patch.object(gazu.client, "download") as download:
+            sync_files_service.retrieve_preview_file(
+                {"preview_file_id": str(uuid.uuid4())}
+            )
+        download.assert_not_called()
+        self.assertEqual(captured, [])
+
+    def test_a_preview_background_not_synced_yet_is_skipped(self):
+        captured = self.capture_events("preview-background-file:add-file")
+        with mock.patch.object(gazu.client, "download") as download:
+            sync_files_service.retrieve_preview_background_file(
+                {"preview_background_file_id": str(uuid.uuid4())}
+            )
+        download.assert_not_called()
+        self.assertEqual(captured, [])
 
     def test_a_file_event_this_instance_emitted_is_ignored(self):
         with mock.patch.object(

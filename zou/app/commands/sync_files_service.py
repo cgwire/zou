@@ -130,6 +130,11 @@ def retrieve_preview_file(data):
     try:
         preview_file_id = data["preview_file_id"]
         preview_file = PreviewFile.get(preview_file_id)
+        if preview_file is None:
+            logger.warning(
+                f"Preview file {preview_file_id} is not synced yet."
+            )
+            return
         download_preview_from_another_instance(preview_file)
         forward_local_event("preview-file:add-file", data)
         logger.info(f"Preview file and related downloaded: {preview_file_id}")
@@ -150,6 +155,12 @@ def retrieve_preview_background_file(data):
         preview_background_file = PreviewBackgroundFile.get(
             preview_background_file_id
         )
+        if preview_background_file is None:
+            logger.warning(
+                f"Preview background file {preview_background_file_id} is "
+                "not synced yet."
+            )
+            return
         download_preview_background_from_another_instance(
             preview_background_file
         )
