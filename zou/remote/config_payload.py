@@ -69,9 +69,10 @@ MISSING_OBJECT_ERROR_CODES = {"404", "NoSuchKey", "NoSuchBucket", "NotFound"}
 
 def is_missing_object_error(error):
     """
-    Return True if the storage confirmed that the object does not exist: a
-    404 or a missing-object code, or a missing file of the local backend.
-    A transient failure (5xx, timeout, authentication) returns False.
+    Return True if the storage confirms that the object does not exist.
+    The proof is a 404 status, a missing-object code or a missing file of
+    the local backend. If the failure is transient (5xx, timeout,
+    authentication), return False.
     """
     if isinstance(error, FileNotFoundError):
         return True
@@ -91,10 +92,10 @@ def is_missing_object_error(error):
 
 def get_file_from_storage(storage, output_file_path, filename):
     """
-    Download the object to the given path, unless a non-empty copy is
-    already there. Read from the backend directly: flask_fs first calls
-    exists(), which returns False for any S3 or Swift error, and so turns
-    a transient failure into a missing file.
+    If no non-empty copy is at the given path, download the object to it.
+    Read from the backend directly. The flask_fs read calls exists()
+    first, which returns False for all S3 or Swift errors. Thus a
+    transient failure becomes a missing file.
     """
     if (
         not os.path.isfile(output_file_path)

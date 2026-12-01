@@ -27,20 +27,22 @@ from zou.utils.movie import (
 logger = setup_logging()
 
 
-# Storage prefixes a movie may sit under, best first: the normalization
-# settings decide which versions exist (SKIP_NORMALIZATION_HIGHDEF keeps
-# lowdef only, SKIP_NORMALIZATION_FULL with PREVIEW_SAVE_SOURCE_FILE keeps
-# the source only).
+# The storage prefixes of a movie, best version first. The normalization
+# settings decide which versions exist:
+# - SKIP_NORMALIZATION_HIGHDEF keeps only lowdef.
+# - SKIP_NORMALIZATION_FULL with PREVIEW_SAVE_SOURCE_FILE keeps only the
+#   source.
 MOVIE_PREFIXES = ["previews", "lowdef", "source"]
 
 
 def _fetch_input(storage, outdir, input_id):
     """
-    Fetch one movie from the object storage, whichever version it holds.
-    Return a (local path, file name) tuple. Try the next version only if
-    the storage confirmed that this one does not exist: a transient error
-    stops the fetch, so that the playlist is not built from a lower
-    version. If no version exists, raise the error of the last one.
+    Get one movie from the object storage, from the best version that
+    exists. Return a (local path, file name) tuple. Try the next version
+    only if the storage confirms that this version does not exist. A
+    transient error stops the fetch, so that a lower version does not go
+    into the playlist. If no version exists, raise the error of the last
+    version.
     """
     last_error = None
     for prefix in MOVIE_PREFIXES:
@@ -54,8 +56,8 @@ def _fetch_input(storage, outdir, input_id):
                 filename,
             )
         except Exception as error:
-            # A failed read leaves an empty or partial file behind, which
-            # the next attempt must not take for a fetched movie.
+            # A failed read leaves an empty or partial file. Remove it, so
+            # that the next attempt does not use it as a fetched movie.
             if os.path.exists(file_path):
                 os.remove(file_path)
             if not is_missing_object_error(error):
@@ -72,7 +74,7 @@ def _fetch_input(storage, outdir, input_id):
 
 def _fetch_inputs(storage, outdir, preview_file_ids):
     """
-    Fetch inputs from object storage, return a list of
+    Get the inputs from the object storage. Return a list of
     (local path, file name) tuples.
     """
     return [
@@ -83,8 +85,8 @@ def _fetch_inputs(storage, outdir, preview_file_ids):
 
 def _run_build_playlist(input_paths, output_movie_path, enc_params, full):
     """
-    Build the playlist movie. Unless full is True, try first the concat
-    demuxer, which copies the streams. If it fails, build again with the
+    Build the playlist movie. If full is False, try the concat demuxer
+    first, which copies the streams. If it fails, build again with the
     concat filter, which re-encodes. Return the result dict of
     build_playlist_movie.
     """
@@ -123,12 +125,11 @@ def _run_build_playlist(input_paths, output_movie_path, enc_params, full):
 
 def main():
     """
-    Generate a playlist movie from the preview files listed in the payload,
-    upload generated file in the object storage. Exit with code 1 if the
-    build fails.
-    We assume that this script is launched in the context of a Nomad job.
-    Arguments are retrieved from a payload file at JSON format.
-    Nevertheless this script can be run directly from the command line.
+    Generate a playlist movie from the preview files in the payload, and
+    upload it to the object storage. If the build fails, exit with code 1.
+    This script expects to run in a Nomad job. It reads its arguments
+    from a JSON payload file. You can also run it directly from the
+    command line.
     """
     config = get_config_from_payload()
     check_config_version(config)

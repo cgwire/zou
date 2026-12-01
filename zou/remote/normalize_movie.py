@@ -27,30 +27,34 @@ logger = setup_logging()
 
 def main():
     """
-    Normalize given preview file in two videos (high def and low def) and
-    upload them to the movies storage. With a payload of version 2, also
-    build the thumbnails and the tile and upload them to the pictures
-    storage. The payload can narrow the encoding down: skip_high_def
-    drops the high def version, skip_normalization drops both and leaves
-    only the thumbnails and the tile to build.
-    Exit with code 1 if the normalization fails.
-    We assume that this script is launched in the context of a Nomad
-    job. Arguments are retrieved from a payload file at JSON format.
-    Nevertheless this script can be run directly from the command line.
+    Normalize the given preview file into two movies (high def and low
+    def) and upload them to the movies storage. If the payload version is
+    2, also build the thumbnails and the tile and upload them to the
+    pictures storage. The payload can decrease the encoding work:
+
+    - skip_high_def removes the high def movie.
+    - skip_normalization removes the two movies. The job then builds only
+      the thumbnails and the tile.
+
+    If the normalization fails, exit with code 1.
+    This script expects to run in a Nomad job. It reads its arguments
+    from a JSON payload file. You can also run it directly from the
+    command line.
     """
     config = get_config_from_payload()
     version = check_config_version(config)
     storage = get_storage(config, "movies")
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        # The encoders write the movies, thumbnails and tile to the system
-        # temporary folder: point it to this job folder, removed at exit.
+        # The encoders write the movies, the thumbnails and the tile to the
+        # system temporary folder. Set it to this job folder, which the
+        # context removes at exit.
         tempfile.tempdir = tmpdir
         preview_file_id = config["preview_file_id"]
         file_path = _fetch_movie_file(storage, tmpdir, preview_file_id)
         if config.get("skip_normalization", False):
-            # Nothing to encode: the job still runs to build the thumbnails
-            # and the tile, and Zou serves the source movie as is.
+            # There is no movie to encode. The job continues to build the
+            # thumbnails and the tile. Zou serves the source movie as is.
             logger.info("Skip normalization, no movie encoded")
             high_def_path, low_def_path, err = None, None, None
         else:
@@ -71,9 +75,9 @@ def main():
                     low_def_path,
                     make_key("lowdef", preview_file_id),
                 )
-            # Thumbnails and tile are built from the movie that was actually
-            # produced: the low def one when the high def is skipped, the
-            # downloaded source when nothing was encoded at all.
+            # Build the thumbnails and the tile from the movie that the job
+            # made. If the job skipped the high def movie, use the low def
+            # one. If the job encoded no movie, use the downloaded source.
             movie_path = high_def_path or low_def_path or file_path
             logger.info(f"Normalization succeeded {movie_path}")
 
@@ -96,8 +100,8 @@ def main():
 
 def _fetch_movie_file(storage, outdir, preview_file_id):
     """
-    Download the source movie file to outdir, unless a non-empty copy is
-    already there. Return its local path.
+    If no non-empty copy of the source movie file is in outdir, download
+    it there. Return its local path.
     """
     prefix = "source"
     filename = f"cache-previews-{preview_file_id}.mp4"
@@ -108,8 +112,8 @@ def _fetch_movie_file(storage, outdir, preview_file_id):
 
 
 def _run_normalize_movie(config, movie_path):
-    # Encoding settings are optional in the payload: a web app that
-    # predates them gets the defaults of the encoder.
+    # The encoding settings are optional in the payload. An older web app
+    # does not send them, and gets the defaults of the encoder.
     options = {
         key: config[key]
         for key in (
@@ -134,9 +138,9 @@ def _generate_and_upload_thumbnails(
     pictures_storage, movie_path, preview_file_id
 ):
     """
-    Generate thumbnail from movie, resize it, create variants
-    (thumbnails, thumbnails-square, previews) and upload all to the
-    pictures storage.
+    Generate a thumbnail from the movie and resize it. Make the variants
+    (thumbnails, thumbnails-square, previews) and upload all of them to
+    the pictures storage.
     """
     from zou.utils.movie import get_movie_size
 
@@ -159,8 +163,9 @@ def _generate_and_upload_thumbnails(
 
 def _generate_and_upload_tile(pictures_storage, movie_path, preview_file_id):
     """
-    Generate tile mosaic from movie and upload to pictures storage. A
-    failure is logged, not raised: the job still succeeds without a tile.
+    Generate a tile mosaic from the movie and upload it to the pictures
+    storage. If this fails, log the error and do not raise it: the job
+    succeeds without a tile.
     """
     try:
         tile_path = generate_tile(movie_path)
