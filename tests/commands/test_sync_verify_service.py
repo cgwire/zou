@@ -192,5 +192,7 @@ class VerifyProjectSyncTestCase(ApiDBTestCase):
             sync_verify_service.verify_project_sync(self.project.name)
         self.assertEqual(
             self.row(output.getvalue(), "Asset"),
-            ["Asset", "N/A", "1", "-", "ok"],
+            ["Asset", "N/A", "1", "-", "COUNT", "FAILED"],
         )
+        self.assertIn("could not be counted", output.getvalue())
+        self.assertNotIn("All comparable models match", output.getvalue())

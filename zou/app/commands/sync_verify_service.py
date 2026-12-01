@@ -245,6 +245,7 @@ def verify_project_sync(project_name, direction="pull"):
     print("-" * (len(header) + 4))
 
     diffs = 0
+    failed = 0
     missing_with_data = 0
     for label, remote_fn, local_fn, synced in specs:
         remote = _safe(remote_fn)
@@ -270,7 +271,10 @@ def verify_project_sync(project_name, direction="pull"):
                     missing_with_data += 1
         else:
             delta_str = "    -"
-            status = "ok" if synced else "NOT SYNCED"
+            status = "NOT SYNCED"
+            if synced:
+                status = "COUNT FAILED"
+                failed += 1
 
         print(f"{label:22s}  {src_str}  {tgt_str}  {delta_str:>8s}  {status}")
 
@@ -295,7 +299,12 @@ def verify_project_sync(project_name, direction="pull"):
             f"{held_on} — they are out of scope for sync. Plan a manual "
             "transfer."
         )
-    if not diffs and not missing_with_data:
+    if failed:
+        print(
+            f"{failed} synced model(s) could not be counted, so they are not "
+            "verified. See the 'Verify count failed' warnings."
+        )
+    if not diffs and not failed and not missing_with_data:
         print("All comparable models match and no unsynced tables hold data.")
 
 
