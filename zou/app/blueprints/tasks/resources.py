@@ -931,8 +931,8 @@ def check_open_tasks_filter_args(resource, args):
     if args["person_id"] not in (None, "unassigned"):
         for person_id in args["person_id"].split(","):
             resource.check_id_parameter(person_id)
-    resource.parse_date_parameter(args["start_date"])
-    resource.parse_date_parameter(args["due_date"])
+    resource.parse_date_parameter(args["start_date"], "start_date")
+    resource.parse_date_parameter(args["due_date"], "due_date")
 
 
 def check_open_tasks_access(project_id):

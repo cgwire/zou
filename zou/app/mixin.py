@@ -221,13 +221,15 @@ class ArgsMixin(object):
         Returns date parameter value matching `field_name`, parsed by
         parse_date_parameter.
         """
-        return self.parse_date_parameter(self.get_text_parameter(field_name))
+        return self.parse_date_parameter(
+            self.get_text_parameter(field_name), field_name
+        )
 
-    def parse_date_parameter(self, param):
+    def parse_date_parameter(self, param, field_name="date"):
         """
         Return the datetime or the date that param holds, or None when
-        param is None. Raise WrongParameterException when param is neither
-        a datetime nor a date string.
+        param is None. Raise WrongParameterException, which names
+        field_name, when param is neither a datetime nor a date string.
         """
         date = None
         if param is None:
@@ -239,7 +241,7 @@ class ArgsMixin(object):
                 date = date_helpers.get_date_from_string(param)
             except Exception:
                 raise WrongParameterException(
-                    "Wrong date format for before argument."
+                    f"Wrong date format for {field_name} argument. "
                     "Expected format: 2020-01-05T13:23:10 or 2020-01-05"
                 )
         return date
