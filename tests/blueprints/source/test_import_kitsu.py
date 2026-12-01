@@ -146,6 +146,40 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
         self.assertIsNotNone(Playlist.get(new_id))
         self._post_kitsu("/import/kitsu/playlists", payload)
 
+    def test_import_playlists_names_the_client_flag(self):
+        # A Kitsu client skips the playlists it cannot read. An imported
+        # update may leave the flag out: the event gives it as stored.
+        new_id = str(fields.gen_uuid())
+        entry = {
+            "id": new_id,
+            "project_id": self.project_id,
+            "name": "Daily",
+            "for_entity": "shot",
+            "is_for_all": False,
+            "shots": [],
+            "build_jobs": [],
+        }
+        added = self.capture_events("playlist:new")
+        self._post_kitsu(
+            "/import/kitsu/playlists", [{**entry, "for_client": True}]
+        )
+        updates = self.capture_events("playlist:update")
+        self._post_kitsu(
+            "/import/kitsu/playlists", [{**entry, "name": "Renamed"}]
+        )
+        self._post_kitsu(
+            "/import/kitsu/playlists", [{**entry, "for_client": False}]
+        )
+
+        for event in added + updates:
+            event.pop("id")
+        event = {"playlist_id": new_id, "project_id": self.project_id}
+        self.assertEqual(added, [{**event, "for_client": True}])
+        self.assertEqual(
+            updates,
+            [{**event, "for_client": True}, {**event, "for_client": False}],
+        )
+
     def test_import_subscriptions(self):
         new_id = str(fields.gen_uuid())
         payload = [

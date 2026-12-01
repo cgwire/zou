@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 
 from zou.app.blueprints.crud.base import build_db_error_message
 from zou.app.blueprints.crud.milestone import check_milestone_fields
+from zou.app.blueprints.crud.playlist import emit_playlist_event
 from zou.app.exceptions import WrongParameterException
 from zou.app.mixin import ArgsMixin
 from zou.app.models.attachment_file import AttachmentFile
@@ -311,6 +312,13 @@ class ImportKitsuPlaylistsResource(_ProjectScopedImportResource):
 
     def __init__(self):
         BaseImportKitsuResource.__init__(self, Playlist)
+
+    def emit_event(self, event_type, entry):
+        # As stored: an imported update may leave the client flag out.
+        emit_playlist_event(
+            f"{self.event_name}:{event_type}",
+            Playlist.get(entry["id"]).serialize(),
+        )
 
 
 class ImportKitsuMetadataDescriptorsResource(_ProjectScopedImportResource):
