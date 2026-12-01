@@ -6,7 +6,7 @@ from zou.app.utils import date_helpers, fields
 
 class ArgsMixin(object):
     """
-    Helpers to retrieve parameters from GET or POST queries.
+    Helpers that get the parameters of GET or POST requests.
     """
 
     def get_args(self, descriptors, location=None):
@@ -69,9 +69,9 @@ class ArgsMixin(object):
     @staticmethod
     def _parse_arg(sources, name, default, required, data_type, action):
         """
-        Resolve a single argument against the request sources: first source
-        holding the name wins, values are cast with data_type, and
-        action="append" collects every occurrence as a list.
+        Get the value of one argument from the request sources. The first
+        source that contains the name gives the value, and data_type
+        converts it. With action="append", return all the values as a list.
         """
         source = next((s for s in sources if name in s), None)
         if source is None:
@@ -116,22 +116,23 @@ class ArgsMixin(object):
 
     def get_page(self):
         """
-        Returns page requested by the user as an integer, -1 when it is
-        not given.
+        Returns the page that the user requested, as an integer. If the
+        request does not give it, returns -1.
         """
         return self.get_integer_parameter("page", -1)
 
     def get_limit(self):
         """
-        Returns limit requested by the user as an integer, 0 when it is
-        not given.
+        Returns the limit that the user requested, as an integer. If the
+        request does not give it, returns 0.
         """
         return self.get_integer_parameter("limit", 0)
 
     def get_cursor_id(self):
         """
         Returns the id of the last row of the previous request, for the
-        listings walked by cursor, raising a 400 error when it is not an id.
+        listings that use a cursor. If the value is not an id, raises a 400
+        error.
         """
         cursor_id = request.args.get("cursor_id")
         if cursor_id is not None and not fields.is_valid_id(cursor_id):
@@ -151,8 +152,8 @@ class ArgsMixin(object):
 
     def get_integer_parameter(self, field_name, default=0):
         """
-        Returns an integer query parameter, raising a 400 error when the
-        value is not a valid integer.
+        Returns an integer query parameter. If the value is not a valid
+        integer, raises a 400 error.
         """
         try:
             return int(request.args.get(field_name, default))
@@ -161,26 +162,26 @@ class ArgsMixin(object):
 
     def get_sort_by(self):
         """
-        Returns sort by option value
+        Returns the value of the sort_by parameter.
         """
         return self.get_text_parameter("sort_by")
 
     def get_force(self):
         """
-        Returns force parameter.
+        Returns the force parameter.
         """
         return self.get_bool_parameter("force")
 
     def get_relations(self):
         """
-        Returns relations parameter.
+        Returns the relations parameter.
         """
         return self.get_bool_parameter("relations")
 
     def get_project_id(self):
         """
         Returns the project ID parameter, or None when it is missing or
-        blank. Raise WrongParameterException when it is not a valid ID.
+        blank. If it is not a valid ID, raises WrongParameterException.
         """
         project_id = (self.get_text_parameter("project_id") or "").strip()
         if not project_id:
@@ -190,41 +191,41 @@ class ArgsMixin(object):
 
     def get_episode_id(self):
         """
-        Returns episode ID parameter.
+        Returns the episode ID parameter.
         """
         return self.get_text_parameter("episode_id")
 
     def get_task_type_id(self):
         """
-        Returns Task type ID parameter.
+        Returns the task type ID parameter.
         """
         return self.get_text_parameter("task_type_id")
 
     def get_no_job(self):
         """
-        Returns no_job parameter.
+        Returns the no_job parameter.
         """
         return self.get_bool_parameter("no_job")
 
     def get_text_parameter(self, field_name, default=None):
         """
-        Returns text parameter value matching `field_name`.
+        Returns the value of the text parameter that `field_name` names.
         """
         options = request.args
         return options.get(field_name, default)
 
     def get_bool_parameter(self, field_name, default="false"):
         """
-        Returns True when the query parameter matching `field_name` is
-        "true" (any case), False for any other value.
+        Returns True if the query parameter that `field_name` names is
+        "true" (any case), else False.
         """
         options = request.args
         return options.get(field_name, default).lower() == "true"
 
     def get_date_parameter(self, field_name):
         """
-        Returns date parameter value matching `field_name`, parsed by
-        parse_date_parameter.
+        Returns the value of the date parameter that `field_name` names,
+        as parse_date_parameter parses it.
         """
         return self.parse_date_parameter(
             self.get_text_parameter(field_name), field_name
@@ -253,8 +254,8 @@ class ArgsMixin(object):
 
     def check_id_parameter(self, uuid):
         """
-        Check if the given UUID is valid. Raise WrongParameterException
-        when it is not, else return True.
+        Check if the given UUID is valid. If it is not valid, raise
+        WrongParameterException, else return True.
         """
         if not fields.is_valid_id(uuid):
             raise WrongParameterException("Wrong UUID format.")
@@ -262,8 +263,8 @@ class ArgsMixin(object):
 
     def get_id_parameter(self, field_name, default=None):
         """
-        Returns the value of the `<field_name>_id` query parameter. Raise
-        WrongParameterException when it is set and is not a valid ID.
+        Returns the value of the `<field_name>_id` query parameter. If it
+        is set and is not a valid ID, raises WrongParameterException.
         """
         entity_id = self.get_text_parameter(field_name + "_id", default)
         if entity_id is not None and entity_id != "":

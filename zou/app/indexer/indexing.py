@@ -39,7 +39,8 @@ def get_client():
 def create_index(index_name, searchable_fields=None, filterable_fields=None):
     """
     Get the index, or create it and wait for its creation. Then set its
-    searchable fields, its filterable fields and name as sortable field.
+    searchable fields and its filterable fields, and set name as its
+    sortable field.
     """
     if searchable_fields is None:
         searchable_fields = []
@@ -73,7 +74,7 @@ def create_index(index_name, searchable_fields=None, filterable_fields=None):
 @cache.memoize_function(120)
 def get_index(index_name):
     """
-    Get index matching given name.
+    Get the index that has the given name.
     """
     index = get_client().get_index(index_name)
     return index
@@ -81,8 +82,8 @@ def get_index(index_name):
 
 def clear_index(index_name):
     """
-    Delete all the documents of the index matching given name and wait
-    until Meilisearch has done it.
+    Delete all the documents of the index that has the given name, and
+    wait until Meilisearch has done it.
     """
     cache.cache.delete_memoized(get_index, index_name)
     index = get_index(index_name)
@@ -95,8 +96,8 @@ def clear_index(index_name):
 
 def index_document(index, document):
     """
-    Add given document to given index and wait until Meilisearch has
-    indexed it. Return the index.
+    Add the given document to the given index and wait until Meilisearch
+    has indexed it. Return the index.
     """
     task = index.add_documents([document])
     get_client().wait_for_task(
@@ -107,8 +108,8 @@ def index_document(index, document):
 
 def index_documents(index, documents, wait=True):
     """
-    Add given documents to given index and return them. Without wait,
-    return as soon as Meilisearch has queued them.
+    Add the given documents to the given index and return them. If wait
+    is False, return when Meilisearch has queued them.
     """
     task = index.add_documents(documents)
     if wait:
@@ -120,9 +121,10 @@ def index_documents(index, documents, wait=True):
 
 def search(ix, query, project_ids=None, limit=10, offset=0):
     """
-    Perform a search on given index and filter result based on project IDs.
-    Without project IDs, do not filter. Results are sorted by name. Return
-    a list of (document id, matched field names) tuples.
+    Search the given index and keep only the results of the given project
+    IDs. If there are no project IDs, do not filter. Meilisearch sorts the
+    results by name. Return a list of (document id, matched field names)
+    tuples.
     """
     if project_ids is None:
         project_ids = []
@@ -153,8 +155,8 @@ def search(ix, query, project_ids=None, limit=10, offset=0):
 
 def remove_document(index, entry_id):
     """
-    Remove document matching given id from given index. Do not wait for
-    Meilisearch to do it.
+    Remove the document that has the given id from the given index. Do
+    not wait for Meilisearch to do it.
     """
     index.delete_document(entry_id)
     return entry_id

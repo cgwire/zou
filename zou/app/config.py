@@ -14,15 +14,19 @@ DEBUG_PORT = int(os.getenv("DEBUG_PORT", 5000))
 
 APP_NAME = "Zou"
 SECRET_KEY = os.getenv("SECRET_KEY", "mysecretkey")
-# The default key is public: since JWT signing falls back to SECRET_KEY, an
-# unconfigured production deployment lets anyone forge admin tokens. Refuse to
-# load the config with the default outside DEBUG: the HTTP server, the event
-# stream and the job workers do not start. CLI commands and test
-# runs (pytest) never serve tokens, so they stay exempt and keep working
-# without the variable set. The CLI reaches us three ways: the `zou` console
-# script imports zou.cli (so it lands in sys.modules), while `python zou/cli.py`
-# and `python -m zou.cli` run cli.py as __main__ under that name instead, so we
-# also match on the __main__ module's file being cli.py.
+# The default key is public. JWT signing uses SECRET_KEY by default, so on a
+# production deployment without this variable, anyone can forge admin
+# tokens. Thus, outside DEBUG, the config refuses to load with the default
+# key: the HTTP server, the event stream and the job workers do not start.
+#
+# The CLI commands and the test runs (pytest) never serve tokens. Thus they
+# are exempt and continue to work without the variable. The CLI starts in
+# three ways:
+#
+# - The `zou` console script imports zou.cli, so zou.cli is in sys.modules.
+# - `python zou/cli.py` and `python -m zou.cli` run cli.py as __main__, not
+#   as zou.cli. Thus the check also compares the file of the __main__
+#   module with cli.py.
 _main_module = sys.modules.get("__main__")
 _started_from_cli = (
     "zou.cli" in sys.modules
@@ -68,10 +72,11 @@ JWT_IDENTITY_CLAIM = "sub"
 CORS_ALLOWED_ORIGINS = env_with_semicolon_to_list("CORS_ALLOWED_ORIGINS", [])
 
 CLIENT_CACHE_MAX_AGE = int(os.getenv("CLIENT_CACHE_MAX_AGE", 604800))
-# Picture and movie downloads one worker process handles at once; the
-# others wait for a slot, so a burst of thumbnails cannot starve the rest
-# of the API. 0 disables the limit. Past MEDIA_SLOT_WAIT_TIMEOUT seconds
-# of waiting (0: no limit), the request is answered 503.
+# The maximum number of picture and movie downloads that one worker process
+# handles at the same time. The other downloads wait for a slot, so a burst
+# of thumbnails cannot block the rest of the API. 0 disables the limit. If
+# a request waits more than MEDIA_SLOT_WAIT_TIMEOUT seconds (0: no limit),
+# Zou answers 503.
 MEDIA_MAX_CONCURRENT_REQUESTS = int(
     os.getenv("MEDIA_MAX_CONCURRENT_REQUESTS", 0)
 )
@@ -92,12 +97,13 @@ SQLALCHEMY_TRACK_MODIFICATIONS = False
 SQLALCHEMY_ENGINE_OPTIONS = {
     "pool_size": int(os.getenv("DB_POOL_SIZE", 30)),
     "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", 60)),
-    # Verify connections before using them (prevents using stale connections)
+    # Test each connection before use, to prevent the use of stale ones.
     "pool_pre_ping": envtobool("DB_POOL_PRE_PING", True),
-    # Recycle connections after this many seconds (prevents long-lived connections)
+    # Recycle each connection after this number of seconds, to prevent
+    # long-lived connections.
     "pool_recycle": int(os.getenv("DB_POOL_RECYCLE", 3600)),
-    # How the pool ends the transaction left open on a connection it gets
-    # back: "commit" (default) or "rollback"
+    # When a connection returns to the pool, the pool ends its open
+    # transaction with this method: "commit" (default) or "rollback".
     "pool_reset_on_return": os.getenv("DB_POOL_RESET_ON_RETURN", "commit"),
 }
 
@@ -116,30 +122,30 @@ PREVIEW_FOLDER = os.getenv(
     os.getenv("THUMBNAIL_FOLDER", os.path.join(os.getcwd(), "previews")),
 )
 PREVIEW_SAVE_SOURCE_FILE = envtobool("PREVIEW_SAVE_SOURCE_FILE", False)
-# Skip the movie normalization entirely: the uploaded movie is stored as is
-# and serves as the preview.
+# Do not normalize the movies at all: Zou stores the uploaded movie
+# unchanged and uses it as the preview.
 SKIP_NORMALIZATION_FULL = envtobool("SKIP_NORMALIZATION_FULL", False)
-# Skip only the high definition encoding: the low definition version is still
-# produced and is the only movie stored. The full quality preview route then
-# falls back on it.
+# Skip only the high definition encoding. Zou still makes the low
+# definition version, and this version is the only movie that Zou stores.
+# The full quality preview route then uses it instead.
 SKIP_NORMALIZATION_HIGHDEF = envtobool("SKIP_NORMALIZATION_HIGHDEF", False)
-# Replicate the source movies when syncing from another instance. Required
-# when the other instance skips the normalization, since the source is then
-# the movie its preview routes serve.
+# During a sync from another instance, also copy the source movies. This is
+# necessary if the other instance skips the normalization, because its
+# preview routes then serve the source movie.
 SYNC_SOURCE_MOVIE_FILES = envtobool("SYNC_SOURCE_MOVIE_FILES", False)
-# Movie encoding defaults, in Mbit/s like the hd_bitrate_compression and
-# ld_bitrate_compression columns of projects and task type links that
-# override them. The bitrate is also the VBV cap, with a buffer of
-# MOVIE_VBV_BUFSIZE_FACTOR times the bitrate: 0 drops the cap and keeps a
-# plain average bitrate target.
+# The default values for movie encoding. The bitrates are in Mbit/s, like
+# the hd_bitrate_compression and ld_bitrate_compression columns of projects
+# and task type links, which override them. The bitrate is also the VBV
+# cap, with a buffer of MOVIE_VBV_BUFSIZE_FACTOR times the bitrate. A factor
+# of 0 removes the cap and keeps a plain average bitrate target.
 MOVIE_HIGHDEF_BITRATE = int(os.getenv("MOVIE_HIGHDEF_BITRATE", 28))
 MOVIE_LOWDEF_BITRATE = int(os.getenv("MOVIE_LOWDEF_BITRATE", 6))
 MOVIE_ENCODING_PRESET = os.getenv("MOVIE_ENCODING_PRESET", "medium")
 MOVIE_VBV_BUFSIZE_FACTOR = int(os.getenv("MOVIE_VBV_BUFSIZE_FACTOR", 2))
 MAX_IMAGE_PIXELS = int(os.getenv("MAX_IMAGE_PIXELS", 20000 * 20000))
-# Cap on any request body size (Flask MAX_CONTENT_LENGTH). Generous by
-# default so multi-GB movie uploads keep working while unbounded bodies
-# can no longer fill the disk. Set to 0 to disable the limit.
+# The maximum size of a request body (Flask MAX_CONTENT_LENGTH). The
+# default is large, so multi-GB movie uploads continue to work, but a body
+# without a limit cannot fill the disk. Set it to 0 to disable the limit.
 MAX_CONTENT_LENGTH = int(os.getenv("MAX_CONTENT_LENGTH", 10 * 1024**3)) or None
 TMP_DIR = os.getenv("TMP_DIR", os.path.join(tempfile.gettempdir(), "zou"))
 
@@ -184,12 +190,14 @@ FS_SWIFT_AES256_KEY = os.getenv("FS_SWIFT_AES256_KEY")
 FS_SWIFT_POOL_SIZE = int(os.getenv("FS_SWIFT_POOL_SIZE", 20))
 FS_SWIFT_TIMEOUT = int(os.getenv("FS_SWIFT_TIMEOUT", 60))
 FS_SWIFT_RETRIES = int(os.getenv("FS_SWIFT_RETRIES", 5))
-# Seconds a Keystone token is shared through Redis between processes (every
-# RQ job runs in a fork of its own): 0 authenticates on every new connection.
-# Keep it below the token lifetime set on the Keystone side.
+# The number of seconds during which the processes share a Keystone token
+# through Redis (each RQ job runs in its own fork). If 0, Zou authenticates
+# for each new connection. Keep it below the token lifetime that Keystone
+# sets.
 FS_SWIFT_TOKEN_CACHE_TTL = int(os.getenv("FS_SWIFT_TOKEN_CACHE_TTL", 3600))
-# What to do when the ETag returned by Swift does not match the uploaded
-# content: "log", "raise" or "raise_and_delete" (see flask-fs2 SwiftBackend).
+# The action to do if the ETag that Swift returns does not match the
+# uploaded content: "log", "raise" or "raise_and_delete" (see flask-fs2
+# SwiftBackend).
 FS_SWIFT_ETAG_MISMATCH_POLICY = os.getenv(
     "FS_SWIFT_ETAG_MISMATCH_POLICY", "log"
 )
@@ -211,8 +219,8 @@ JOB_QUEUE_NOMAD_TILE_JOB = os.getenv("JOB_QUEUE_NOMAD_TILE_JOB", "")
 JOB_QUEUE_NOMAD_HOST = os.getenv("JOB_QUEUE_NOMAD_HOST", "zou-nomad-01.zou")
 JOB_QUEUE_TIMEOUT = os.getenv("JOB_QUEUE_TIMEOUT", 3600)
 
-# Seconds during which a preview file known missing is answered 404
-# without asking the storage again.
+# The number of seconds during which Zou answers 404 for a preview file
+# known as missing, and does not ask the storage again.
 PREVIEW_MISSING_FILE_RECHECK_DELAY = int(
     os.getenv("PREVIEW_MISSING_FILE_RECHECK_DELAY", 3600)
 )
@@ -236,9 +244,10 @@ SAML_ENABLED = envtobool("SAML_ENABLED", False)
 SAML_IDP_NAME = os.getenv("SAML_IDP_NAME", "")
 SAML_METADATA_URL = os.getenv("SAML_METADATA_URL", "")
 SAML_SKIP_2FA = envtobool("SAML_SKIP_2FA", False)
-# Assertion attribute holding the provider's stable user id. SAML has no
-# equivalent of the OIDC sub claim, so accounts are only bound to an
-# identity when this is set; without it they are matched by email.
+# The assertion attribute that holds the stable user id of the provider.
+# SAML has no equivalent of the OIDC sub claim. Thus Zou binds the accounts
+# to an identity only if this attribute is set. Without it, Zou matches the
+# accounts by email.
 SAML_SUBJECT_ATTRIBUTE = os.getenv("SAML_SUBJECT_ATTRIBUTE", "")
 
 OIDC_ENABLED = envtobool("OIDC_ENABLED", False)
@@ -280,7 +289,8 @@ ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 MIN_PASSWORD_LENGTH = int(os.getenv("MIN_PASSWORD_LENGTH", 8))
 PROTECTED_ACCOUNTS = env_with_semicolon_to_list("PROTECTED_ACCOUNTS")
 ENFORCE_2FA = envtobool("ENFORCE_2FA", False)
-# Comma-separated list of user emails exempt from mandatory 2FA requirement
+# A comma-separated list of the user emails that are exempt from the
+# mandatory 2FA.
 TWO_FA_EXEMPT_USERS_STR = os.getenv("2FA_EXEMPT_USERS", "")
 TWO_FA_EXEMPT_USERS = (
     [
@@ -299,8 +309,8 @@ TELEMETRY_URL = os.getenv(
 
 REMOVE_FILES = envtobool("REMOVE_FILES", False)
 
-# Legacy defaults, still read by task_types_service, files_service and the
-# Shotgun importer; kept for backwards compatibility.
+# Legacy defaults. task_types_service, files_service and the Shotgun
+# importer still read them, so they stay for backwards compatibility.
 TO_REVIEW_TASK_STATUS = "To review"
 DEFAULT_FILE_STATUS = "To review"
 DEFAULT_FILE_TREE = os.getenv("DEFAULT_FILE_TREE", "default")

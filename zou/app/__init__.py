@@ -39,27 +39,30 @@ from zou.app.utils.flask_utils import (
 from zou.app.utils.oidc import oidc_client_for
 from zou.app.utils.saml import saml_client_for
 
-# Extensions are created unbound and attached to an app in create_app().
-# Models are declared against `db.Model`, which is available without an
-# app, so importing this module does not need a fully wired app.
+# The extensions have no app at creation: create_app() attaches them to
+# an app. The models use `db.Model`, which does not need an app. Thus the
+# import of this module does not need a fully configured app.
 db = SQLAlchemy()
 migrate = Migrate()
 jwt = JWTManager()
 mail = Mail()
 swagger = None
-# The module-level `app` is NOT created at import time: it is built
-# lazily by __getattr__ (bottom of this module) on first access, so
-# importing zou.app or any submodule stays side-effect free. Entry
-# points (wsgi, debug, event_stream, tests) either access `zou.app.app`
-# or call create_app() explicitly.
+# This module does NOT create the module-level `app` at import time.
+# __getattr__ (at the end of this module) builds it at the first access.
+# Thus the import of zou.app or of a submodule has no side effects. The
+# entry points (wsgi, debug, event_stream, tests) access `zou.app.app` or
+# call create_app() explicitly.
 
 
 def shutdown_session(exception=None):
     """
-    Clean up the database session when the application context ends: roll
-    it back if the context ends on an exception, then remove it so its
-    connection goes back to the pool. Flask-SQLAlchemy does not commit
-    anything here: the services commit their own writes.
+    Close the database session when the application context ends:
+
+    1. If the context ends on an exception, roll back the session.
+    2. Remove the session, so that its connection returns to the pool.
+
+    Flask-SQLAlchemy does not commit anything here: the services commit
+    their own writes.
     """
     try:
         if exception is not None and db.session.is_active:
@@ -72,12 +75,14 @@ def shutdown_session(exception=None):
 
 def set_security_headers(response):
     """
-    Add baseline security headers to every response. nosniff stops the
-    browser from MIME-sniffing a response into an executable type, e.g.
-    rendering an uploaded file served as octet-stream as HTML. The
-    frame headers block cross-origin embedding (clickjacking) while
-    keeping same-origin embedding allowed, since Kitsu and Zou share
-    the same origin in the standard deployment.
+    Add the baseline security headers to each response.
+
+    - nosniff prevents MIME sniffing: the browser cannot change the type
+      of a response to an executable type. For example, it cannot show
+      an uploaded file served as octet-stream as HTML.
+    - The frame headers block cross-origin embedding (clickjacking). They
+      allow same-origin embedding, because Kitsu and Zou have the same
+      origin in the standard deployment.
     """
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -96,9 +101,9 @@ def page_not_found(error):
 
 def http_error(error):
     """
-    Return HTTP errors raised by resources (abort calls) as JSON instead
-    of the default werkzeug HTML page. An error that carries its own
-    response is returned as is.
+    Return the HTTP errors that the resources raise (abort calls) as
+    JSON, not as the default werkzeug HTML page. If an error has its own
+    response, return this response unchanged.
     """
     if error.response is not None:
         return error.response
@@ -173,8 +178,9 @@ def server_error(error):
             jsonify(error=True, message=str(error), stacktrace=stacktrace),
             500,
         )
-    # No exception details for the client in production: the message can
-    # embed internals (SQL, paths); everything is in the logs above.
+    # In production, do not send the exception details to the client: the
+    # message can contain internal data (SQL, paths). The log above has
+    # all the details.
     return jsonify(error=True, message="Internal server error."), 500
 
 
@@ -214,13 +220,22 @@ def register_error_handlers(app):
 
 def configure_auth():
     """
-    Register the JWT callbacks on the `jwt` extension. The blocklist
-    check reads person tokens in the Redis token store and bot or API
-    tokens by the jti saved on the person; a token without jti or with
-    an unknown identity type counts as revoked. The user lookup rejects
-    unknown and inactive persons (an inactive person's tokens are
-    revoked), invalid preview sessions, writes from preview accounts and,
-    while the 2FA setup is pending, every route outside the auth routes.
+    Register the JWT callbacks on the `jwt` extension.
+
+    The blocklist check:
+
+    - reads the person tokens in the Redis token store;
+    - reads the bot and API tokens through the jti saved on the person;
+    - counts a token as revoked if it has no jti or an unknown identity
+      type.
+
+    The user lookup rejects:
+
+    - unknown and inactive persons (it revokes the tokens of an inactive
+      person);
+    - invalid preview sessions;
+    - writes from preview accounts;
+    - while the 2FA setup is pending, each route outside the auth routes.
     """
     from zou.app.services import persons_service, preview_accounts_service
     from zou.app.services.auth_service import logout
@@ -306,18 +321,23 @@ def load_api(app, with_plugins=True):
 
 def create_app(config_object=config, with_plugins=True):
     """
-    Build and wire a Zou Flask application: monitoring, media slots,
-    extensions, JSON provider, CORS, SSO and indexer clients, error
-    handlers, auth, storages and API routes. Side effects: the SAML
-    client downloads the IdP metadata (network call), the config values
-    are pushed to Redis and TMP_DIR is created. Nothing is built at
-    import time: entry points call this explicitly, and legacy
-    `from zou.app import app` imports get the same instance lazily via
-    the module __getattr__ below.
+    Build a Zou Flask application and connect its parts: monitoring,
+    media slots, extensions, JSON provider, CORS, SSO and indexer
+    clients, error handlers, auth, storages and API routes.
 
-    Assigns the module-level `app` early (before the API is loaded)
-    because blueprints and services imported during load_api still do
-    `from zou.app import app` at import time.
+    Side effects:
+
+    - The SAML client downloads the IdP metadata (network call).
+    - The function pushes the config values to Redis.
+    - The function creates TMP_DIR.
+
+    The import of this module builds nothing: the entry points call this
+    function explicitly. Legacy `from zou.app import app` imports get the
+    same instance lazily, through the module __getattr__ below.
+
+    The function sets the module-level `app` early (before it loads the
+    API). The reason: blueprints and services that load_api imports still
+    do `from zou.app import app` at import time.
     """
     global app, swagger
 
@@ -392,16 +412,16 @@ def init_saml_client(app, config_object):
 
 def warn_about_overridden_settings(app, config_object):
     """
-    Report the settings the runtime silently overrides, so they are not read
-    as being in effect.
+    Log a warning for each setting that the runtime silently overrides.
+    Thus a reader does not think that the setting is in effect.
     """
     from zou.app.services import preview_files_service
 
     try:
         is_remote = preview_files_service.is_remote_normalization_enabled()
     except Exception:
-        # The Nomad job name is read from Redis, which may not answer yet.
-        # Never turn a warning into a failed boot.
+        # The Nomad job name comes from Redis, and Redis can be unavailable
+        # at this time. A warning must never cause a failed boot.
         return
     if is_remote and not config_object.PREVIEW_SAVE_SOURCE_FILE:
         app.logger.warning(
@@ -413,12 +433,12 @@ def warn_about_overridden_settings(app, config_object):
 
 def __getattr__(name):
     """
-    Build the default application on first access to `zou.app.app`
-    (PEP 562). Keeps `from zou.app import app` and the gunicorn
-    `zou.app:app` entry point working while making the boot lazy:
-    importing zou.app or its submodules does not wire the whole API.
-    Once built, create_app() assigns the module global, so this hook
-    only ever fires once per process.
+    Build the default application at the first access to `zou.app.app`
+    (PEP 562). Thus `from zou.app import app` and the gunicorn
+    `zou.app:app` entry point continue to work, and the boot is lazy:
+    the import of zou.app or of its submodules does not load the whole
+    API. After the build, create_app() sets the module global. Thus this
+    hook runs only once per process.
     """
     if name == "app":
         return create_app()

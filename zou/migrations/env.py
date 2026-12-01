@@ -6,8 +6,8 @@ from sqlalchemy import create_engine, pool
 
 config = context.config
 
-# Detect whether we're running inside a Flask app context
-# (flask_migrate.upgrade) or standalone (alembic.command.upgrade).
+# Find if a Flask app context exists (flask_migrate.upgrade) or not
+# (alembic.command.upgrade).
 try:
     from flask import current_app
 
@@ -17,16 +17,16 @@ try:
     migrate_args = current_app.extensions["migrate"].configure_args
 except RuntimeError:
     # No Flask app context: read the URL from the Alembic config.
-    # target_metadata is only needed for autogenerate (migrate_db),
-    # which always runs with a Flask context.
+    # Only autogenerate (migrate_db) needs target_metadata, and it always
+    # runs in a Flask context.
     url = config.get_main_option("sqlalchemy.url")
     target_metadata = None
     migrate_args = {}
 
 if config.config_file_name:
-    # disable_existing_loggers defaults to True and would silence every
-    # logger created before the migration runs (e.g. Flask's app.logger
-    # when upgrade-db is invoked in-process).
+    # The default of disable_existing_loggers is True: it stops all the
+    # loggers made before the migration starts. For example, app.logger of
+    # Flask when upgrade-db runs in the same process.
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 logger = logging.getLogger("alembic.env")
 
