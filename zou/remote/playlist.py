@@ -105,7 +105,6 @@ def _run_build_playlist(input_paths, output_movie_path, enc_params, full):
                 "concat_demuxer failed, falling back to concat_filter",
                 exc_info=True,
             )
-            is_build_successful = False
 
     if not is_build_successful:
         result = build_playlist_movie(
