@@ -51,7 +51,11 @@ def with_lock(lock_key, timeout=30, wait_timeout=35):
         if acquired:
             try:
                 lock.release()
-            except (redis.exceptions.LockError, redis.ConnectionError):
+            except redis.exceptions.LockError:
+                logger.warning(
+                    f"Lock {lock_key} expired before the end of its work."
+                )
+            except (redis.ConnectionError, redis.TimeoutError):
                 pass
 
 
