@@ -21,26 +21,80 @@ logger = logging.getLogger(__name__)
 
 # The RQ integration sends the raw job arguments, and the default job
 # description repeats them: chat credentials, mail bodies and recipients.
-# The chat settings can also be in the local variables of a frame.
-SENTRY_SCRUBBED_KEYS = [
+# The chat settings can also be in the local variables of a frame. The
+# other keys are the denylists of sentry-sdk 2, which version 3 removed.
+SENTRY_SCRUBBED_KEYS = {
+    "_csrf",
+    "_csrf_token",
+    "_session",
+    "_xsrf",
+    "aiohttp_session",
+    "api_key",
+    "apikey",
     "args",
+    "auth",
+    "authorization",
     "chat_token_discord",
     "chat_token_slack",
     "chat_webhook_mattermost",
+    "connect.sid",
+    "cookie",
+    "credentials",
+    "csrf",
+    "csrf_token",
+    "csrftoken",
     "description",
+    "ip_address",
     "kwargs",
     "ldap_password",
+    "mysql_pwd",
+    "passwd",
+    "password",
+    "phpsessid",
+    "private_key",
+    "privatekey",
+    "remote_addr",
+    "secret",
+    "session",
+    "sessionid",
+    "set_cookie",
+    "symfony",
+    "token",
+    "user_session",
     "webhook",
-]
+    "x_api_key",
+    "x_csrftoken",
+    "x_forwarded_for",
+    "x_real_ip",
+    "xsrf-token",
+}
+
+
+def scrub_sentry_event(event, hint=None):
+    """
+    Replace the values of the sensitive keys in the request, extra, user,
+    breadcrumbs and local variables of the frames. The event is already
+    serialized: a dict deeper than 5 levels is a string, and stays as is.
+    """
+    if isinstance(event, dict):
+        for key, value in event.items():
+            if isinstance(key, str) and key.lower() in SENTRY_SCRUBBED_KEYS:
+                event[key] = "[Filtered]"
+            else:
+                scrub_sentry_event(value)
+    elif isinstance(event, list):
+        for value in event:
+            scrub_sentry_event(value)
+    return event
 
 
 if config.SENTRY_ENABLED:
     try:
         import sentry_sdk
         from sentry_sdk.integrations.flask import FlaskIntegration
+        from sentry_sdk.integrations.logging import LoggingIntegration
         from sentry_sdk.integrations.rq import RqIntegration
         from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
-        from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
     except ModuleNotFoundError:
         logger.warning("sentry_sdk module not found.")
 
@@ -62,14 +116,33 @@ def init_monitoring(app):
             dsn=config.SENTRY_DSN,
             integrations=[
                 FlaskIntegration(),
+                # sentry-sdk 3 does not turn the error logs into events by
+                # default any more. Never send logs as Sentry Logs: they
+                # skip before_send and carry the job arguments.
+                LoggingIntegration(level=None, event_level=logging.ERROR),
                 RqIntegration(),
                 SqlalchemyIntegration(),
             ],
             traces_sample_rate=config.SENTRY_SR,
-            event_scrubber=EventScrubber(
-                denylist=[*DEFAULT_DENYLIST, *SENTRY_SCRUBBED_KEYS],
-                recursive=True,
-            ),
+            attach_stacktrace=False,
+            # Keep what sentry-sdk 2 collected without send_default_pii:
+            # version 3 collects the user, the SQL parameters, the job
+            # arguments and the outgoing HTTP bodies by default.
+            data_collection={
+                "user_info": False,
+                "cookies": {"mode": "off"},
+                "database_query_data": False,
+                "queues": False,
+                "http_bodies": ["incoming_request"],
+                # The client IP, in the events and in the spans.
+                "http_headers": {
+                    "request": {
+                        "mode": "denylist",
+                        "terms": ["x-forwarded-for", "x-real-ip"],
+                    }
+                },
+            },
+            before_send=scrub_sentry_event,
             ignore_errors=[
                 NoAuthorizationError,
                 NotFound,
