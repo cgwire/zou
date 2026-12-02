@@ -32,6 +32,9 @@ def get_client(db_index, decode_responses=True):
             db=db_index,
             password=config.KEY_VALUE_STORE["password"],
             decode_responses=decode_responses,
+            # redis 8 times out a read after 5 s by default, then sends
+            # the command again: a stalled Redis would run a write twice.
+            socket_timeout=None,
         )
         _clients[key] = client
     return client
