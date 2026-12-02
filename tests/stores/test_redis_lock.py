@@ -46,7 +46,7 @@ class RedisLockTestCase(ApiDBTestCase):
             redis.exceptions.LockError("expired"),
             redis.TimeoutError("slow"),
         ]:
-            with self.subTest(error=error):
+            with self.subTest(error=repr(error)):
                 lock = mock.Mock()
                 lock.acquire.return_value = True
                 lock.release.side_effect = error
