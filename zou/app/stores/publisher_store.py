@@ -45,6 +45,7 @@ def init():
             db=config.KV_EVENTS_DB_INDEX,
             password=config.KEY_VALUE_STORE["password"],
             decode_responses=True,
+            socket_timeout=None,
         )
         publisher_store.get("test")
         socketio = SocketIO(

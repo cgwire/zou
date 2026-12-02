@@ -18,6 +18,7 @@ if config.ENABLE_JOB_QUEUE:
         db=config.KV_JOB_DB_INDEX,
         password=config.KEY_VALUE_STORE["password"],
         decode_responses=True,
+        socket_timeout=None,
     )
     try:
         queue_store.ping()
