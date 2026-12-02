@@ -317,7 +317,7 @@ def is_scheduler_running(job):
     try:
         queue = Queue(job.origin, connection=job.connection)
         return queue.scheduler_pid is not None
-    except redis.RedisError:
+    except (redis.RedisError, ValueError):
         return False
 
 

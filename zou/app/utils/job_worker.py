@@ -115,5 +115,7 @@ class ZouWorker(Worker):
                     SCHEDULER_LAST_SEEN.labels(
                         queue=queue.name
                     ).set_to_current_time()
-            except redis.RedisError:
+            # ValueError: the lock of a scheduler of another rq major
+            # version (pid in rq 2, name in rq 3) must not stop the worker.
+            except (redis.RedisError, ValueError):
                 pass

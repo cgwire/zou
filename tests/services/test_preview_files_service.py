@@ -1710,15 +1710,17 @@ class StorageRequeueTestCase(BasePreviewDispatchTestCase):
         )
         connection = fakeredis.FakeStrictRedis()
         # What a worker started with --with-scheduler holds.
-        connection.set(RQScheduler.get_locking_key("test"), 1234)
+        scheduler = RQScheduler(["test"], connection=connection)
+        scheduler.register_birth()
+        scheduler.acquire_locks()
         queue = Queue("test", connection=connection, job_class=ZouJob)
         worker = ZouWorker([queue], connection=connection)
         queue.enqueue(fail_on_storage_auth, self.tmp_path)
         job = queue.dequeue_any(
             [queue], None, connection=connection, job_class=ZouJob
         )[0]
-        worker.prepare_execution(job)
-        worker.perform_job(job, queue)
+        execution = worker.prepare_execution(job)
+        worker.perform_job(job, queue, execution)
 
         job = ZouJob.fetch(job.id, connection=connection)
         self.assertEqual(job.get_status(), JobStatus.SCHEDULED)
@@ -1734,5 +1736,7 @@ class StorageRequeueTestCase(BasePreviewDispatchTestCase):
         connection = fakeredis.FakeStrictRedis()
         job = MagicMock(origin="test", connection=connection)
         self.assertFalse(self.is_scheduler_running(job))
-        connection.set(RQScheduler.get_locking_key("test"), 1234)
+        scheduler = RQScheduler(["test"], connection=connection)
+        scheduler.register_birth()
+        scheduler.acquire_locks()
         self.assertTrue(self.is_scheduler_running(job))
