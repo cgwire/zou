@@ -47,15 +47,15 @@ class ZouJobTestCase(unittest.TestCase):
         job = self.queue.dequeue_any(
             [self.queue], None, connection=self.connection, job_class=ZouJob
         )[0]
-        self.worker.prepare_execution(job)
-        self.worker.perform_job(job, self.queue)
+        execution = self.worker.prepare_execution(job)
+        self.worker.perform_job(job, self.queue, execution)
         return ZouJob.fetch(job.id, connection=self.connection)
 
     def test_the_worker_runs_zou_jobs(self):
         self.assertIs(self.worker.job_class, ZouJob)
 
     def test_a_handed_over_job_is_queued_again_with_its_nomad_job(self):
-        on_failure = patch.object(ZouJob, "execute_failure_callback")
+        on_failure = patch("rq.worker.base.execute_failure_callback")
         with on_failure as failure_callback:
             self.queue.enqueue(watch_nomad)
             job = self.perform_next()
@@ -152,7 +152,9 @@ class SchedulerLastSeenTestCase(unittest.TestCase):
     def hold_scheduler_lock(self):
         from rq.scheduler import RQScheduler
 
-        self.connection.set(RQScheduler.get_locking_key("test"), 1234)
+        scheduler = RQScheduler(["test"], connection=self.connection)
+        scheduler.register_birth()
+        scheduler.acquire_locks()
 
     def test_heartbeat_records_the_scheduler(self):
         import time
