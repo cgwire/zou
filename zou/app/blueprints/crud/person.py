@@ -131,6 +131,21 @@ def check_display_date_format(data):
         )
 
 
+def check_first_day_of_week(data):
+    """
+    Reject a first day of the week that is not a weekday number, from 0
+    (Sunday) to 6 (Saturday), with a clear 400. Accept a missing or null
+    value: then the client picks the day.
+    """
+    value = data.get("first_day_of_week")
+    # Python counts a JSON boolean as an int.
+    if value is not None and (type(value) is not int or not 0 <= value <= 6):
+        raise WrongParameterException(
+            "Invalid first_day_of_week, expected a number from 0 (Sunday) "
+            "to 6 (Saturday)."
+        )
+
+
 def check_email(email):
     """
     Return the normalized email. Reject the request with a 400 when the
@@ -287,6 +302,7 @@ class PersonsResource(BaseModelsResource):
         check_country(data)
         check_locale(data)
         check_display_date_format(data)
+        check_first_day_of_week(data)
         if "two_factor_authentication" in data and data[
             "two_factor_authentication"
         ] not in [
@@ -413,6 +429,7 @@ class PersonResource(BaseModelResource, ArgsMixin):
         check_country(data)
         check_locale(data)
         check_display_date_format(data)
+        check_first_day_of_week(data)
         if "two_factor_authentication" in data and data[
             "two_factor_authentication"
         ] not in [

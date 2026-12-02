@@ -138,7 +138,7 @@ PersonResource_put:
     cannot change a preview account. You cannot deactivate a protected account
     of another person or change its role, email, or bot flag. You cannot activate a
     person who is not a bot when the user limit is reached. The route checks role,
-    contract_type, country, locale, display_date_format,
+    contract_type, country, locale, display_date_format, first_day_of_week,
     two_factor_authentication, email and expiration_date. A new expiration
     date cannot be in the past. When you change the expiration_date of a bot,
     the response gives a new access_token, unless the date is in the past.
@@ -192,6 +192,15 @@ PersonResource_put:
               type: string
               description: ISO 3166-1 alpha-2 country code (nullable)
               example: FR
+            first_day_of_week:
+              type: integer
+              minimum: 0
+              maximum: 6
+              nullable: true
+              description: First day of the week of the calendars of the
+                person, from 0 (Sunday) to 6 (Saturday). Null lets Kitsu pick
+                it from the country of the person, else from their language.
+              example: 1
   responses:
     200:
       description: The updated person
@@ -361,11 +370,11 @@ PersonsResource_post:
   description: Create a person. Send the fields of the new row in JSON. You
     must be an administrator. You cannot create an active person who is not a
     bot when the user limit is reached. The route checks role, contract_type,
-    country, locale, display_date_format, two_factor_authentication and
-    expiration_date. The expiration date cannot be in the past. The email must
-    be valid. Only one person who is not a bot can use an email. The route
-    ignores the preview account fields. For a bot, the response also gives its
-    access_token.
+    country, locale, display_date_format, first_day_of_week,
+    two_factor_authentication and expiration_date. The expiration date cannot
+    be in the past. The email must be valid. Only one person who is not a bot
+    can use an email. The route ignores the preview account fields. For a bot,
+    the response also gives its access_token.
   requestBody:
     required: true
     content:
@@ -412,6 +421,15 @@ PersonsResource_post:
               type: string
               description: ISO 3166-1 alpha-2 country code (nullable)
               example: FR
+            first_day_of_week:
+              type: integer
+              minimum: 0
+              maximum: 6
+              nullable: true
+              description: First day of the week of the calendars of the
+                person, from 0 (Sunday) to 6 (Saturday). Null lets Kitsu pick
+                it from the country of the person, else from their language.
+              example: 1
   responses:
     201:
       description: The new person

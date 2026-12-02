@@ -370,6 +370,58 @@ class PersonTestCase(PersonFixtureTestCase):
             400,
         )
 
+    def test_person_first_day_of_week_round_trip(self):
+        # A person sets it on their own profile and reads it back with
+        # their session, as Kitsu does.
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        self.log_in_cg_artist()
+        user = self.get("auth/authenticated")["user"]
+        self.assertIsNone(user["first_day_of_week"])
+
+        for day in [0, 1, 6]:
+            self.put(f"data/persons/{artist_id}", {"first_day_of_week": day})
+            user = self.get("auth/authenticated")["user"]
+            self.assertEqual(user["first_day_of_week"], day)
+
+        self.put(f"data/persons/{artist_id}", {"first_day_of_week": None})
+        user = self.get("auth/authenticated")["user"]
+        self.assertIsNone(user["first_day_of_week"])
+
+    def test_person_invalid_first_day_of_week(self):
+        person = self.get_first("data/persons")
+        for value in [-1, 7, 1.5, True, "1", [1]]:
+            response = self.put(
+                f"data/persons/{person['id']}",
+                {"first_day_of_week": value},
+                400,
+            )
+            # The database refuses some values too, with another message.
+            self.assertIn("first_day_of_week", response["message"])
+        response = self.post(
+            "data/persons",
+            {
+                "first_name": "Bad",
+                "last_name": "Week",
+                "email": "bad.week@example.com",
+                "first_day_of_week": 7,
+            },
+            400,
+        )
+        self.assertIn("first_day_of_week", response["message"])
+
+    def test_create_person_with_first_day_of_week(self):
+        person = self.post(
+            "data/persons",
+            {
+                "first_name": "Sunday",
+                "last_name": "First",
+                "email": "sunday.first@example.com",
+                "first_day_of_week": 0,
+            },
+        )
+        self.assertEqual(person["first_day_of_week"], 0)
+        self.assertEqual(Person.get(person["id"]).first_day_of_week, 0)
+
     def test_update_person_with_duplicate_email(self):
         persons = sorted(self.get("data/persons"), key=itemgetter("email"))
         target = persons[0]
