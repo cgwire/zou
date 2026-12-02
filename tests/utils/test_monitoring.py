@@ -47,10 +47,6 @@ class MonitoringTestCase(unittest.TestCase):
 
     def test_sentry_events_do_not_carry_job_arguments(self):
         # KITSU-API-531: a chat credential was readable in the rq-job extra.
-        pytest.importorskip("sentry_sdk")
-        from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
-        from sentry_sdk.utils import AnnotatedValue
-
         sentry_sdk = mock.MagicMock()
         with mock.patch.multiple(
             monitoring.config,
@@ -62,16 +58,16 @@ class MonitoringTestCase(unittest.TestCase):
             create=True,
             sentry_sdk=sentry_sdk,
             FlaskIntegration=mock.MagicMock(),
+            LoggingIntegration=mock.MagicMock(),
             RqIntegration=mock.MagicMock(),
             SqlalchemyIntegration=mock.MagicMock(),
-            EventScrubber=EventScrubber,
-            DEFAULT_DENYLIST=DEFAULT_DENYLIST,
         ):
             monitoring.init_monitoring(Flask(__name__))
 
         frame = {
             "vars": {
                 "webhook": "secret-url",
+                "password": "secret",
                 "organisation": {
                     "name": "Studio",
                     "chat_token_discord": "secret",
@@ -93,7 +89,32 @@ class MonitoringTestCase(unittest.TestCase):
                 "values": [{"stacktrace": {"frames": [frame]}}],
             },
         }
-        sentry_sdk.init.call_args.kwargs["event_scrubber"].scrub_event(event)
+        options = sentry_sdk.init.call_args.kwargs
+        options["before_send"](event, {})
+
+        # A real client rejects an unknown option, and resolves the data
+        # collection: a misspelled key would fall back to its default.
+        real_sentry_sdk = pytest.importorskip("sentry_sdk")
+        client_options = {
+            key: value
+            for key, value in options.items()
+            if key not in ["dsn", "integrations"]
+        }
+        client = real_sentry_sdk.Client(
+            default_integrations=False,
+            auto_enabling_integrations=False,
+            **client_options,
+        )
+        data_collection = client.options["data_collection"]
+        self.assertFalse(data_collection["user_info"])
+        self.assertFalse(data_collection["database_query_data"])
+        self.assertFalse(data_collection["queues"])
+        self.assertEqual(data_collection["cookies"]["mode"], "off")
+        self.assertEqual(data_collection["http_bodies"], ["incoming_request"])
+        self.assertIn(
+            "x-forwarded-for",
+            data_collection["http_headers"]["request"]["terms"],
+        )
 
         self.assertEqual(job["job_id"], "job-1")
         self.assertEqual(job["func"], "zou.app.utils.chats.send_to_discord")
@@ -103,8 +124,9 @@ class MonitoringTestCase(unittest.TestCase):
             job["kwargs"],
             job["description"],
             frame["vars"]["webhook"],
+            frame["vars"]["password"],
             frame["vars"]["organisation"]["chat_token_discord"],
             frame["vars"]["organisation"]["chat_token_slack"],
             frame["vars"]["organisation"]["chat_webhook_mattermost"],
         ]:
-            self.assertIsInstance(scrubbed, AnnotatedValue)
+            self.assertEqual(scrubbed, "[Filtered]")
