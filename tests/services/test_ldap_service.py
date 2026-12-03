@@ -1,6 +1,7 @@
 import uuid
 from unittest import mock
 
+import click
 import ldap3
 
 from tests.base import ApiDBTestCase
@@ -195,7 +196,7 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         with mock.patch.object(
             ldap_service, "get_settings", return_value=settings
         ):
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(click.ClickException):
                 commands_service.sync_with_ldap_server()
         self.assertTrue(Person.get(person["id"]).active)
 

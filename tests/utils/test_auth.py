@@ -34,6 +34,11 @@ class AuthUtilsTestCase(ApiDBTestCase):
         pass_hash = auth.encrypt_password(long_password)
         self.assertTrue(auth.check_password(pass_hash, long_password))
 
+    def test_encrypt_password_uses_the_configured_cost(self):
+        with mock.patch.object(config, "BCRYPT_LOG_ROUNDS", 5):
+            pass_hash = auth.encrypt_password("my secret")
+        self.assertTrue(pass_hash.startswith(b"$2b$05$"))
+
     def test_check_password_of_a_wrong_password(self):
         pass_hash = auth.encrypt_password("my secret")
         self.assertFalse(auth.check_password(pass_hash, "my other secret"))

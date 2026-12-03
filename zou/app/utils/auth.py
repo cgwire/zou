@@ -24,7 +24,9 @@ def encrypt_password(password):
     """
     if isinstance(password, str):
         password = password.encode("utf-8")
-    return flask_bcrypt.generate_password_hash(password[:72])
+    return flask_bcrypt.generate_password_hash(
+        password[:72], rounds=config.BCRYPT_LOG_ROUNDS
+    )
 
 
 def check_password(password_hash, password):

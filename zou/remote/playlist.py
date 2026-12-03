@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 import base64
 import os
+import shutil
 import sys
 import tempfile
 import zlib
@@ -12,6 +13,7 @@ from zou.remote.config_payload import (
     get_config_from_payload,
     get_file_from_storage,
     get_storage,
+    is_missing_object_error,
     make_key,
     put_file_to_storage,
     setup_logging,
@@ -26,16 +28,22 @@ from zou.utils.movie import (
 logger = setup_logging()
 
 
-# Storage prefixes a movie may sit under, best first: the normalization
-# settings decide which versions exist (SKIP_NORMALIZATION_HIGHDEF keeps
-# lowdef only, SKIP_NORMALIZATION_FULL with PREVIEW_SAVE_SOURCE_FILE keeps
-# the source only).
+# The storage prefixes of a movie, best version first. The normalization
+# settings decide which versions exist:
+# - SKIP_NORMALIZATION_HIGHDEF keeps only lowdef.
+# - SKIP_NORMALIZATION_FULL with PREVIEW_SAVE_SOURCE_FILE keeps only the
+#   source.
 MOVIE_PREFIXES = ["previews", "lowdef", "source"]
 
 
 def _fetch_input(storage, outdir, input_id):
     """
-    Fetch one movie from the object storage, whichever version it holds.
+    Get one movie from the object storage, from the best version that
+    exists. Return a (local path, file name) tuple. Try the next version
+    only if the storage confirms that this version does not exist. A
+    transient error stops the fetch, so that a lower version does not go
+    into the playlist. If no version exists, raise the error of the last
+    version.
     """
     last_error = None
     for prefix in MOVIE_PREFIXES:
@@ -49,10 +57,12 @@ def _fetch_input(storage, outdir, input_id):
                 filename,
             )
         except Exception as error:
-            # A failed read leaves an empty file behind, which the next
-            # attempt must not take for a fetched movie.
+            # A failed read leaves an empty or partial file. Remove it, so
+            # that the next attempt does not use it as a fetched movie.
             if os.path.exists(file_path):
                 os.remove(file_path)
+            if not is_missing_object_error(error):
+                raise
             logger.warning(
                 "Movie %s not read from %s (%s), trying the next version",
                 input_id,
@@ -65,15 +75,32 @@ def _fetch_input(storage, outdir, input_id):
 
 def _fetch_inputs(storage, outdir, preview_file_ids):
     """
-    Fetch inputs from object storage, return a list of local paths
+    Get the inputs from the object storage. Return a list of
+    (local path, file name) tuples. A preview that appears several times
+    gets a copy for each extra position: the concat filter refuses the
+    same input path twice.
     """
-    return [
-        _fetch_input(storage, outdir, input_id)
-        for input_id in preview_file_ids
-    ]
+    inputs = []
+    seen_paths = set()
+    for index, input_id in enumerate(preview_file_ids):
+        path, filename = _fetch_input(storage, outdir, input_id)
+        if path in seen_paths:
+            filename = f"{index}-{filename}"
+            copy_path = os.path.join(outdir, filename)
+            shutil.copyfile(path, copy_path)
+            path = copy_path
+        seen_paths.add(path)
+        inputs.append((path, filename))
+    return inputs
 
 
 def _run_build_playlist(input_paths, output_movie_path, enc_params, full):
+    """
+    Build the playlist movie. If full is False, try the concat demuxer
+    first, which copies the streams. If it fails, build again with the
+    concat filter, which re-encodes. Return the result dict of
+    build_playlist_movie.
+    """
     is_build_successful = False
     if not full:
         try:
@@ -96,7 +123,6 @@ def _run_build_playlist(input_paths, output_movie_path, enc_params, full):
                 "concat_demuxer failed, falling back to concat_filter",
                 exc_info=True,
             )
-            is_build_successful = False
 
     if not is_build_successful:
         result = build_playlist_movie(
@@ -110,11 +136,11 @@ def _run_build_playlist(input_paths, output_movie_path, enc_params, full):
 
 def main():
     """
-    Generate a playlist from shots, upload generated file in the object
-    storage.
-    We assume that this script is launched in the context of a Nomad job.
-    Arguments are retrieved from a payload file at JSON format.
-    Nevertheless this script can be run directly from the command line.
+    Generate a playlist movie from the preview files in the payload, and
+    upload it to the object storage. If the build fails, exit with code 1.
+    This script expects to run in a Nomad job. It reads its arguments
+    from a JSON payload file. You can also run it directly from the
+    command line.
     """
     config = get_config_from_payload()
     check_config_version(config)

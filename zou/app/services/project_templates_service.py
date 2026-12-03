@@ -109,6 +109,7 @@ def create_project_template(name, description=None, **settings):
     """
     if not name:
         raise WrongParameterException("name is required")
+    projects_service.validate_fps(settings.get("fps"))
     projects_service.validate_movie_bitrates(settings)
     data = {"name": name, "description": description}
     for key, value in settings.items():
@@ -133,6 +134,7 @@ def update_project_template(template_id, changes):
     Update the fields of the template.
     """
     template = get_project_template_raw(template_id)
+    projects_service.validate_fps((changes or {}).get("fps"))
     projects_service.validate_movie_bitrates(
         changes or {}, current=template.serialize()
     )

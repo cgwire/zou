@@ -1,7 +1,9 @@
 import io
 import uuid
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
+
+import click
 
 from tests.base import ApiDBTestCase
 from zou.app.commands import (
@@ -138,36 +140,66 @@ class VerifyProjectSyncTestCase(ApiDBTestCase):
             ["Budget", "0", "0", "+0", "NOT", "SYNCED"],
         )
 
-    def test_a_production_missing_locally_is_reported(self):
-        report = self.verify(
-            project_name="Elsewhere", remote_id=str(uuid.uuid4())
-        )
-        self.assertIn("not present locally", report)
-        self.assertNotIn("Delta", report)
-
-    def test_a_production_missing_on_the_remote_is_reported(self):
+    def test_an_unsynced_table_holding_data_is_flagged(self):
+        """
+        Without the flag the operator reads a complete transfer while the
+        source still holds rows that the sync never copies.
+        """
         output = io.StringIO()
         with mock.patch.object(
             sync_verify_service.gazu.project,
             "get_project_by_name",
+            return_value={
+                "id": str(self.project.id),
+                "name": self.project.name,
+            },
+        ), mock.patch.object(
+            sync_verify_service.gazu.client,
+            "fetch_all",
+            side_effect=lambda path, **kwargs: (
+                [{"id": "budget"}] if path.endswith("/budgets") else []
+            ),
+        ), redirect_stdout(
+            io.StringIO()
+        ), redirect_stderr(
+            output
+        ):
+            synced = sync_verify_service.verify_project_sync(self.project.name)
+        self.assertFalse(synced)
+        self.assertIn(
+            "1 models that Zou does not sync have data on source",
+            output.getvalue(),
+        )
+
+    def test_a_production_missing_locally_is_reported(self):
+        with self.assertRaises(click.ClickException) as context:
+            self.verify(project_name="Elsewhere", remote_id=str(uuid.uuid4()))
+        self.assertIn("not present locally", context.exception.message)
+
+    def test_a_production_missing_on_the_remote_is_reported(self):
+        with mock.patch.object(
+            sync_verify_service.gazu.project,
+            "get_project_by_name",
             return_value=None,
-        ), redirect_stdout(output):
+        ), self.assertRaises(click.ClickException) as context:
             sync_verify_service.verify_project_sync("Elsewhere")
-        self.assertIn("not found on source", output.getvalue())
+        self.assertIn(
+            "source instance does not have the project",
+            context.exception.message,
+        )
 
     def test_an_unreachable_remote_is_reported_as_such(self):
         """
         Not as an absent production, and not as the AttributeError raised
         by an except clause naming an exception gazu does not define.
         """
-        output = io.StringIO()
         with mock.patch.object(
             sync_verify_service.gazu.project,
             "get_project_by_name",
             side_effect=Exception("connection refused"),
-        ), redirect_stdout(output):
+        ), self.assertRaises(click.ClickException) as context:
             sync_verify_service.verify_project_sync("Elsewhere")
-        self.assertIn("Could not reach", output.getvalue())
+        self.assertIn("cannot connect", context.exception.message)
 
     def test_an_unreachable_count_does_not_abort_the_report(self):
         """
@@ -175,6 +207,7 @@ class VerifyProjectSyncTestCase(ApiDBTestCase):
         readable: the point of the report is to find what is missing.
         """
         output = io.StringIO()
+        errors = io.StringIO()
         with mock.patch.object(
             sync_verify_service.gazu.project,
             "get_project_by_name",
@@ -188,9 +221,33 @@ class VerifyProjectSyncTestCase(ApiDBTestCase):
             side_effect=Exception("connection refused"),
         ), redirect_stdout(
             output
+        ), redirect_stderr(
+            errors
         ):
-            sync_verify_service.verify_project_sync(self.project.name)
+            synced = sync_verify_service.verify_project_sync(self.project.name)
         self.assertEqual(
             self.row(output.getvalue(), "Asset"),
-            ["Asset", "N/A", "1", "-", "ok"],
+            ["Asset", "N/A", "1", "-", "COUNT", "FAILED"],
         )
+        self.assertFalse(synced)
+        self.assertIn("Zou cannot count", errors.getvalue())
+        self.assertNotIn("All comparable models match", errors.getvalue())
+
+    def test_the_report_is_false_when_the_counts_differ(self):
+        with mock.patch.object(
+            sync_verify_service.gazu.project,
+            "get_project_by_name",
+            return_value={
+                "id": str(self.project.id),
+                "name": self.project.name,
+            },
+        ), mock.patch.object(
+            sync_verify_service.gazu.client, "fetch_all", return_value=[]
+        ), redirect_stdout(
+            io.StringIO()
+        ), redirect_stderr(
+            io.StringIO()
+        ):
+            self.assertFalse(
+                sync_verify_service.verify_project_sync(self.project.name)
+            )

@@ -4,6 +4,7 @@ from collections import defaultdict
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm.exc import StaleDataError
 
 from zou.app import config, db
 from zou.app.exceptions import (
@@ -999,7 +1000,14 @@ def _remove_from_list_attr(project_id, model_class, model_id, list_attr):
         getattr(project, list_attr).remove(model)
     except ValueError:
         pass
-    return _save_project(project)
+    try:
+        return _save_project(project)
+    except StaleDataError:
+        # A concurrent request already removed the same link, so our DELETE
+        # matched no row. The link is gone as asked: treat it as a no-op and
+        # return the up-to-date project. The failed transaction has already
+        # been rolled back by Model.save().
+        return get_project_raw(project_id).serialize()
 
 
 def _save_project(project):
@@ -1416,6 +1424,24 @@ def validate_resolution(resolution):
     ):
         raise WrongParameterException(
             f"Invalid resolution {resolution}. Expected format: '1920x1080' or 'x1080'."
+        )
+
+
+def validate_fps(fps):
+    """
+    If the fps is set but is not a finite number above 0 of at most 10
+    characters (the size of the column), raise WrongParameterException.
+    Empty values (None or "") are accepted: the runtime then uses 25.
+    """
+    if fps in (None, ""):
+        return
+    try:
+        is_valid = 0 < float(fps) < float("inf") and len(str(fps)) <= 10
+    except (TypeError, ValueError):
+        is_valid = False
+    if not is_valid:
+        raise WrongParameterException(
+            f"Invalid fps {fps}. Expected a number above 0."
         )
 
 

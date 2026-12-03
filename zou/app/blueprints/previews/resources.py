@@ -20,6 +20,7 @@ from zou.app import config
 from zou.app.blueprints.previews.schemas import (
     AnnotationsUpdateSchema,
     ExtractAnnotatedFrameSchema,
+    ExtractFrameSchema,
     PreviewFilePositionSchema,
     PreviewFileTrimSchema,
     PreviewFileUploadSchema,
@@ -804,7 +805,8 @@ class BaseNewPreviewFilePicture:
             except Exception as e:
                 # Real processing failure on the server (ffmpeg, storage,
                 # normalization...): the client is not the cause. Report it as
-                # a 500 and keep the underlying error for diagnosis.
+                # a 500. The underlying error goes to the logs only: it can
+                # hold temporary paths and ffmpeg output.
                 current_app.logger.error(e, exc_info=1)
                 if normalize:
                     message = "Movie preview normalization failed."
@@ -818,9 +820,7 @@ class BaseNewPreviewFilePicture:
                     instance_id, force=True
                 )
                 if abort_on_failed:
-                    raise PreviewProcessingFailedException(
-                        message, dict={"reason": str(e)}
-                    )
+                    raise PreviewProcessingFailedException(message)
                 return None
             preview_file = preview_files_service.update_preview_file(
                 instance_id,
@@ -1744,7 +1744,7 @@ class RunningPreviewFiles(MethodView, ArgsMixin):
         )
 
 
-class ExtractFrameFromPreview(MethodView, ArgsMixin):
+class ExtractFrameFromPreview(MethodView):
     """
     Extract the current frame of the preview.
     """
@@ -1755,13 +1755,13 @@ class ExtractFrameFromPreview(MethodView, ArgsMixin):
         """
         Extract frame from preview
         """
-        args = self.get_args([("frame_number", 0, False, int)])
+        args = validation_utils.validate_request_body(ExtractFrameSchema)
         preview_file = files_service.get_preview_file(preview_file_id)
         task = tasks_service.get_task(preview_file["task_id"])
         permissions_service.check_manager_project_access(task["project_id"])
         extracted_frame_path = (
             preview_files_service.extract_frame_from_preview_file(
-                preview_file, args["frame_number"]
+                preview_file, args.frame_number
             )
         )
         if extracted_frame_path is None:

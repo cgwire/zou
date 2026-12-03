@@ -242,6 +242,9 @@ class Person(db.Model, BaseMixin, SerializerMixin):
     )
     use_12_hour_clock = db.Column(db.Boolean(), default=False)
     display_date_format = db.Column(db.String(20), default="YYYY-MM-DD")
+    # From 0 (Sunday) to 6 (Saturday). Empty: Kitsu picks it from the
+    # country, else from the language.
+    first_day_of_week = db.Column(db.Integer)
     data = db.Column(JSONB)
 
     role = db.Column(ChoiceType(ROLE_TYPES), default="user", nullable=False)

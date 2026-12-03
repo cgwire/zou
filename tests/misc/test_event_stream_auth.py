@@ -1,6 +1,8 @@
 import ast
+import functools
 import pathlib
 import unittest
+from unittest.mock import MagicMock
 
 EVENT_STREAM = pathlib.Path(__file__).parents[2] / "zou" / "event_stream.py"
 
@@ -105,7 +107,10 @@ class EventStreamAuthTestCase(unittest.TestCase):
 
     def test_connect_keeps_the_identity_of_the_connection(self):
         node = function_node("connected")
-        self.assertIn("_set_connection_identity", called_names(node))
+        self.assertIn(
+            "socket_tokens",
+            {n.id for n in ast.walk(node) if isinstance(n, ast.Name)},
+        )
 
     def test_a_refused_connection_tells_why(self):
         node = function_node("connected")
@@ -138,3 +143,68 @@ class EventStreamAuthTestCase(unittest.TestCase):
         for name, node in socket_handlers().items():
             if name != "disconnected":
                 self.assertIn("authenticated", decorator_names(node), name)
+
+    def test_disconnect_uses_the_user_kept_at_connect(self):
+        """
+        At disconnect, the token can be expired or revoked: authenticating
+        again fails and the user stays in the review rooms for good.
+        """
+        connect = function_node("connected")
+        disconnect = function_node("disconnected")
+        self.assertIn("_current_user_id", called_names(connect))
+        for node in (connect, disconnect):
+            self.assertIn(
+                "socket_users",
+                {n.id for n in ast.walk(node) if isinstance(n, ast.Name)},
+            )
+        self.assertNotIn("_authenticate", called_names(disconnect))
+        self.assertNotIn("_current_user_id", called_names(disconnect))
+
+    def test_the_connection_count_is_the_accepted_connections(self):
+        """
+        An error in a handler does not end the connection: the count comes
+        from the accepted connections, kept from connect to disconnect.
+        """
+        self.assertIn(
+            "socket_users",
+            {
+                n.id
+                for n in ast.walk(function_node("stats"))
+                if isinstance(n, ast.Name)
+            },
+        )
+        self.assertLessEqual(
+            {
+                n.id
+                for statement in function_node("on_error").body
+                for n in ast.walk(statement)
+                if isinstance(n, ast.Name)
+            },
+            {"app", "error"},
+        )
+
+    def test_an_event_with_a_refused_token_never_reaches_its_handler(self):
+        """
+        A token revoked or expired after the connection closes the socket:
+        the room handler must not run for it.
+        """
+
+        def refuse():
+            raise PermissionError("Token has been revoked")
+
+        namespace = {
+            "_authenticate": refuse,
+            "app": MagicMock(),
+            "auth_error_message": str,
+            "disconnect": MagicMock(),
+            "functools": functools,
+        }
+        module = ast.Module(
+            body=[function_node("authenticated")], type_ignores=[]
+        )
+        exec(compile(module, str(EVENT_STREAM), "exec"), namespace)
+        calls = []
+        handler = namespace["authenticated"](calls.append)
+        handler({"playlist_id": "playlist-id"})
+        self.assertEqual(calls, [])
+        namespace["disconnect"].assert_called_once()

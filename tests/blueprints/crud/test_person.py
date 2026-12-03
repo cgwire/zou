@@ -12,7 +12,8 @@ from tests.fake_dns import NO_MX_DOMAIN
 from zou.app import config
 from zou.app.models.department import Department
 from zou.app.models.person import SENSITIVE_FIELDS, Person
-from zou.app.services import persons_service
+from zou.app.services import auth_service, persons_service
+from zou.app.stores import auth_tokens_store
 from zou.app.utils import fields
 
 
@@ -369,6 +370,58 @@ class PersonTestCase(PersonFixtureTestCase):
             400,
         )
 
+    def test_person_first_day_of_week_round_trip(self):
+        # A person sets it on their own profile and reads it back with
+        # their session, as Kitsu does.
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        self.log_in_cg_artist()
+        user = self.get("auth/authenticated")["user"]
+        self.assertIsNone(user["first_day_of_week"])
+
+        for day in [0, 1, 6]:
+            self.put(f"data/persons/{artist_id}", {"first_day_of_week": day})
+            user = self.get("auth/authenticated")["user"]
+            self.assertEqual(user["first_day_of_week"], day)
+
+        self.put(f"data/persons/{artist_id}", {"first_day_of_week": None})
+        user = self.get("auth/authenticated")["user"]
+        self.assertIsNone(user["first_day_of_week"])
+
+    def test_person_invalid_first_day_of_week(self):
+        person = self.get_first("data/persons")
+        for value in [-1, 7, 1.5, True, "1", [1]]:
+            response = self.put(
+                f"data/persons/{person['id']}",
+                {"first_day_of_week": value},
+                400,
+            )
+            # The database refuses some values too, with another message.
+            self.assertIn("first_day_of_week", response["message"])
+        response = self.post(
+            "data/persons",
+            {
+                "first_name": "Bad",
+                "last_name": "Week",
+                "email": "bad.week@example.com",
+                "first_day_of_week": 7,
+            },
+            400,
+        )
+        self.assertIn("first_day_of_week", response["message"])
+
+    def test_create_person_with_first_day_of_week(self):
+        person = self.post(
+            "data/persons",
+            {
+                "first_name": "Sunday",
+                "last_name": "First",
+                "email": "sunday.first@example.com",
+                "first_day_of_week": 0,
+            },
+        )
+        self.assertEqual(person["first_day_of_week"], 0)
+        self.assertEqual(Person.get(person["id"]).first_day_of_week, 0)
+
     def test_update_person_with_duplicate_email(self):
         persons = sorted(self.get("data/persons"), key=itemgetter("email"))
         target = persons[0]
@@ -423,6 +476,36 @@ class PersonTestCase(PersonFixtureTestCase):
         config.USER_LIMIT = 100
         data = {"active": True}
         self.put(f"data/persons/{person['id']}", data)
+
+    def _archived_guest_at_the_user_limit(self):
+        guest = Person.create(
+            first_name="Guest",
+            last_name="Doe",
+            email="guest.doe@example.com",
+            is_guest=True,
+            active=False,
+        )
+        self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
+        config.USER_LIMIT = persons_service.count_active_users()
+        return guest
+
+    def test_restore_a_guest_at_the_user_limit(self):
+        # A guest takes no seat: the limit does not stop its restore.
+        guest = self._archived_guest_at_the_user_limit()
+        self.put(f"data/persons/{guest.id}", {"active": True})
+        self.assertTrue(self.get(f"data/persons/{guest.id}")["active"])
+
+    def test_restore_a_guest_as_a_user_at_the_user_limit(self):
+        guest = self._archived_guest_at_the_user_limit()
+        resp = self.put(
+            f"data/persons/{guest.id}",
+            {"active": True, "is_guest": False},
+            400,
+        )
+        self.assertEqual(resp["message"], "User limit reached.")
+        person = self.get(f"data/persons/{guest.id}")
+        self.assertFalse(person["active"])
+        self.assertTrue(person["is_guest"])
 
     def test_delete_person(self):
         persons = self.get("data/persons")
@@ -837,3 +920,53 @@ class PersonOwnEmailTestCase(ApiDBTestCase):
         self.log_in_admin()
         self.put(self.path, {"email": self.NEW_EMAIL})
         self.assertEqual(self.get_email(), self.NEW_EMAIL)
+
+    def assert_refused_address_keeps(self, second_factor):
+        data = {"current_password": "mypassword", **second_factor}
+        refused = self.put(
+            self.path, {**data, "email": f"new.address@{NO_MX_DOMAIN}"}, 400
+        )
+        self.assertIn("does not accept email", refused["message"])
+        self.put(self.path, {**data, "email": self.NEW_EMAIL})
+        self.assertEqual(self.get_email(), self.NEW_EMAIL)
+
+    @mock.patch.object(config, "MAIL_CHECK_DELIVERABILITY", True)
+    def test_refused_address_keeps_the_email_code(self):
+        secret = pyotp.random_base32()
+        Person.get(self.artist["id"]).update(
+            {
+                "email_otp_enabled": True,
+                "email_otp_secret": secret,
+                "preferred_two_factor_authentication": "email_otp",
+            }
+        )
+        persons_service.clear_person_cache()
+        auth_tokens_store.add(
+            f"email-otp-count-{self.artist['email']}", 42, ttl=60 * 5
+        )
+        self.assert_refused_address_keeps(
+            {"email_otp": pyotp.HOTP(secret).at(42)}
+        )
+
+    @mock.patch.object(config, "MAIL_CHECK_DELIVERABILITY", True)
+    def test_refused_address_keeps_the_recovery_code(self):
+        Person.get(self.artist["id"]).update(
+            {
+                "totp_enabled": True,
+                "totp_secret": pyotp.random_base32(),
+                "preferred_two_factor_authentication": "totp",
+                "otp_recovery_codes": auth_service.hash_recovery_codes(
+                    ["ABCDE12345"]
+                ),
+            }
+        )
+        persons_service.clear_person_cache()
+        self.assert_refused_address_keeps({"recovery_code": "ABCDE12345"})
+
+    def test_address_in_use_is_told_only_after_the_credentials(self):
+        # Told before them, it would let a client session without the
+        # password test addresses that the person list hides from it.
+        data = {"email": self.user["email"], "current_password": "wrong"}
+        refused = self.put(self.path, data, 400)
+        self.assertEqual(refused["message"], "Current password is wrong.")
+        self.assertEqual(self.get_email(), self.artist["email"])

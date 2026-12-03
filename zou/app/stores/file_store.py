@@ -1,5 +1,6 @@
 import logging
 import os
+import tempfile
 import time
 from contextlib import contextmanager
 
@@ -26,7 +27,7 @@ files = None
 RANGE_CHUNK_SIZE = 1024 * 1024
 
 # Seconds to wait before each new attempt of a storage operation that
-# failed because Keystone could not hand out a token.
+# failed because Keystone could not give a token.
 AUTH_RETRY_DELAYS = (1, 2, 4)
 
 
@@ -95,8 +96,8 @@ if getattr(config, "PROMETHEUS_METRICS_ENABLED", False):
 
 class _ByteTracker:
     """
-    Mutable counter passed into ``_measure`` so streaming callers can
-    accumulate transferred bytes incrementally before the context exits.
+    Mutable counter for ``_measure``. A caller that streams adds the
+    transferred bytes to it, chunk by chunk, before the context exits.
     """
 
     __slots__ = ("bytes",)
@@ -117,13 +118,14 @@ def _is_etag_mismatch(exc):
 @contextmanager
 def _measure(op, bucket, byte_count=None, tracker=None):
     """
-    Time a storage operation and record Prometheus metrics.
+    Measure the duration of a storage operation and record the
+    Prometheus metrics.
 
-    Pass ``byte_count`` for ops that know the size up-front (upload).
-    Pass ``tracker`` for streaming ops that accumulate bytes incrementally.
-    Bytes are recorded only on success. Exceptions are classified as
-    ``etag_mismatch`` (corruption detected by SwiftBackend) or ``error``.
-
+    Give ``byte_count`` for an operation that knows the size before it
+    starts (upload). Give ``tracker`` for a stream operation that adds
+    the bytes chunk by chunk. The function records the bytes only on
+    success. It classifies an exception as ``etag_mismatch`` (SwiftBackend
+    found corrupted data) or ``error``.
     """
     if not _PROM_ENABLED:
         yield
@@ -175,28 +177,32 @@ def _safe_size(path):
 
 def path(self, filename):
     """
-    Resolve a storage key to its absolute path on disk (LocalBackend only).
+    Return the absolute path on disk of a storage key (LocalBackend only).
 
-    Keys follow ``{prefix}-{id}`` (see ``make_key``): the first dash separates
-    the logical folder (e.g. ``thumbnails``, ``dbbackup``) from the file id.
+    A key has the form ``{prefix}-{id}`` (see ``make_key``): the first dash
+    separates the logical folder (for example ``thumbnails``, ``dbbackup``)
+    from the file id.
 
     Layout rules:
-    - ``dbbackup`` keys are flat: ``{root}/dbbackup/{id}``. The id may contain
-      dashes (backup timestamps), so UUID-style sharding is skipped.
-    - All other keys are sharded by the first six characters of the id to
-      avoid huge directories: ``{root}/{prefix}/{id[0:3]}/{id[3:6]}/{id}``.
+    - The ``dbbackup`` keys are flat: ``{root}/dbbackup/{id}``. The id can
+      contain dashes (backup timestamps), so the UUID sharding does not
+      apply.
+    - The function shards all the other keys by the first six characters
+      of the id, to prevent very large directories:
+      ``{root}/{prefix}/{id[0:3]}/{id[3:6]}/{id}``.
 
     Example::
 
         thumbnails-63e453f1-9655-49ad-acba-ff7f27c49e9d
         -> {root}/thumbnails/63e/453/63e453f1-9655-49ad-acba-ff7f27c49e9d
 
-    Also exposed as ``file_store.path(bucket, key)`` for direct lookups.
+    The module also gives this function as ``file_store.path(bucket, key)``
+    for direct lookups.
     """
     folder_one = filename.split("-")[0]
     file_name = "-".join(filename.split("-")[1:])
 
-    # Ensure root is absolute to avoid issues with relative paths
+    # Make sure that the root is absolute: a relative root gives bad paths.
     root = (
         os.path.abspath(self.root)
         if not os.path.isabs(self.root)
@@ -212,23 +218,58 @@ def path(self, filename):
             root, folder_one, folder_two, folder_three, file_name
         )
 
-    # Normalize path to handle any remaining relative components
+    # Normalize the path to remove the relative components that remain.
     return os.path.normpath(file_path)
 
 
 LocalBackend.path = path
 
+# The mode that a plain open() gives to a new file. mkstemp uses 0600.
+_umask = os.umask(0)
+os.umask(_umask)
+_FILE_MODE = 0o666 & ~_umask
+
+
+def write(self, filename, content):
+    """
+    Write the content to a temporary file next to the target, then move
+    it over the target in one step. If the write fails, the previous file
+    stays intact and readers never see a partial file.
+    """
+    self.ensure_path(filename)
+    file_path = self.path(filename)
+    fd, tmp_path = tempfile.mkstemp(
+        dir=os.path.dirname(file_path), prefix=".tmp-"
+    )
+    try:
+        with os.fdopen(fd, "wb") as f:
+            if hasattr(content, "read"):
+                written = f.write(content.read())
+            else:
+                written = f.write(self.as_binary(content))
+        os.chmod(tmp_path, _FILE_MODE)
+        os.replace(tmp_path, file_path)
+    except BaseException:
+        os.remove(tmp_path)
+        raise
+    return written
+
+
+LocalBackend.write = write
+
 
 @cached_property
 def _default_root(self):
     """
-    Read the storage default root without opening a nested app context.
+    Read the default root of the storage. Do not open a nested app
+    context.
 
-    The upstream LocalBackend wraps this in ``with current_app.app_context():``
-    which, on teardown, triggers Flask-SQLAlchemy's ``db.session.remove()``
-    handler. Since storage operations always happen inside a request that
-    already has an app context, the nested context only serves to wipe the
-    outer request's session and detach every loaded ORM instance.
+    The upstream LocalBackend puts this code in
+    ``with current_app.app_context():``. On teardown, that context starts
+    the ``db.session.remove()`` handler of Flask-SQLAlchemy. The storage
+    operations always occur in a request that already has an app context.
+    Thus the only effect of the nested context is to clear the session of
+    the outer request and detach all the loaded ORM instances.
     """
     default_root = current_app.config.get("FS_ROOT")
     return current_app.config.get("FS_LOCAL_ROOT", default_root)
@@ -243,6 +284,10 @@ LocalBackend.default_root = _default_root
 
 
 def make_storage(bucket):
+    """
+    Create the flask_fs storage of a bucket. The storage name starts with
+    FS_BUCKET_PREFIX. A write replaces the object that has the same key.
+    """
     return flask_fs.Storage(
         f"{config.FS_BUCKET_PREFIX}{bucket}",
         overwrite=True,
@@ -266,15 +311,21 @@ def configure_storages(app):
 
 def _setup_swift_auth(backend):
     """
-    Make the connections of a Swift backend retry a Keystone failure,
-    and reuse the token shared through Redis, sharing the one they obtain
-    when there is none or Swift refuses it (swiftclient authenticates
-    again on a 401). Every RQ job runs in a fork of its own, so the
-    connection pool of flask_fs never outlives a job: without the
-    sharing, each job asks Keystone for a new token. Every operation
-    authenticates through get_auth, reads and exists() included. Private
-    flask_fs members, flask-fs2 being pinned at 0.8.2 (see
-    _read_swift_range).
+    Configure the connections of a Swift backend:
+
+    - If Keystone fails, the connections try again.
+    - The connections use the token that Redis shares. If there is no
+      token or Swift refuses it, they share the token they get
+      (swiftclient authenticates again on a 401).
+
+    Each RQ job runs in its own fork, so the connection pool of flask_fs
+    never lives longer than a job. Without the sharing, each job asks
+    Keystone for a new token. All the operations authenticate through
+    get_auth, reads and exists() included.
+
+    This function uses private flask_fs members, because flask-fs2 is
+    pinned at 0.8.2 (see _read_swift_range). If FS_SWIFT_TOKEN_CACHE_TTL
+    is 0 or less, the sharing is off.
     """
     import swiftclient
 
@@ -286,9 +337,10 @@ def _setup_swift_auth(backend):
 
     class SharedTokenConnection(swiftclient.Connection):
         def get_auth(self):
-            # preauthurl pins os_options["object_storage_url"], which
-            # swiftclient returns as is instead of the catalog one: it
-            # would be shared again, and outlive an endpoint change.
+            # preauthurl sets os_options["object_storage_url"], and
+            # swiftclient returns that URL as is, not the catalog URL.
+            # Without a reset, the store shares that URL again, and the
+            # URL stays after an endpoint change.
             if configured_storage_url is None:
                 self.os_options.pop("object_storage_url", None)
             else:
@@ -318,7 +370,8 @@ def _setup_swift_auth(backend):
 
 def clear_bucket(bucket):
     """
-    Delete all files in a storage bucket.
+    Delete all the files of a storage bucket. This function does not
+    update the stored file registry.
     """
     for filename in bucket.list_files():
         if isinstance(bucket.backend, LocalBackend):
@@ -332,6 +385,9 @@ def clear_bucket(bucket):
 
 
 def clear():
+    """
+    Delete all files of the pictures, movies and files buckets.
+    """
     clear_bucket(pictures)
     clear_bucket(movies)
     clear_bucket(files)
@@ -349,22 +405,13 @@ def make_key(prefix, id):
     return f"{prefix}-{id}"
 
 
-def _read(bucket, key, bucket_name):
-    tracker = _ByteTracker()
-    with _measure("download", bucket_name, tracker=tracker):
-        data = bucket.read(key)
-        if data is not None:
-            tracker.add(len(data))
-    return data
-
-
 def _retry_on_auth_failure(operation):
     """
-    Run an operation again, after a growing delay, as long as it fails
-    on authentication and attempts remain: a single Keystone hiccup would
-    otherwise mark the preview file being stored as broken. Not within
-    an API request, which fails fast instead of holding its worker for
-    several Keystone timeouts.
+    If an operation fails on authentication and attempts remain, run it
+    again after a longer delay each time. Without the retry, one Keystone
+    failure marks the preview file in storage as broken. In an API
+    request, do not retry: the request fails fast and does not hold its
+    worker for several Keystone timeouts.
     """
     if has_request_context():
         return operation()
@@ -382,7 +429,7 @@ def _retry_on_auth_failure(operation):
 
 
 def _registry():
-    # Imported late: the services import the file store.
+    # Import here, not at the top: the services import the file store.
     from zou.app.services import stored_files_service
 
     return stored_files_service
@@ -390,8 +437,9 @@ def _registry():
 
 def _upload(bucket, prefix, id, path, bucket_name):
     size = _safe_size(path)
-    # Recorded first: a key marked deleted is revived before the new
-    # object lands, so that a purge running meanwhile cannot remove it.
+    # Record the write first: the registry revives a key marked deleted
+    # before the new object arrives. Thus a purge that runs at the same
+    # time cannot remove the object.
     _registry().record_write(bucket_name, prefix, id, size=size)
     with _measure("upload", bucket_name, byte_count=size):
         with open(path, "rb") as fd:
@@ -404,8 +452,9 @@ def _exists(bucket, key, bucket_name):
 
 
 def _bucket_by_name(bucket_name):
-    # Read lazily: pictures/movies/files are only set once configure_storages
-    # runs, so a module-level dict built at import time would stay empty.
+    # Read the buckets at each call: configure_storages sets
+    # pictures/movies/files, so a module-level dict made at import time
+    # stays empty.
     return {"movies": movies, "pictures": pictures, "files": files}[
         bucket_name
     ]
@@ -413,13 +462,15 @@ def _bucket_by_name(bucket_name):
 
 def exists_confirmed(bucket_name, prefix, id):
     """
-    Tell whether a file is confirmed present or confirmed absent, raising
-    on anything else. The exists_* helpers below answer False to a
-    transient failure exactly like flask_fs does (the S3 backend on any
-    ClientError, the Swift backend on any ClientException that is not a
-    404): fine for a preview route falling back to another prefix, wrong
-    for a storage state probe, which must never take a 503 for a
-    confirmed absence.
+    Return True if a file is confirmed present, and False if it is
+    confirmed absent. For all other results, raise the error.
+
+    The exists_* helpers below return False on a transient failure, as
+    flask_fs does (the S3 backend on all ClientError, the Swift backend
+    on all ClientException that are not a 404). That is correct for a
+    preview route that tries another prefix. It is not correct for a
+    probe of the storage state: a 503 must never count as a confirmed
+    absence.
     """
     bucket = _bucket_by_name(bucket_name)
     key = make_key(prefix, id)
@@ -434,9 +485,9 @@ def exists_confirmed(bucket_name, prefix, id):
                     return False
                 raise
             return True
-        # swift: flask-fs2 is pinned at 0.8.2, whose SwiftBackend._borrow is
-        # a private pool-borrowing context manager (see _read_swift_range
-        # above for the same private-member trade-off).
+        # swift: flask-fs2 is pinned at 0.8.2. Its SwiftBackend._borrow is
+        # a private context manager that borrows a connection from the
+        # pool (see _read_swift_range for the same private member risk).
         backend = bucket.backend
         try:
             with backend._borrow() as conn:
@@ -450,13 +501,16 @@ def exists_confirmed(bucket_name, prefix, id):
 
 def remove_files(files, force=False):
     """
-    Mark the given (bucket name, prefix, id) objects deleted in the
-    stored file registry, and remove them right away when REMOVE_FILES
-    or force is set: two registry transactions, whatever the number of
-    objects. Without them, the objects stay in the storage until a purge
-    is allowed to remove them. If the registry cannot be reached, the
-    objects are removed without it; the first failure is raised once
-    they have all been tried.
+    Mark the given (bucket name, prefix, id) objects as deleted in the
+    stored file registry. If REMOVE_FILES or force is set, remove the
+    objects immediately. The function uses two registry transactions for
+    any number of objects.
+
+    If REMOVE_FILES and force are not set, the objects stay in the
+    storage until a purge has permission to remove them. If a removal
+    fails, record the failure for the purge job and do not raise it. If
+    the registry is unreachable, remove the objects without it. Try all
+    the objects, then raise the first failure.
     """
     marked = _registry().mark_deleted(files, force=force)
     if not (config.REMOVE_FILES or force):
@@ -480,9 +534,11 @@ def _delete(bucket_name, prefix, id, force=False):
 
 def _delete_exact(bucket, key):
     """
-    Remove the object of this exact key. Storage.delete removes every
-    object whose key starts with the given one on S3 (and GridFS): fine
-    for a UUID-suffixed key, a trap for anything else.
+    Remove the object of this exact key. On S3 (and GridFS),
+    Storage.delete removes all the objects whose key starts with the
+    given key. On Swift, it does the same if the exact key is missing.
+    That is correct for a key that ends with a UUID, and dangerous for
+    all other keys.
     """
     backend = bucket.backend
     if config.FS_BACKEND == "s3":
@@ -497,7 +553,7 @@ def _delete_exact(bucket, key):
 
 def _remove_object(bucket_name, key):
     """
-    Remove an object, a missing one counting as removed.
+    Remove an object. A missing object counts as removed.
     """
     try:
         with _measure("delete", bucket_name):
@@ -513,10 +569,11 @@ def _remove_registered_object(bucket_name, prefix, id):
 
 def purge(bucket_name, prefix, id):
     """
-    Remove an object marked deleted from the storage, and record it in
-    the registry. The registry locks the row meanwhile and leaves alone
-    an object written again since it was marked. A failure is recorded
-    for the purge job to try again, it never raises. Return whether the
+    Remove from the storage an object marked as deleted, and record the
+    removal in the registry. The registry locks the row during the
+    removal. If a new write of the object occurred after the mark, the
+    registry keeps the object. If the removal fails, record the failure
+    for the purge job to try again, and do not raise. Return True if the
     object was removed.
     """
     removed = _registry().purge(
@@ -526,7 +583,7 @@ def purge(bucket_name, prefix, id):
 
 
 def _copy(bucket, prefix, id, new_prefix, new_id, bucket_name):
-    # Recorded first, see _upload.
+    # Record the write first, see _upload.
     _registry().record_write(bucket_name, new_prefix, new_id)
     with _measure("copy", bucket_name):
         return bucket.copy(make_key(prefix, id), make_key(new_prefix, new_id))
@@ -534,10 +591,10 @@ def _copy(bucket, prefix, id, new_prefix, new_id, bucket_name):
 
 def _read_chunks(bucket, key):
     """
-    flask_fs checks that the object exists before reading it, and the S3
-    and Swift backends answer False to any error, a 503 included: every
-    failure would reach the caller as FileNotFound. Read straight from
-    the backend so that only a genuine 404 becomes one.
+    flask_fs makes sure that the object exists before it reads it. The
+    S3 and Swift backends return False for all errors, 503 included, so
+    each failure gets to the caller as FileNotFound. Read directly from
+    the backend, so that only a real 404 becomes FileNotFound.
     """
     backend = bucket.backend
     try:
@@ -553,12 +610,16 @@ def _read_chunks(bucket, key):
 
 def make_read_generator(bucket, key, bucket_name=None):
     """
-    Create a generator that yields chunks from the storage bucket.
-    This function ensures proper cleanup of the underlying stream to avoid
-    reentrant call errors when the stream is accessed concurrently.
+    Create a generator that yields the chunks of an object of the storage
+    bucket. The generator closes the source stream correctly, to prevent
+    reentrant call errors when two callers use the stream at the same
+    time.
 
-    When ``bucket_name`` is provided and Prometheus is enabled, the generator
-    records a ``download`` operation with cumulative byte count.
+    If ``bucket_name`` is given and Prometheus is enabled, the generator
+    records a ``download`` operation with the total byte count.
+
+    If the object is missing, raise ConfirmedFileNotFound: at the call,
+    or at the first chunk with the local backend.
     """
     return _measured_read(_read_chunks(bucket, key), key, bucket_name)
 
@@ -591,9 +652,9 @@ def _measured_read(read_stream, key, bucket_name=None):
 
 def can_stream_movie_ranges():
     """
-    Tell whether a movie can be served straight from the object storage by
-    byte range. Encrypted Swift objects cannot: the cipher stream has to be
-    read from its start.
+    Return True if the object storage can serve a movie directly by byte
+    range. Encrypted objects (S3 or Swift) cannot: a reader must read the
+    cipher stream from its start.
     """
     return (
         config.FS_BACKEND in ("s3", "swift")
@@ -603,12 +664,13 @@ def can_stream_movie_ranges():
 
 def _read_swift_range(backend, key, range_header):
     """
-    SwiftBackend.read_chunks does not take a Range header: borrow a
-    connection from the backend's pool the same way it does, and hand it
-    back once the stream is closed or dropped. A swiftclient.Connection
-    is not thread-safe, the pool is what keeps the request thread and the
-    cache fill thread apart. Private flask_fs members: moving the Range
-    support into read_chunks would drop them.
+    SwiftBackend.read_chunks does not accept a Range header. Thus borrow
+    a connection from the pool of the backend, as read_chunks does, and
+    give it back when the stream is closed or dropped. A
+    swiftclient.Connection is not thread-safe: the pool keeps the request
+    thread and the cache fill thread apart. This function uses private
+    flask_fs members. If read_chunks gets the Range support, these
+    members are not necessary.
     """
     from flask_fs.backends.swift import _PoolReleasingStream
 
@@ -630,10 +692,12 @@ def _read_swift_range(backend, key, range_header):
 
 def read_movie_range(prefix, id, range_header=None):
     """
-    Stream a movie from the object storage without caching it locally,
-    the given ``Range`` header value (``bytes=start-end``) applied by the
-    storage itself. Return ``(content_length, content_range, generator)``:
-    ``content_range`` is None when no range was asked.
+    Stream a movie from the object storage, with no local cache. The
+    storage applies the given ``Range`` header value (``bytes=start-end``).
+    Return ``(content_length, content_range, generator)``. If no range was
+    asked, ``content_range`` is None. If the movie is missing, raise
+    ConfirmedFileNotFound. If the storage refuses the range, raise
+    RequestedRangeNotSatisfiable.
     """
     key = make_key(prefix, id)
     backend = movies.backend
@@ -680,17 +744,9 @@ def add_picture(prefix, id, path):
     return _upload(pictures, prefix, id, path, "pictures")
 
 
-def get_picture(prefix, id):
-    return _read(pictures, make_key(prefix, id), "pictures")
-
-
 def open_picture(prefix, id):
     key = make_key(prefix, id)
     return make_read_generator(pictures, key, bucket_name="pictures")
-
-
-def read_picture(prefix, id):
-    return _read(pictures, make_key(prefix, id), "pictures")
 
 
 def exists_picture(prefix, id):
@@ -718,17 +774,9 @@ def add_movie(prefix, id, path):
     return _upload(movies, prefix, id, path, "movies")
 
 
-def get_movie(prefix, id):
-    return _read(movies, make_key(prefix, id), "movies")
-
-
 def open_movie(prefix, id):
     key = make_key(prefix, id)
     return make_read_generator(movies, key, bucket_name="movies")
-
-
-def read_movie(prefix, id):
-    return _read(movies, make_key(prefix, id), "movies")
 
 
 def exists_movie(prefix, id):
@@ -756,17 +804,9 @@ def add_file(prefix, id, path):
     return _upload(files, prefix, id, path, "files")
 
 
-def get_file(prefix, id):
-    return _read(files, make_key(prefix, id), "files")
-
-
 def open_file(prefix, id):
     key = make_key(prefix, id)
     return make_read_generator(files, key, bucket_name="files")
-
-
-def read_file(prefix, id):
-    return _read(files, make_key(prefix, id), "files")
 
 
 def exists_file(prefix, id):

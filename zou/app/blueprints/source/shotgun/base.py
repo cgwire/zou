@@ -194,13 +194,15 @@ class ImportRemoveShotgunBaseResource(MethodView):
                 self.delete_func(instance)
             else:
                 instance.delete()
-        except (
-            IntegrityError,
-            ModelWithRelationsDeletionException,
-        ) as exception:
+        except IntegrityError as exception:
             current_app.logger.error(str(exception))
             current_app.logger.error(
                 f"An error occured while deleting model {sg_id}."
+            )
+            is_success = False
+        except ModelWithRelationsDeletionException:
+            current_app.logger.warning(
+                f"Model {sg_id} is kept: it has related data."
             )
             is_success = False
         return is_success

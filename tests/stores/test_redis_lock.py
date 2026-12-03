@@ -36,3 +36,26 @@ class RedisLockTestCase(ApiDBTestCase):
             with self.assertLogs(redis_lock.logger, level="WARNING"):
                 with redis_lock.with_lock("test-lock") as acquired:
                     self.assertTrue(acquired)
+
+    def test_a_failed_release_does_not_fail_the_finished_work(self):
+        """
+        A lock that expired during the work, or a slow Redis at release,
+        does not make the finished work fail.
+        """
+        for error in [
+            redis.exceptions.LockError("expired"),
+            redis.TimeoutError("slow"),
+        ]:
+            with self.subTest(error=repr(error)):
+                lock = mock.Mock()
+                lock.acquire.return_value = True
+                lock.release.side_effect = error
+                client = mock.Mock()
+                client.lock.return_value = lock
+                done = []
+                with mock.patch.object(
+                    redis_lock, "get_redis_client", return_value=client
+                ):
+                    with redis_lock.with_lock("test-lock") as acquired:
+                        done.append(acquired)
+                self.assertEqual(done, [True])

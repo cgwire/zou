@@ -68,8 +68,8 @@ class ProjectsResource(BaseModelsResource):
 
     def check_creation_integrity(self, data):
         """
-        Make sure that the project has a valid production_style, resolution
-        and movie bitrates. A null production_style becomes 2d3d.
+        Make sure that the project has a valid production_style, resolution,
+        fps and movie bitrates. A null production_style becomes 2d3d.
         """
         if "production_style" in data:
             if data["production_style"] is None:
@@ -80,6 +80,7 @@ class ProjectsResource(BaseModelsResource):
                 raise WrongParameterException("Invalid production_style")
         if "resolution" in data:
             projects_service.validate_resolution(data["resolution"])
+        projects_service.validate_fps(data.get("fps"))
         projects_service.validate_movie_bitrates(data)
         return True
 
@@ -207,6 +208,7 @@ class ProjectResource(BaseModelResource, ArgsMixin):
     def pre_update(self, project_dict, data):
         if "resolution" in data:
             projects_service.validate_resolution(data["resolution"])
+        projects_service.validate_fps(data.get("fps"))
         projects_service.validate_movie_bitrates(data, current=project_dict)
 
         if "preview_background_files" in data:

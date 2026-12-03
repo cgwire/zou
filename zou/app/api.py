@@ -5,8 +5,8 @@ from zou.app import config
 from zou.app.utils import events
 from zou.app.utils.plugins import load_plugins
 
-# Blueprint packages of zou.app.blueprints to register, in registration
-# order. Each package exposes a `blueprint` object.
+# The blueprint packages of zou.app.blueprints to register, in the order
+# of registration. Each package has a `blueprint` object.
 BLUEPRINT_MODULES = [
     "auth",
     "assets",
@@ -39,8 +39,9 @@ BLUEPRINT_MODULES = [
 
 def configure(app, with_plugins=True):
     """
-    Turn Flask app into a REST API. It configures routes, auth and events
-    system.
+    Make the Flask app a REST API: register the routes, the event
+    handlers and, if with_plugins is True, the plugins. The caller
+    configures the auth (see zou.app.load_api).
     """
     app.url_map.strict_slashes = False
     configure_api_routes(app)
@@ -52,8 +53,9 @@ def configure(app, with_plugins=True):
 
 def configure_api_routes(app):
     """
-    Register blueprints (modules). Each blueprint describe routes and
-    associated resources (controllers).
+    Register the blueprints listed in BLUEPRINT_MODULES. If ADMIN_TOKEN
+    is set, also register the admin blueprint. Each blueprint describes
+    routes and their resources (controllers).
     """
     for module_name in BLUEPRINT_MODULES:
         module = importlib.import_module(f"zou.app.blueprints.{module_name}")
@@ -69,16 +71,19 @@ def configure_api_routes(app):
 
 def register_event_handlers(app):
     """
-    Load code from event handlers folder. Then it registers in the event manager
-    each event handler listed in the __init_.py.
+    Add the event handlers folder to sys.path and import its
+    `event_handlers` package, if it exists. Then register in the event
+    manager each event handler listed in its `event_map`.
     """
-    sys.path.insert(0, app.config["EVENT_HANDLERS_FOLDER"])
+    event_handlers_folder = app.config["EVENT_HANDLERS_FOLDER"]
+    if event_handlers_folder not in sys.path:
+        sys.path.insert(0, event_handlers_folder)
     try:
         import event_handlers
     except ModuleNotFoundError as exception:
-        # Handlers are optional: having no event handlers folder is fine,
-        # but a broken import inside the handlers themselves is not and
-        # must not be swallowed.
+        # The handlers are optional: a missing event handlers folder is
+        # not an error. But if an import inside the handlers fails, do not
+        # hide this error.
         if exception.name != "event_handlers":
             raise
         return app

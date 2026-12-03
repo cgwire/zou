@@ -12,6 +12,7 @@ from click.testing import CliRunner
 os.environ.setdefault("ADMIN_TOKEN", "test-admin-token")
 
 import zou.cli  # noqa: E402
+from zou.app import config  # noqa: E402
 
 if "get-current-config" not in zou.cli.cli.commands:
     importlib.reload(zou.cli)
@@ -95,7 +96,7 @@ class GetCurrentConfigCommandTestCase(unittest.TestCase):
         result = self.runner.invoke(cli, ["get-current-config"], color=True)
         self.assertNotEqual(result.exit_code, 0)
         self.assertIn("✗", result.output)
-        self.assertIn("out of sync", result.output)
+        self.assertIn("are different", result.output)
 
     @patch.dict(os.environ, CLI_ENV, clear=False)
     @patch("requests.get")
@@ -126,7 +127,7 @@ class GetCurrentConfigCommandTestCase(unittest.TestCase):
 
         result = self.runner.invoke(cli, ["get-current-config"])
         self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("Cannot connect", result.output)
+        self.assertIn("cannot connect", result.output)
 
     @patch.dict(os.environ, CLI_ENV, clear=False)
     @patch("requests.get")
@@ -135,7 +136,7 @@ class GetCurrentConfigCommandTestCase(unittest.TestCase):
 
         result = self.runner.invoke(cli, ["get-current-config"])
         self.assertNotEqual(result.exit_code, 0)
-        self.assertIn("Error 403", result.output)
+        self.assertIn("status 403", result.output)
 
     @patch.dict(os.environ, CLI_ENV, clear=False)
     @patch("requests.get")
@@ -152,3 +153,19 @@ class GetCurrentConfigCommandTestCase(unittest.TestCase):
             headers={"Authorization": f"Bearer {TEST_TOKEN}"},
             timeout=30,
         )
+
+    @patch.dict(os.environ, CLI_ENV, clear=False)
+    @patch("requests.get")
+    def test_unset_env_var_falls_back_to_config_default(self, mock_get):
+        """
+        Without USER_LIMIT in the CLI environment, the API pushed the config
+        default to Redis: both are in sync.
+        """
+        del os.environ["USER_LIMIT"]
+        data = copy.deepcopy(API_RESPONSE_SYNCED)
+        data["user_limit"]["redis"] = str(config.USER_LIMIT)
+        mock_get.return_value = _mock_response(data)
+
+        result = self.runner.invoke(cli, ["get-current-config"], color=True)
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertNotIn("✗", result.output)

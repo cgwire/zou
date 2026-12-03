@@ -181,10 +181,13 @@ class TasksResource(BaseModelsResource, ArgsMixin):
             return {"message": str(exception)}, 400
 
         except (IntegrityError, StatementError) as exception:
-            current_app.logger.error(str(exception), exc_info=1)
             message = build_db_error_message(exception)
             if message == UNIQUE_VIOLATION_MESSAGE:
+                # A task created twice is a refusal the client causes.
+                current_app.logger.warning(str(exception), exc_info=1)
                 message = "Task already exists."
+            else:
+                current_app.logger.error(str(exception), exc_info=1)
             return {"message": message}, 400
 
 
@@ -283,6 +286,14 @@ class TaskResource(BaseModelResource, ArgsMixin):
             self.post_delete(instance_dict)
 
         except IntegrityError as exception:
+            # Without force, the foreign keys of the related rows refuse the
+            # deletion, as intended. With force, these rows go first, so a
+            # refusal means a link that remove_task misses.
+            if not force:
+                current_app.logger.warning(str(exception), exc_info=1)
+                return {
+                    "message": deletion_service.TASK_WITH_RELATIONS_MESSAGE
+                }, 400
             current_app.logger.error(str(exception), exc_info=1)
             return {"message": build_db_error_message(exception)}, 400
 

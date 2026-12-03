@@ -317,7 +317,7 @@ def is_scheduler_running(job):
     try:
         queue = Queue(job.origin, connection=job.connection)
         return queue.scheduler_pid is not None
-    except redis.RedisError:
+    except (redis.RedisError, ValueError):
         return False
 
 
@@ -1317,7 +1317,8 @@ def extract_frame_from_preview_file(preview_file, frame_number):
     Extract one frame of a movie preview as a picture and return its path.
     Return None for an imported preview without binary. If the preview is
     not a movie or no stored version is found, raise
-    PreviewFileNotFoundException.
+    PreviewFileNotFoundException. If the frame is past the end of the
+    movie, raise WrongParameterException.
     """
     if (preview_file.get("data") or {}).get("imported_only"):
         # Imported through sync-push: only the metadata is here. The binary
@@ -1333,11 +1334,12 @@ def extract_frame_from_preview_file(preview_file, frame_number):
     fps = get_preview_file_fps(
         project, get_entity_from_preview_file(preview_file["id"])
     )
-    extracted_frame_path = movie.extract_frame_from_movie(
-        preview_file_path, frame_number, fps
-    )
-
-    return extracted_frame_path
+    try:
+        return movie.extract_frame_from_movie(
+            preview_file_path, frame_number, fps
+        )
+    except ValueError as error:
+        raise WrongParameterException(str(error))
 
 
 def dispatch_frame_extraction(preview_file, frame_number, no_job=False):

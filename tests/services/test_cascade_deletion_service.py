@@ -89,15 +89,6 @@ class AssetRemovalTestCase(AssetsTestCase):
         cascade_deletion_service.remove_asset(self.asset.id)
         self.assertIsNone(Entity.get(child.id).parent_id)
 
-    def test_cancel_asset(self):
-        asset_id = str(self.asset.id)
-        # Read it once so the serialization is memoized: canceling writes
-        # the same column as the canceling branch of remove_asset and drops
-        # the same cache.
-        assets_service.get_asset(asset_id)
-        cascade_deletion_service.cancel_asset(asset_id)
-        self.assertTrue(assets_service.get_asset(asset_id)["canceled"])
-
 
 class ConceptRemovalTestCase(ApiDBTestCase):
     def setUp(self):

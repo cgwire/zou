@@ -7,6 +7,7 @@ from tests.services.cases import DeletionTestCase, FilesTestCase
 from zou.app import db
 from zou.app.exceptions import (
     CommentNotFoundException,
+    ModelWithRelationsDeletionException,
     PreviewBackgroundFileNotFoundException,
     PreviewFileNotFoundException,
 )
@@ -132,6 +133,21 @@ class RemoveTaskTestCase(DeletionTestCase):
 
         self.assertEqual(result["id"], task_id)
         self.assertIsNone(Task.get(task_id))
+
+    def test_remove_task_keeps_a_task_with_comments(self):
+        """
+        A comment points to its task without a foreign key. This one has no
+        news and no notification, as on a concept: the database alone lets
+        the task go and keeps the comment.
+        """
+        comment_id = self.generate_fixture_comment()["id"]
+        task_id = str(self.task.id)
+
+        with self.assertRaises(ModelWithRelationsDeletionException):
+            deletion_service.remove_task(task_id)
+
+        self.assertIsNotNone(Task.get(task_id))
+        self.assertIsNotNone(Comment.get(comment_id))
 
     def test_remove_task_force(self):
         # A comment and a time spent are what a plain removal refuses on.

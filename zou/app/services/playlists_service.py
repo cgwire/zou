@@ -3,24 +3,24 @@ from operator import itemgetter
 
 from sqlalchemy import null, or_
 from sqlalchemy.exc import StatementError
-from sqlalchemy.orm import defer, joinedload
+from sqlalchemy.orm import aliased, defer, joinedload
 
 from zou.app.exceptions import (
     PlaylistLockTimeoutException,
     PlaylistNotFoundException,
+    TaskNotFoundException,
 )
+from zou.app.models.entity import Entity
+from zou.app.models.entity_type import EntityType
 from zou.app.models.playlist import Playlist
 from zou.app.models.preview_file import PreviewFile
 from zou.app.models.task import Task
 from zou.app.models.task_type import TaskType
 from zou.app.services import (
-    assets_service,
     base_service,
-    edits_service,
     entities_service,
     entity_types_service,
     projects_service,
-    shots_service,
     tasks_service,
 )
 from zou.app.stores.redis_lock import with_playlist_lock
@@ -405,14 +405,32 @@ def get_entity_previews_by_task_type(entity_id, with_annotations=True):
     annotations, the heaviest part of them. The web client loads the
     annotations of the preview it shows.
     """
+    return get_entities_previews_by_task_type(
+        [entity_id], with_annotations=with_annotations
+    ).get(str(entity_id), {})
+
+
+def get_entities_previews_by_task_type(entity_ids, with_annotations=True):
+    """
+    Return the preview files of the given entities in one query, as a dict
+    with entity IDs as keys. Each value has the shape that
+    get_entity_previews_by_task_type returns. An entity with no preview is
+    not in the dict.
+    """
+    if len(entity_ids) == 0:
+        return {}
     previews = {}
+    task_entity_ids = {}
     # A NULL in their place leaves the annotations in the database.
     annotations_column = (
         PreviewFile.annotations if with_annotations else null()
     )
     query = (
-        Task.query.filter_by(entity_id=entity_id)
-        .add_columns(
+        Task.query.filter(Task.entity_id.in_(entity_ids))
+        .with_entities(
+            Task.id,
+            Task.entity_id,
+            Task.task_type_id,
             PreviewFile.id,
             PreviewFile.revision,
             PreviewFile.position,
@@ -437,7 +455,9 @@ def get_entity_previews_by_task_type(entity_id, with_annotations=True):
 
     task_previews = {}
     for (
-        task,
+        task_id,
+        task_entity_id,
+        task_type_id,
         preview_file_id,
         preview_file_revision,
         preview_file_position,
@@ -452,9 +472,10 @@ def get_entity_previews_by_task_type(entity_id, with_annotations=True):
         preview_file_task_id,
         preview_file_data,
     ) in query.all():
-        task_id = str(task.id)
+        task_id = str(task_id)
         if task_id not in task_previews:
             task_previews[task_id] = []
+            task_entity_ids[task_id] = str(task_entity_id)
         data = preview_file_data or {}
         task_previews[task_id].append(
             fields.serialize_dict(
@@ -475,7 +496,7 @@ def get_entity_previews_by_task_type(entity_id, with_annotations=True):
                     ),
                     "created_at": preview_file_created_at,
                     "task_id": task_id,
-                    "task_type_id": str(task.task_type_id),
+                    "task_type_id": str(task_type_id),
                     "original_width": data.get("original_width"),
                     "original_height": data.get("original_height"),
                     "original_duration": data.get("original_duration"),
@@ -490,7 +511,8 @@ def get_entity_previews_by_task_type(entity_id, with_annotations=True):
 
         if len(preview_files) > 0:
             preview_files = mix_preview_file_revisions(preview_files)
-            previews[task_type_id] = [
+            entity_previews = previews.setdefault(task_entity_ids[task_id], {})
+            entity_previews[task_type_id] = [
                 {
                     "id": preview_file["id"],
                     "revision": preview_file["revision"],
@@ -772,21 +794,14 @@ def generate_temp_playlist(task_ids, sort=True, annotated_task_ids=()):
     if len(task_ids) == 0:
         return []
 
-    task_id = task_ids[0]
-    task = tasks_service.get_task(task_id)
+    task = tasks_service.get_task(task_ids[0])
     for_entity = entities_service.get_for_entity_from_task(task)
     task_type_links = projects_service.get_task_type_links(
         task["project_id"], for_entity
     )
-    entities = []
-
-    for task_id in task_ids:
-        entity = generate_playlisted_entity_from_task(
-            task_id,
-            task_type_links,
-            with_annotations=task_id in annotated_task_ids,
-        )
-        entities.append(entity)
+    entities = generate_playlisted_entities_from_tasks(
+        task_ids, task_type_links, annotated_task_ids
+    )
     if not sort:
         return entities
     # Each entry has the full key set (empty if it does not apply).
@@ -824,27 +839,107 @@ def generate_playlisted_entity_from_task(
     not save anything. The entry comes without annotations, unless
     with_annotations is True.
     """
-    task = tasks_service.get_task(task_id)
-    entity = entities_service.get_entity(task["entity_id"])
-    if entity_types_service.is_shot(entity):
-        playlisted_entity = get_base_shot_for_playlist(entity, task_id)
-    elif entity_types_service.is_sequence(entity):
-        playlisted_entity = get_base_sequence_for_playlist(entity, task_id)
-    elif entity_types_service.is_episode(entity):
-        playlisted_entity = get_base_episode_for_playlist(entity, task_id)
-    elif entity_types_service.is_edit(entity):
-        playlisted_entity = get_base_edit_for_playlist(entity, task_id)
-    else:
-        playlisted_entity = get_base_asset_for_playlist(entity, task_id)
+    return generate_playlisted_entities_from_tasks(
+        [task_id], task_type_links, [task_id] if with_annotations else ()
+    )[0]
 
-    task_type_id = task["task_type_id"]
-    # Like a saved playlist, the entry carries no annotation by default: the
-    # web client loads those of the preview it shows. With them, the answer
-    # for a large selection can get too long for a browser to read.
-    preview_files = get_entity_previews_by_task_type(
-        entity["id"], with_annotations=with_annotations
+
+def generate_playlisted_entities_from_tasks(
+    task_ids, task_type_links, annotated_task_ids=()
+):
+    """
+    Make the playlist entries of the given tasks, in their order. It does not
+    save anything. The entries come without annotations, except those of the
+    tasks in annotated_task_ids.
+
+    The tasks, their entities, the parents and the previews load in a few
+    queries for the whole list: with one lookup per task, a large selection
+    sent thousands of queries and cache reads.
+    """
+    annotated_task_ids = {str(task_id) for task_id in annotated_task_ids}
+    Parent = aliased(Entity)
+    rows = {
+        str(row.task_id): row
+        for row in Task.query.filter(Task.id.in_(task_ids))
+        .join(Entity, Entity.id == Task.entity_id)
+        .join(EntityType, EntityType.id == Entity.entity_type_id)
+        .outerjoin(Parent, Parent.id == Entity.parent_id)
+        .with_entities(
+            Task.id.label("task_id"),
+            Task.task_type_id,
+            Entity.id.label("entity_id"),
+            Entity.name.label("entity_name"),
+            Entity.entity_type_id,
+            EntityType.name.label("entity_type_name"),
+            Parent.id.label("parent_id"),
+            Parent.name.label("parent_name"),
+        )
+    }
+    previews = {
+        with_annotations: get_entities_previews_by_task_type(
+            {
+                str(row.entity_id)
+                for task_id, row in rows.items()
+                if (task_id in annotated_task_ids) == with_annotations
+            },
+            with_annotations=with_annotations,
+        )
+        for with_annotations in (False, True)
+    }
+    shot_type_id = entity_types_service.get_shot_type()["id"]
+    episode_type_id = entity_types_service.get_episode_type()["id"]
+    episode_child_type_ids = (
+        entity_types_service.get_sequence_type()["id"],
+        entity_types_service.get_edit_type()["id"],
     )
 
+    entries = []
+    for task_id in map(str, task_ids):
+        row = rows.get(task_id)
+        if row is None:
+            raise TaskNotFoundException()
+        entity_type_id = str(row.entity_type_id)
+        parent_id = str(row.parent_id) if row.parent_id else ""
+        parent_name = row.parent_name or ""
+        if entity_type_id == shot_type_id:
+            extra = {"sequence_id": parent_id, "sequence_name": parent_name}
+        elif entity_type_id in episode_child_type_ids:
+            extra = {"episode_id": parent_id, "episode_name": parent_name}
+        elif entity_type_id == episode_type_id:
+            parent_name = ""
+            extra = {}
+        else:
+            parent_name = row.entity_type_name
+            extra = {
+                "asset_type_id": entity_type_id,
+                "asset_type_name": row.entity_type_name,
+            }
+        entry = _build_playlisted_entity(
+            {"id": str(row.entity_id), "name": row.entity_name},
+            task_id,
+            parent_name=parent_name,
+            **extra,
+        )
+        with_annotations = task_id in annotated_task_ids
+        _set_playlisted_entity_preview(
+            entry,
+            previews[with_annotations].get(str(row.entity_id), {}),
+            str(row.task_type_id),
+            task_type_links,
+            with_annotations,
+        )
+        entries.append(entry)
+    return entries
+
+
+def _set_playlisted_entity_preview(
+    entry, preview_files, task_type_id, task_type_links, with_annotations
+):
+    """
+    Add to the playlist entry the preview files of its entity, and the
+    fields of the preview it shows: the last preview of the task type of the
+    task, else of the first task type of the project that has one.
+    """
     preview_file = None
     if task_type_id in preview_files and len(preview_files[task_type_id]) > 0:
         preview_file = preview_files[task_type_id][0]
@@ -860,7 +955,7 @@ def generate_playlisted_entity_from_task(
             preview_file = preview_files[task_type_id][0]
 
     if preview_file is not None:
-        playlisted_entity.update(
+        entry.update(
             {
                 "preview_file_id": preview_file["id"],
                 "preview_file_original_name": preview_file["original_name"],
@@ -874,11 +969,10 @@ def generate_playlisted_entity_from_task(
             }
         )
         if with_annotations:
-            playlisted_entity["preview_file_annotations"] = (
+            entry["preview_file_annotations"] = (
                 preview_file["annotations"] or []
             )
-    playlisted_entity["preview_files"] = preview_files
-    return playlisted_entity
+    entry["preview_files"] = preview_files
 
 
 def _build_playlisted_entity(entity, task_id, parent_name="", **extra):
@@ -903,90 +997,3 @@ def _build_playlisted_entity(entity, task_id, parent_name="", **extra):
     }
     entry.update(extra)
     return entry
-
-
-def get_base_episode_for_playlist(entity, task_id):
-    """
-    Build the playlist entry of an episode. An episode has no parent to
-    show.
-    """
-    episode = shots_service.get_episode(entity["id"])
-    return _build_playlisted_entity(episode, task_id)
-
-
-def get_base_sequence_for_playlist(entity, task_id):
-    """
-    Build the playlist entry of a sequence, with its episode as the parent.
-    """
-    sequence = shots_service.get_sequence(entity["id"])
-    episode = None
-    try:
-        episode = shots_service.get_episode(sequence["parent_id"])
-    except Exception as e:
-        logger.debug(
-            "No episode for sequence parent_id=%s: %s",
-            sequence.get("parent_id"),
-            e,
-        )
-    if episode is None:
-        return _build_playlisted_entity(sequence, task_id)
-    return _build_playlisted_entity(
-        sequence,
-        task_id,
-        parent_name=episode["name"],
-        episode_id=episode["id"],
-        episode_name=episode["name"],
-    )
-
-
-def get_base_shot_for_playlist(entity, task_id):
-    """
-    Build the playlist entry of a shot, with its sequence as the parent.
-    """
-    shot = shots_service.get_shot(entity["id"])
-    sequence = shots_service.get_sequence(shot["parent_id"])
-    return _build_playlisted_entity(
-        shot,
-        task_id,
-        parent_name=sequence["name"],
-        sequence_id=sequence["id"],
-        sequence_name=sequence["name"],
-    )
-
-
-def get_base_edit_for_playlist(entity, task_id):
-    """
-    Build the playlist entry of an edit, with its episode as the parent.
-    """
-    edit = edits_service.get_edit(entity["id"])
-    episode = None
-    try:
-        episode = shots_service.get_episode(edit["parent_id"])
-    except Exception as e:
-        logger.debug(
-            f"No episode for edit parent_id={edit.get('parent_id')}: {e}"
-        )
-    if episode is None:
-        return _build_playlisted_entity(edit, task_id)
-    return _build_playlisted_entity(
-        edit,
-        task_id,
-        parent_name=episode["name"],
-        episode_id=episode["id"],
-        episode_name=episode["name"],
-    )
-
-
-def get_base_asset_for_playlist(entity, task_id):
-    """
-    Build the playlist entry of an asset, with its type as the parent.
-    """
-    asset = assets_service.get_asset(entity["id"])
-    asset_type = entity_types_service.get_asset_type(asset["entity_type_id"])
-    return _build_playlisted_entity(
-        asset,
-        task_id,
-        parent_name=asset_type["name"],
-        asset_type_id=asset_type["id"],
-        asset_type_name=asset_type["name"],
-    )

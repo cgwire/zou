@@ -3,15 +3,15 @@
 import warnings
 
 warnings.filterwarnings("ignore")
-import logging
 import os
-import sys
 
 import click
 
 from zou.app.services import (
     organisation_service,
 )
+from zou.app.utils import cli_output as output
+from zou.app.utils.cli_output import fail
 
 
 def _get_app():
@@ -36,32 +36,36 @@ def _get_db_uri():
     ).render_as_string(hide_password=False)
 
 
+def _get_sync_credentials():
+    return os.getenv("SYNC_LOGIN"), os.getenv("SYNC_PASSWORD")
+
+
 def _get_alembic_config():
     """
-    Build an Alembic config that talks directly to the DB.
+    Build an Alembic config that connects directly to the database.
 
-    Bypasses Flask/Flask-SQLAlchemy/Flask-Migrate entirely — only needs
-    Alembic + the DB driver.  env.py detects the absence of a Flask app
-    context and reads the URL from the Alembic config instead.
-
+    This config does not use Flask, Flask-SQLAlchemy or Flask-Migrate. It
+    needs only Alembic and the database driver. If env.py finds no Flask
+    app context, it reads the URL from the Alembic config.
     """
     from alembic.config import Config
 
     cfg = Config(os.path.join(_get_migrations_path(), "alembic.ini"))
     cfg.set_main_option("script_location", _get_migrations_path())
-    # Escape % for configparser, which Alembic uses internally and would
-    # otherwise treat percent-encoded characters in the URI (e.g. a "=" in
-    # the DB password rendered as "%3D") as interpolation tokens.
+    # Alembic uses configparser, which reads the percent-encoded characters
+    # of the URI as interpolation tokens. For example, a "=" in the database
+    # password becomes "%3D". Thus, escape each %.
     cfg.set_main_option("sqlalchemy.url", _get_db_uri().replace("%", "%%"))
     return cfg
 
 
 def _get_alembic_config_legacy():
     """
-    Alembic config that includes both current and legacy migrations.
+    Build an Alembic config that includes the current and the legacy
+    migrations.
 
-    Used as fallback when an instance is on a pre-squash revision.
-
+    If an instance is on a pre-squash revision, use this config as a
+    fallback.
     """
     from alembic.config import Config
 
@@ -82,30 +86,35 @@ def _get_migrations_path():
     return os.path.join(os.path.dirname(root_path), "migrations")
 
 
-@click.group()
+@click.group(cls=output.Group)
 def cli():
-    # The services report their progress through logging; without a
-    # handler nothing below WARNING would reach the terminal.
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    """
+    Zou command line. Messages go to stderr and data goes to stdout. Exit
+    codes: 0 for success, 1 for a failure, 2 for incorrect arguments. Set
+    LOGLEVEL=DEBUG to show more logs and the traceback of an error.
+    """
+    # The services report their progress with logging. Without a handler,
+    # no message below WARNING gets to the terminal.
+    output.configure_logging()
 
 
 @cli.command()
 def version():
     """
-    Return current installation version.
+    Return the version of the current installation.
     """
     from zou import __version__
 
-    print(f"Zou version: {__version__}")
+    click.echo(f"Zou version: {__version__}")
 
 
 @cli.command()
 @click.argument("shell", type=click.Choice(["bash", "zsh", "fish"]))
 def shell_completion(shell):
     """
-    Print shell completion script.
+    Print the shell completion script.
 
-    To enable autocompletion, add the output to your shell config:
+    To enable the autocompletion, add the output to your shell config:
 
     \b
       zou shell-completion bash >> ~/.bashrc
@@ -121,30 +130,32 @@ def shell_completion(shell):
 
 @cli.command()
 def init_db():
-    "Create database table (database must be created through PG client)."
+    """
+    Create the database tables. Create the database with a PostgreSQL
+    client first.
+    """
     from alembic import command
 
-    print("Creating database and tables...")
+    output.info("Zou creates the database tables...")
     command.upgrade(_get_alembic_config(), "head")
-    print("Database and tables created.")
+    output.success("The database tables are created.")
 
 
 @cli.command()
 def is_db_ready():
     """
-    Return a message telling whether the database is initialized or not.
+    Tell whether the database is initialized. Exit with code 1 when it is
+    not.
     """
     from zou.app.utils import dbhelpers
 
     with _get_app().app_context():
-        is_init = dbhelpers.is_init()
-        if is_init:
-            print("Database is initialized.")
-        else:
-            print(
-                "Database is not initialized. "
-                "Run 'zou init-db' and 'zou init-data'."
+        if not dbhelpers.is_init():
+            fail(
+                "The database is not initialized. "
+                "Run 'zou init-db', then 'zou init-data'."
             )
+        output.success("The database is initialized.")
 
 
 @cli.command()
@@ -166,8 +177,9 @@ def migrate_db(message):
 @click.option("--revision", default="-1")
 def downgrade_db(revision):
     """
-    Downgrade db to previous revision of the database schema
-    (for development only). For revision you can use an hash or a relative migration identifier.
+    Downgrade the database schema to the previous revision
+    (for development only). For --revision, use a hash or a relative
+    migration identifier.
     """
     from alembic import command
 
@@ -176,16 +188,18 @@ def downgrade_db(revision):
 
 @cli.command()
 def clear_db():
-    "Drop all tables from database"
+    """
+    Drop all the tables from the database.
+    """
 
     import flask_migrate
 
     from zou.app.utils import dbhelpers
 
     with _get_app().app_context():
-        print("Deleting database and tables...")
+        output.info("Zou deletes the database tables...")
         dbhelpers.drop_all()
-        print("Database and tables deleted.")
+        output.success("The database tables are deleted.")
         flask_migrate.stamp(directory=_get_migrations_path(), revision="base")
 
 
@@ -198,32 +212,34 @@ def reset_db():
 
     migrations_path = _get_migrations_path()
     with _get_app().app_context():
-        print("Deleting database and tables...")
+        output.info("Zou deletes the database tables...")
         dbhelpers.drop_all()
-        print("Database and tables deleted.")
+        output.success("The database tables are deleted.")
         flask_migrate.stamp(directory=migrations_path, revision="base")
         flask_migrate.upgrade(directory=migrations_path)
-        print("Database and tables created.")
+        output.success("The database tables are created.")
 
 
 @cli.command()
 @click.option("--no-telemetry", is_flag=True, default=False)
 def upgrade_db(no_telemetry=False):
     """
-    Upgrade database schema. Send anonymized statistics to our telemetry
-    services (user and preview amounts). It allows us to size the Kitsu
-    community.
-    """
-    import traceback
+    Upgrade the database schema.
 
+    If the schema revision changes on a self-hosted instance
+    (IS_SELF_HOSTED) and --no-telemetry is not set, send usage statistics
+    to our telemetry service. The statistics are the organisation ID and
+    name, the active user, preview and comment counts, and the Zou and
+    Python versions. They help us to know the size of the Kitsu community.
+    """
     from alembic import command
     from alembic.script import ScriptDirectory
     from sqlalchemy import create_engine, pool, text
 
     cfg = _get_alembic_config()
 
-    # Detect if the instance is on a pre-squash revision and needs
-    # the legacy migrations to catch up first.
+    # If the instance is on a pre-squash revision, the legacy migrations
+    # must run first.
     db_uri = cfg.get_main_option("sqlalchemy.url")
     engine = create_engine(db_uri, poolclass=pool.NullPool)
     with engine.connect() as conn:
@@ -242,13 +258,14 @@ def upgrade_db(no_telemetry=False):
     if current_rev is not None:
         known = {r.revision for r in script.walk_revisions()}
         if current_rev not in known:
-            print(
-                f"Revision {current_rev} not in current migrations, "
-                "using legacy migrations to catch up..."
+            output.info(
+                f"Revision {current_rev} is not in the current migrations. "
+                "Zou applies the legacy migrations first..."
             )
             command.upgrade(_get_alembic_config_legacy(), "a1b2c3d4e5f6")
 
     command.upgrade(cfg, "head")
+    output.success("The database schema is up to date.")
 
     is_self_hosted = os.getenv("IS_SELF_HOSTED", "true").lower() in (
         "y",
@@ -258,28 +275,32 @@ def upgrade_db(no_telemetry=False):
         "on",
         "1",
     )
-    # Deployments run upgrade-db on every boot (Docker entrypoint, k8s init
-    # container, systemd unit), so sending on every invocation turned each
-    # restart into a telemetry POST. Only an actual schema move is a new
-    # install or a version upgrade worth counting.
+    # Deployments run upgrade-db at each boot (Docker entrypoint, k8s init
+    # container, systemd unit). If each run sent telemetry, each restart
+    # would send a telemetry POST. Only a schema change is a new install or
+    # a version upgrade, thus only a schema change sends telemetry.
     if not no_telemetry and is_self_hosted and current_rev != head_rev:
         with _get_app().app_context():
             from zou.app.commands import telemetry_service
 
             try:
                 telemetry_service.send_main_infos()
-            except Exception:
-                traceback.print_exc()
+            except Exception as exception:
+                # The schema is upgraded: the telemetry must not fail the
+                # deployment.
+                output.warning(
+                    "Zou did not send the telemetry: "
+                    f"{output.describe_exception(exception)}"
+                )
 
 
 @cli.command()
-@click.option("--revision", default=None)
+@click.option("--revision", default="head", show_default=True)
 def stamp_db(revision):
-    "Set the database schema revision to current one."
+    "Set the database schema revision to --revision."
     from alembic import command
 
-    cfg = _get_alembic_config()
-    command.stamp(cfg, revision if revision is not None else "head")
+    command.stamp(_get_alembic_config(), revision)
 
 
 @cli.command()
@@ -289,11 +310,14 @@ def clear_memory_cache():
 
     with _get_app().app_context():
         cache.clear()
+    output.success("The memory cache is clear.")
 
 
 @cli.command()
 def reset_migrations():
-    "Set the database schema revision to first one."
+    """
+    Set the database schema revision to the first one.
+    """
     from alembic import command
 
     command.stamp(_get_alembic_config(), "base")
@@ -304,7 +328,9 @@ def reset_migrations():
 @click.option("--password", default=None)
 def create_admin(email, password):
     """
-    Create an admin user to allow usage of the API when database is empty.
+    Create an admin user, so that you can use the API when the database
+    is empty. If a user with this email exists, give it the admin role and
+    ignore --password.
     """
     from sqlalchemy.exc import IntegrityError
 
@@ -312,29 +338,27 @@ def create_admin(email, password):
         IsUserLimitReachedException,
         PersonNotFoundException,
     )
+    import logging
+
     from zou.app.services import persons_service
     from zou.app.utils import auth
 
-    # The service logs are structured for production, the messages below
-    # say the same thing in a readable way.
+    # The service logs have a structured format for production. The
+    # messages below give the same data in a format that is easy to read.
     logging.getLogger(persons_service.__name__).setLevel(logging.WARNING)
-
-    def fail(message):
-        click.echo(f"❌ {message}", err=True)
-        sys.exit(1)
 
     with _get_app().app_context():
         try:
             person = persons_service.get_person_by_email(email)
             if person["role"] == "admin":
-                print(f"Admin {email} already exists.")
+                output.info(f"The admin {email} exists already.")
             else:
                 persons_service.update_person(
                     person["id"],
                     {"role": "admin"},
                     bypass_protected_accounts=True,
                 )
-                print(f"✅ User {email} upgraded to admin.")
+                output.success(f"The user {email} is now an admin.")
         except PersonNotFoundException:
             try:
                 if password is None:
@@ -351,32 +375,40 @@ def create_admin(email, password):
                 persons_service.create_person(
                     email, password, "Super", "Admin", role="admin"
                 )
-                print(f"✅ Admin {email} created.")
+                output.success(f"The admin {email} is created.")
             except IntegrityError:
-                fail(f"A user already exists for {email}.")
+                fail(f"A user with the email {email} exists already.")
             except auth.PasswordTooShortException:
-                fail("Password is too short.")
+                fail("The password is too short.")
             except auth.EmailNotValidException as e:
-                fail(f"Email is not valid: {e}")
+                fail(f"The email is not valid: {e}")
             except IsUserLimitReachedException:
                 limit = organisation_service.get_user_limit()
-                fail(f"User limit reached ({limit}).")
+                fail(f"The user limit ({limit}) is reached.")
 
 
 @cli.command()
 def clean_auth_tokens():
-    "Remove revoked and expired tokens."
+    """
+    Do nothing. Revoked tokens leave the store when they expire.
+    """
     from zou.app.commands import commands_service as commands
 
     commands.clean_auth_tokens()
+    output.success("The revoked tokens are removed.")
 
 
 @cli.command()
 def clear_all_auth_tokens():
-    "Remove all authentication tokens."
+    """
+    Remove all authentication data: the revoked tokens (logged-out
+    sessions become valid again until they expire), the reset links, the
+    email OTP counts and the login codes.
+    """
     from zou.app.commands import commands_service as commands
 
     commands.clear_all_auth_tokens()
+    output.success("All the authentication tokens are removed.")
 
 
 @cli.command()
@@ -385,10 +417,15 @@ def clear_all_auth_tokens():
     "-d",
     type=click.Choice(["2d", "3d", "vfx", "games"], case_sensitive=False),
     default="3d",
-    help="Domain preset: 2d (2D production), 3d (3D animation), vfx (VFX), games (video games).",
+    help=(
+        "Domain preset: 2d (2D production), 3d (3D animation), vfx (VFX), "
+        "games (video games)."
+    ),
 )
 def init_data(domain):
-    "Generate minimal data set required to run Kitsu."
+    """
+    Generate the minimum data set that Kitsu needs to run.
+    """
     from zou.app.commands import commands_service as commands
 
     commands.init_data(domain=domain.lower())
@@ -398,7 +435,7 @@ def init_data(domain):
 @click.argument("email-or-desktop-login")
 def disable_two_factor_authentication(email_or_desktop_login):
     """
-    Disable two factor authentication for given user.
+    Disable the two-factor authentication for the given user.
     """
     from zou.app.exceptions import (
         PersonNotFoundException,
@@ -414,17 +451,20 @@ def disable_two_factor_authentication(email_or_desktop_login):
             auth_service.disable_two_factor_authentication_for_person(
                 person["id"]
             )
-            print(
-                f"Two factor authentication disabled for {email_or_desktop_login}."
+            output.success(
+                "Two-factor authentication is disabled for "
+                f"{email_or_desktop_login}."
             )
         except PersonNotFoundException:
-            print(f"Email ({email_or_desktop_login}) not listed in database.")
-            sys.exit(1)
-        except TwoFactorAuthenticationNotEnabledException:
-            print(
-                f"Two factor authentication can't be disabled for {email_or_desktop_login} because it's not activated."
+            fail(
+                "No user has the email or the desktop login "
+                f"{email_or_desktop_login}."
             )
-            sys.exit(1)
+        except TwoFactorAuthenticationNotEnabledException:
+            fail(
+                "Two-factor authentication is not enabled for "
+                f"{email_or_desktop_login}."
+            )
 
 
 @cli.command()
@@ -432,8 +472,9 @@ def disable_two_factor_authentication(email_or_desktop_login):
 @click.option("--password", required=True)
 def change_password(email, password):
     """
-    Change the password of given user.
+    Change the password of the given user.
     """
+    from zou.app.exceptions import PersonNotFoundException
     from zou.app.services import persons_service
     from zou.app.utils import auth
 
@@ -442,10 +483,11 @@ def change_password(email, password):
             auth.validate_password(password)
             password = auth.encrypt_password(password)
             persons_service.update_password(email, password)
-            print(f"Password changed for {email}")
+            output.success(f"The password of {email} is changed.")
         except auth.PasswordTooShortException:
-            print("The password is too short.")
-            sys.exit(1)
+            fail("The password is too short.")
+        except PersonNotFoundException:
+            fail(f"No user has the email {email}.")
 
 
 @cli.command()
@@ -453,7 +495,7 @@ def change_password(email, password):
 @click.option("--unactive", is_flag=True, default=False)
 def set_person_as_active(email, unactive):
     """
-    Set a person as active.
+    Set a person as active, or as inactive with --unactive.
     """
     from zou.app.exceptions import (
         IsUserLimitReachedException,
@@ -463,60 +505,75 @@ def set_person_as_active(email, unactive):
 
     with _get_app().app_context():
         try:
-            if persons_service.is_user_limit_reached() and not unactive:
-                raise IsUserLimitReachedException
             person = persons_service.get_person_by_email_raw(email)
+            if (
+                not unactive
+                and not person.active
+                and not person.is_bot
+                and persons_service.is_user_limit_reached()
+            ):
+                raise IsUserLimitReachedException
             persons_service.update_person(
                 person.id,
                 {"active": not unactive},
                 bypass_protected_accounts=True,
             )
-            print(
-                f'Person {email} is set as an {"active" if not unactive else "unactive"} user.'
-            )
+            state = "inactive" if unactive else "active"
+            output.success(f"The user {email} is {state}.")
         except IsUserLimitReachedException:
-            print(
-                f"User limit reached (limit {organisation_service.get_user_limit()})."
-            )
-            sys.exit(1)
+            limit = organisation_service.get_user_limit()
+            fail(f"The user limit ({limit}) is reached.")
         except PersonNotFoundException:
-            print(f"Email ({email}) not listed in database.")
-            sys.exit(1)
+            fail(f"No user has the email {email}.")
 
 
 @cli.command()
 def sync_with_ldap_server():
     """
-    For each user account in your LDAP server, it creates a new user.
+    Align the users with the LDAP server accounts: create the missing
+    ones, update the existing ones and deactivate the ones that are gone.
+    Exit with code 1 when Zou cannot create or update a user.
     """
     from zou.app.commands import commands_service as commands
     from zou.app.services import persons_service
 
     with _get_app().app_context():
         if persons_service.is_user_limit_reached():
-            print(
-                f"User limit reached (limit {organisation_service.get_user_limit()}). New users will not be added."
+            limit = organisation_service.get_user_limit()
+            fail(
+                f"The user limit ({limit}) is reached. "
+                "Zou does not add new users."
             )
-            sys.exit(1)
-        commands.sync_with_ldap_server()
+        failures = commands.sync_with_ldap_server()
+    if failures:
+        fail(f"{failures} LDAP users are not synced. See the errors above.")
+    output.success("The LDAP users are synced.")
 
 
 @cli.command()
 def reload_config():
     """
     Read USER_LIMIT, DEFAULT_TIMEZONE, DEFAULT_LOCALE,
-    JOB_QUEUE_NOMAD_HOST, JOB_QUEUE_NOMAD_NORMALIZE_JOB, and
-    JOB_QUEUE_NOMAD_PLAYLIST_JOB from environment variables and push
-    them to Redis so that all workers pick up the new values
-    immediately.
+    JOB_QUEUE_NOMAD_HOST, JOB_QUEUE_NOMAD_NORMALIZE_JOB,
+    JOB_QUEUE_NOMAD_PLAYLIST_JOB and JOB_QUEUE_NOMAD_TILE_JOB from
+    environment variables and push them to Redis, so that all the workers
+    get the new values immediately.
     """
-    from zou.app.stores.config_store import sync_config
+    import redis
+
+    from zou.app.stores import config_store
 
     with _get_app().app_context():
-        values = sync_config()
+        # sync_config ignores a Redis failure, because it must not stop the
+        # app startup.
+        try:
+            config_store.config_store.ping()
+        except redis.ConnectionError:
+            fail("Zou cannot connect to Redis. The configuration is not sent.")
+        values = config_store.sync_config()
         for key, value in values.items():
-            print(f"  {key} = {value}")
-        print("Config synced to Redis.")
+            click.echo(f"{key} = {value}")
+        output.success("The configuration is sent to Redis.")
 
 
 if os.getenv("ADMIN_TOKEN"):
@@ -529,13 +586,15 @@ if os.getenv("ADMIN_TOKEN"):
     )
     def get_current_config(host):
         """
-        Fetch the current config from the API and display env-cli,
-        redis, and env-api values side by side.
+        Get the current config from the API and show the env-cli, redis
+        and env-api values side by side.
 
-        Checks that env-cli == redis for every key.  Exits with code 1
-        if any mismatch is found.
+        Check that env-cli is equal to redis for each key. If one key has
+        different values, exit with code 1.
         """
         import requests
+
+        from zou.app import config
 
         ENV_VAR_MAP = {
             "user_limit": "USER_LIMIT",
@@ -557,14 +616,12 @@ if os.getenv("ADMIN_TOKEN"):
             )
             response.raise_for_status()
         except requests.ConnectionError:
-            click.secho(f"Cannot connect to {host}", fg="red")
-            sys.exit(1)
+            fail(f"Zou cannot connect to {host}.")
         except requests.HTTPError:
-            click.secho(
-                f"Error {response.status_code}: {response.text}",
-                fg="red",
+            fail(
+                f"The API returned the status {response.status_code}: "
+                f"{response.text}"
             )
-            sys.exit(1)
 
         data = response.json()
         active_users = data.pop("active_users", None)
@@ -587,7 +644,9 @@ if os.getenv("ADMIN_TOKEN"):
         has_error = False
         for key, values in data.items():
             env_var = ENV_VAR_MAP.get(key, "")
-            env_cli = os.getenv(env_var, "")
+            # An unset variable means the config default, which is what
+            # the API pushed to Redis.
+            env_cli = os.getenv(env_var, str(getattr(config, env_var, "")))
             redis_val = values.get("redis")
             redis_str = str(redis_val) if redis_val is not None else "∅"
             env_api = str(values.get("env", ""))
@@ -613,8 +672,7 @@ if os.getenv("ADMIN_TOKEN"):
 
         if has_error:
             click.echo()
-            click.secho("  env-cli and redis are out of sync!", fg="red")
-            sys.exit(1)
+            fail("The values of the CLI environment and Redis are different.")
 
 
 @cli.command()
@@ -631,15 +689,14 @@ def sync_full(
     only_projects=False,
 ):
     """
-    Retrieve all data from source instance. It expects that credentials to
-    connect to source instance are given through SYNC_LOGIN and SYNC_PASSWORD
-    environment variables.
+    Get all the data from the source instance. Give the credentials of the
+    source instance in the SYNC_LOGIN and SYNC_PASSWORD environment
+    variables.
     """
     from zou.app.commands import commands_service as commands
 
-    print("Start syncing.")
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    output.info("The sync starts.")
+    login, password = _get_sync_credentials()
     commands.import_data_from_another_instance(
         source,
         login,
@@ -649,7 +706,7 @@ def sync_full(
         no_projects=no_projects,
         only_projects=only_projects,
     )
-    print("Syncing ended.")
+    output.success("The sync is complete.")
 
 
 @cli.command()
@@ -657,16 +714,20 @@ def sync_full(
 @click.option("--project", required=True)
 def sync_verify(source, project):
     """
-    Compare project-scoped row counts between source and current instance.
-    Useful after `sync-full --only-projects --project ...` to spot silently
-    dropped batches and tables missing from the sync. Reads SYNC_LOGIN and
-    SYNC_PASSWORD from the environment.
+    Compare the row counts of a project between the source instance and
+    the current instance. Run it after
+    `sync-full --only-projects --project ...` to find the batches that the
+    sync dropped silently and the tables that the sync does not include.
+    The command reads SYNC_LOGIN and SYNC_PASSWORD from the environment.
+    Exit with code 1 when the counts are different.
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
-    commands.verify_project_against_source(source, login, password, project)
+    login, password = _get_sync_credentials()
+    if not commands.verify_project_against_source(
+        source, login, password, project
+    ):
+        fail("The project is not fully synced.")
 
 
 @cli.command()
@@ -678,30 +739,29 @@ def sync_verify(source, project):
     default=0.0,
     show_default=True,
     type=float,
-    help="Seconds to sleep between batch POSTs (e.g. 0.5).",
+    help="Time in seconds to wait between two batch POSTs (for example 0.5).",
 )
 @click.option(
     "--broadcast",
     is_flag=True,
     default=False,
     help=(
-        "Let the target emit events for every imported row "
-        "(api_event + Redis publish). Off by default — bulk imports "
-        "don't need a live event storm on the target."
+        "Let the target emit events for each imported row "
+        "(api_event and Redis publish). Off by default: bulk imports "
+        "do not need a large flow of live events on the target."
     ),
 )
 def sync_push(target, project, batch_size, throttle, broadcast):
     """
-    Push a project from the current instance to a target zou instance via
-    /import/kitsu/* routes. Reference data (persons, departments, task
-    types/statuses, asset types, studios) must already exist on the target
-    with matching UUIDs. Reads SYNC_LOGIN and SYNC_PASSWORD from the
-    environment.
+    Push a project from the current instance to a target zou instance
+    through the /import/kitsu/* routes. The reference data (persons,
+    departments, task types/statuses, asset types, studios) must already
+    exist on the target, with the same UUIDs. The command reads SYNC_LOGIN
+    and SYNC_PASSWORD from the environment.
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.push_project_to_target(
         target,
         login,
@@ -718,16 +778,19 @@ def sync_push(target, project, batch_size, throttle, broadcast):
 @click.option("--project", required=True)
 def sync_push_verify(target, project):
     """
-    Compare project-scoped row counts between the current instance and a
-    target instance. Run after ``sync-push --target ... --project ...`` to
-    spot rows that did not reach the target. Reads SYNC_LOGIN and
-    SYNC_PASSWORD from the environment.
+    Compare the row counts of a project between the current instance and a
+    target instance. Run it after ``sync-push --target ... --project ...``
+    to find the rows that did not get to the target. The command reads
+    SYNC_LOGIN and SYNC_PASSWORD from the environment. Exit with code 1
+    when the counts are different.
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
-    commands.verify_project_against_target(target, login, password, project)
+    login, password = _get_sync_credentials()
+    if not commands.verify_project_against_target(
+        target, login, password, project
+    ):
+        fail("The project is not fully pushed.")
 
 
 @cli.command()
@@ -737,21 +800,28 @@ def sync_push_verify(target, project):
     "--multithreaded", is_flag=True, show_default=True, default=False
 )
 @click.option("--number-workers", default=30, show_default=True, type=int)
-@click.option("--number-attemps", default=3, show_default=True, type=int)
+@click.option(
+    "--number-attempts",
+    "--number-attemps",
+    "number_attemps",
+    default=3,
+    show_default=True,
+    type=int,
+)
 @click.option("--force-resync", is_flag=True, show_default=True, default=False)
 @click.option(
     "--skip-broken",
     is_flag=True,
     show_default=True,
     default=False,
-    help="Skip preview files whose status is 'broken' (synced by default).",
+    help="Skip the preview files with the 'broken' status (default: sync).",
 )
 @click.option(
     "--skip-missing",
     is_flag=True,
     show_default=True,
     default=False,
-    help="Skip preview files whose status is 'missing' (synced by default).",
+    help="Skip the preview files with the 'missing' status (default: sync).",
 )
 def sync_full_files(
     source,
@@ -764,15 +834,14 @@ def sync_full_files(
     skip_missing,
 ):
     """
-    Retrieve all files from source instance. It expects that credentials to
-    connect to source instance are given through SYNC_LOGIN and SYNC_PASSWORD
-    environment variables.
+    Get all the files from the source instance. Give the credentials of the
+    source instance in the SYNC_LOGIN and SYNC_PASSWORD environment
+    variables.
     """
     from zou.app.commands import commands_service as commands
 
-    print("Start syncing.")
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    output.info("The sync starts.")
+    login, password = _get_sync_credentials()
     dict_errors = commands.import_files_from_another_instance(
         source,
         login,
@@ -785,15 +854,12 @@ def sync_full_files(
         include_broken=not skip_broken,
         include_missing=not skip_missing,
     )
-    print("Syncing ended.")
     if dict_errors:
-        print("Errors summary:")
         for prefix, value in dict_errors.items():
-            print(f"{prefix}:")
             for id, error in value.items():
-                print(f"{id}:\n{error}")
-            print()
-        sys.exit(1)
+                output.error(f"{prefix} {id}: {error}")
+        fail("Some files are not synced. See the errors above.")
+    output.success("The sync is complete.")
 
 
 @cli.command()
@@ -802,14 +868,13 @@ def sync_full_files(
 @click.option("--logs-directory", default=None)
 def sync_changes(event_source, source, logs_directory):
     """
-    Run a daemon that import data related to any change happening on source
-    instance. It expects that credentials to connect to source instance are
-    given through SYNC_LOGIN and SYNC_PASSWORD environment variables.
+    Run a daemon that imports the data of each change on the source
+    instance. Give the credentials of the source instance in the SYNC_LOGIN
+    and SYNC_PASSWORD environment variables.
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.run_sync_change_daemon(
         event_source, source, login, password, logs_directory
     )
@@ -821,14 +886,13 @@ def sync_changes(event_source, source, logs_directory):
 @click.option("--logs-directory", default=None)
 def sync_file_changes(event_source, source, logs_directory):
     """
-    Run a daemon that download files related to any change happening on source
-    instance. It expects that credentials to connect to source instance are
-    given through SYNC_LOGIN and SYNC_PASSWORD environment variables.
+    Run a daemon that downloads the files of each change on the source
+    instance. Give the credentials of the source instance in the SYNC_LOGIN
+    and SYNC_PASSWORD environment variables.
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.run_sync_file_change_daemon(
         event_source, source, login, password, logs_directory
     )
@@ -840,14 +904,13 @@ def sync_file_changes(event_source, source, logs_directory):
 @click.option("--page-size", default=300)
 def sync_last_events(source, minutes, page_size):
     """
-    Retrieve last events that occured on source instance and import data related
-    to them. It expects that credentials to connect to source instance are
-    given through SYNC_LOGIN and SYNC_PASSWORD environment variables.
+    Get the last events of the source instance and import the data of these
+    events. Give the credentials of the source instance in the SYNC_LOGIN
+    and SYNC_PASSWORD environment variables.
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.import_last_changes_from_another_instance(
         source, login, password, minutes=minutes, limit=page_size
     )
@@ -859,14 +922,13 @@ def sync_last_events(source, minutes, page_size):
 @click.option("--page-size", default=50)
 def sync_last_files(source, minutes, page_size):
     """
-    Retrieve last preview files and thumbnails uploaded on source instance.
-    It expects that credentials to connect to source instance are
-    given through SYNC_LOGIN and SYNC_PASSWORD environment variables.
+    Get the last preview files and thumbnails uploaded to the source
+    instance. Give the credentials of the source instance in the SYNC_LOGIN
+    and SYNC_PASSWORD environment variables.
     """
     from zou.app.commands import commands_service as commands
 
-    login = os.getenv("SYNC_LOGIN")
-    password = os.getenv("SYNC_PASSWORD")
+    login, password = _get_sync_credentials()
     commands.import_last_file_changes_from_another_instance(
         source, login, password, minutes=minutes, limit=page_size
     )
@@ -875,8 +937,8 @@ def sync_last_files(source, minutes, page_size):
 @cli.command()
 def download_storage_files():
     """
-    Download all files from a Swift object storage and store them in a local
-    storage.
+    Download all files from the configured object storage and store them in
+    a local storage.
     """
     from zou.app.commands import commands_service as commands
 
@@ -887,8 +949,9 @@ def download_storage_files():
 @click.option("--store", is_flag=True)
 def dump_database(store=False):
     """
-    Dump database described in Zou environment variables and save it to
-    configured object storage.
+    Dump the database that the Zou environment variables describe to a
+    gzipped SQL file in the current directory. If --store is set, save the
+    dump to the configured object storage instead.
     """
     from zou.app.commands import commands_service as commands
 
@@ -899,7 +962,9 @@ def dump_database(store=False):
 @click.option("--days", default=None)
 def upload_files_to_cloud_storage(days):
     """
-    Upload all files related to previews to configured object storage.
+    Upload all the preview files and the project, organisation and person
+    thumbnails to the configured object storage. If --days is set, upload
+    only the files updated in the last --days days.
     """
     from zou.app.commands import commands_service as commands
 
@@ -907,23 +972,25 @@ def upload_files_to_cloud_storage(days):
 
 
 @cli.command()
-@click.option("--project-id")
+@click.option("--project-id", required=True)
 def clean_tasks_data(project_id):
     """
-    Reset task models data (retake count, wip start date and end date)
+    For the tasks of the given project, compute again the fields that come
+    from the comment history and the time spents. These fields are the
+    status, the retake count, the duration, and the start, end, done and
+    last comment dates.
     """
-    if project_id is None:
-        raise click.UsageError("--project-id is required.")
     from zou.app.commands import commands_service as commands
 
     commands.reset_tasks_data(project_id)
+    output.success("The task data is reset.")
 
 
 @cli.command()
 @click.option("--days", default=90)
 def remove_old_data(days):
     """
-    Remove old events, notifications and login logs older than 90 days
+    Remove the events, notifications and login logs older than 90 days
     (by default).
     """
     from zou.app.commands import commands_service as commands
@@ -934,7 +1001,7 @@ def remove_old_data(days):
 @cli.command()
 def reset_search_index():
     """
-    Reset search index.
+    Reset the search index.
     """
     from zou.app.commands import commands_service as commands
 
@@ -944,7 +1011,10 @@ def reset_search_index():
 @cli.command()
 @click.option("--query", default="")
 def search_asset(query):
-    """ """
+    """
+    Search the assets that match the query in the search index and print
+    their names and IDs.
+    """
     from zou.app.commands import commands_service as commands
 
     commands.search_asset(query)
@@ -969,8 +1039,20 @@ def search_asset(query):
 @click.option(
     "--only-missing-tiles", is_flag=True, default=False, show_default=True
 )
-@click.option("--force", is_flag=True, default=False, show_default=True)
-@click.option("--limit", type=int, default=None, show_default=True)
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    show_default=True,
+    help="Used only with --only-missing-tiles.",
+)
+@click.option(
+    "--limit",
+    type=int,
+    default=None,
+    show_default=True,
+    help="Used only with --only-missing-tiles.",
+)
 @click.option("--progress", is_flag=True, default=False, show_default=True)
 def generate_preview_extra(
     project,
@@ -988,12 +1070,15 @@ def generate_preview_extra(
     progress,
 ):
     """
-    Generate tiles, thumbnails and metadata for all previews.
+    Generate the tiles, thumbnails or metadata (--with-tiles,
+    --with-thumbnails, --with-metadata) for the previews of the open
+    projects.
 
-    --only-missing-tiles queues one background job per movie that has no
-    tile, on Nomad when a tile job is configured, and decodes nothing
-    here. --limit caps the jobs queued, newest movies first. --force
-    queues a movie attempted within the last hour too.
+    With --only-missing-tiles, the command decodes nothing. It queues one
+    background job for each movie that has no tile. If a tile job is
+    configured, the jobs run on Nomad. --limit sets the maximum number of
+    queued jobs, newest movies first. --force also queues the movies that
+    a job tried in the last hour.
     """
     from zou.app.commands import commands_service as commands
     from zou.app.exceptions import JobQueueDisabledException
@@ -1021,7 +1106,7 @@ def generate_preview_extra(
                 progress=progress,
             )
         except JobQueueDisabledException as exception:
-            raise click.ClickException(str(exception))
+            fail(str(exception))
         return
 
     commands.generate_preview_extra(
@@ -1041,7 +1126,8 @@ def generate_preview_extra(
 @cli.command()
 def reset_movie_files_metadata():
     """
-    Store height and width metadata for all movie previews in the database.
+    Store the height and width metadata of all the movie previews in the
+    database.
     """
     from zou.app.commands import commands_service as commands
 
@@ -1051,7 +1137,8 @@ def reset_movie_files_metadata():
 @cli.command()
 def reset_picture_files_metadata():
     """
-    Store height and width metadata for all picture previews in the database.
+    Store the height and width metadata of all the picture previews in the
+    database.
     """
     from zou.app.commands import commands_service as commands
 
@@ -1066,10 +1153,10 @@ def reset_picture_files_metadata():
 @click.option("--progress", is_flag=True, default=False, show_default=True)
 def probe_preview_files(project_id, only_unknown, limit, dry_run, progress):
     """
-    Ask the storage which files of the ready previews exist, record their
-    states and print the missing ones per kind. --only-unknown skips
-    every preview that already has at least one recorded state; run a
-    full probe once after deploying.
+    Ask the storage which files of the ready previews exist. Record their
+    states and print the missing files for each kind. --only-unknown skips
+    each preview that already has one or more recorded states. After a
+    deployment, run one full probe.
     """
     from zou.app.commands import commands_service as commands
 
@@ -1085,7 +1172,7 @@ def probe_preview_files(project_id, only_unknown, limit, dry_run, progress):
 @cli.command()
 def reset_breakdown_data():
     """
-    Reset breakdown statistics for all open projects.
+    Reset the breakdown statistics of all the open projects.
     """
     from zou.app.commands import commands_service as commands
 
@@ -1155,11 +1242,19 @@ def renormalize_movie_preview_files(
     minutes=None,
 ):
     """
-    Renormalize all preview files.
+    Normalize again the movie preview files that --preview-file-id,
+    --all-broken, --all-missing or --all-processing select. One or more of
+    these options is necessary. Exit with code 1 when a preview file
+    fails.
     """
     from zou.app.commands import commands_service as commands
 
-    commands.renormalize_movie_preview_files(
+    if not (preview_file_id or all_broken or all_missing or all_processing):
+        raise click.UsageError(
+            "Give at least one of --preview-file-id, --all-broken, "
+            "--all-missing or --all-processing."
+        )
+    failures = commands.renormalize_movie_preview_files(
         preview_file_id,
         project_id,
         all_broken,
@@ -1169,6 +1264,8 @@ def renormalize_movie_preview_files(
         hours=hours,
         minutes=minutes,
     )
+    if failures:
+        fail(f"{failures} preview files failed. See the errors above.")
 
 
 @cli.command()
@@ -1181,14 +1278,19 @@ def renormalize_movie_preview_files(
 @click.option("--dry-run", is_flag=True, default=False, show_default=True)
 def normalize_annotation_times(project_id, dry_run):
     """
-    Merge preview file annotation entries duplicated on the same frame and
-    snap their times onto the player's frame grid. Older Kitsu versions
-    stored unrounded annotation times, leaving entries the player cannot
-    display.
+    In the preview files, merge the annotation entries that are duplicated
+    on the same frame. Then round their times to the frame grid of the
+    player. Older Kitsu versions stored times that were not rounded, so
+    the player cannot show these entries. Exit with code 1 when a preview
+    file fails.
     """
     from zou.app.commands import commands_service as commands
 
-    commands.normalize_annotation_times(project_id=project_id, dry_run=dry_run)
+    failures = commands.normalize_annotation_times(
+        project_id=project_id, dry_run=dry_run
+    )
+    if failures:
+        fail(f"{failures} preview files failed. See the errors above.")
 
 
 @cli.command()
@@ -1205,16 +1307,16 @@ def normalize_annotation_times(project_id, dry_run):
 )
 def install_plugin(path, force=False):
     """
-    Install a plugin and apply the migrations.
-    Supports local paths, zip files, and git repository URLs.
+    Install a plugin and apply its migrations. The plugin can be a local
+    directory, a zip file or a git repository URL.
     """
     from zou.app.services import plugins_service
 
     with _get_app().app_context():
         result = plugins_service.install_plugin(path, force)
-    print(
-        f"✅ [Plugins] Plugin {result['plugin_id']} installed."
-        f" Restart the server to apply changes."
+    output.success(
+        f"The plugin {result['plugin_id']} is installed. "
+        "Restart the server to apply the changes."
     )
 
 
@@ -1225,15 +1327,16 @@ def install_plugin(path, force=False):
 )
 def uninstall_plugin(id):
     """
-    Uninstall a plugin.
+    Uninstall a plugin: downgrade its migrations (this drops its tables),
+    then remove its files and its database entry.
     """
     from zou.app.services import plugins_service
 
     with _get_app().app_context():
         plugins_service.uninstall_plugin(id)
-    print(
-        f"✅ [Plugins] Plugin {id} uninstalled."
-        f" Restart the server to apply changes."
+    output.success(
+        f"The plugin {id} is uninstalled. "
+        "Restart the server to apply the changes."
     )
 
 
@@ -1318,7 +1421,7 @@ def create_plugin_skeleton(
         icon,
         force,
     )
-    print(f"Plugin file tree skeleton created in '{plugin_path}'.")
+    output.success(f"The plugin skeleton is created in '{plugin_path}'.")
 
 
 @cli.command()
@@ -1347,7 +1450,7 @@ def create_plugin_package(
     from zou.app.utils import plugins as plugin_utils
 
     plugin_path = plugin_utils.create_plugin_package(path, output_path, force)
-    print(f"Plugin package created in '{plugin_path}'.")
+    output.success(f"The plugin package is created in '{plugin_path}'.")
 
 
 @cli.command()
@@ -1391,13 +1494,14 @@ def list_plugins(output_format, verbose, filter_field, filter_value):
 @click.option("--message", default="")
 def migrate_plugin_db(path, message):
     """
-    Migrate plugin database.
+    Generate the migration files of a plugin from its models.py
+    (for development only).
     """
     from zou.app.utils import plugins as plugin_utils
 
     with _get_app().app_context():
         plugin_utils.migrate_plugin_db(path, message)
-    print(f"Plugin {path} database migrated.")
+    output.success(f"The migration files of the plugin {path} are created.")
 
 
 if __name__ == "__main__":

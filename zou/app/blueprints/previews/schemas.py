@@ -25,6 +25,15 @@ class PreviewFilePositionSchema(BaseSchema):
     position: int = Field(0, ge=0)
 
 
+class ExtractFrameSchema(BaseSchema):
+    """
+    Query arguments to extract a frame from a movie preview. Frame 1 is the
+    first frame.
+    """
+
+    frame_number: int = Field(1, ge=1)
+
+
 class ExtractAnnotatedFrameSchema(BaseSchema):
     """
     Query arguments to extract an annotated frame from a preview. They are

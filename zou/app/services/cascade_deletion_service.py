@@ -420,27 +420,6 @@ def remove_asset(asset_id, force=False):
     return deleted_asset
 
 
-def cancel_asset(asset_id):
-    """
-    Set the cancel flag of the asset to True. Send an event to the event
-    queue.
-    """
-    asset = assets_service.get_asset_raw(asset_id)
-
-    asset.update({"canceled": True})
-    asset_dict = asset.serialize(obj_type="Asset")
-    # This is the same write as the cancel branch of remove_asset, so it
-    # needs the same invalidation. Without it, the asset stays live in the
-    # cache for all the memoization time.
-    assets_service.clear_asset_cache(str(asset_id))
-    events.emit(
-        "asset:delete",
-        {"asset_id": asset_id},
-        project_id=str(asset.project_id),
-    )
-    return asset_dict
-
-
 def remove_shot(shot_id, force=False):
     """
     Remove the given shot from the database. If the shot has tasks, mark

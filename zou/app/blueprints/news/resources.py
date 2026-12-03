@@ -33,8 +33,8 @@ class NewsMixin(ArgsMixin):
 
         current_user = persons_service.get_current_user_raw()
 
-        after = self.parse_date_parameter(after)
-        before = self.parse_date_parameter(before)
+        after = self.parse_date_parameter(after, "after")
+        before = self.parse_date_parameter(before, "before")
         filters = news_service.NewsFilters(
             project_ids=project_ids,
             only_preview=only_preview,
