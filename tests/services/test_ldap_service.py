@@ -1,4 +1,5 @@
 import io
+import os
 import socket
 import ssl
 import tempfile
@@ -8,6 +9,7 @@ from unittest import mock
 
 import click
 import ldap3
+from PIL import Image
 
 from tests.base import ApiDBTestCase
 from tests.services.ldap_fixtures import (
@@ -673,6 +675,27 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
             desktop_login=login,
             is_generated_from_ldap=True,
         )
+
+    def test_save_thumbnail_uses_a_private_temporary_folder(self):
+        person = persons_service.create_person(
+            "dave@studio.local", b"", "Dave", "Doe"
+        )
+        photo = io.BytesIO()
+        Image.new("RGB", (8, 8), "red").save(photo, "JPEG")
+        stored = []
+
+        def add_picture(prefix, instance_id, path):
+            stored.append((str(path), os.stat(os.path.dirname(path)).st_mode))
+
+        with mock.patch.object(
+            commands_service.file_store, "add_picture", add_picture
+        ):
+            commands_service._ldap_save_thumbnail(person, photo.getvalue())
+        path, folder_mode = stored[0]
+        self.assertNotEqual(os.path.dirname(path), "/tmp")
+        self.assertEqual(folder_mode & 0o077, 0)
+        self.assertFalse(os.path.exists(os.path.dirname(path)))
+        self.assertTrue(Person.get(person["id"]).has_avatar)
 
     def test_sync_applies_role_groups(self):
         settings = self.role_directory()

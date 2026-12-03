@@ -474,17 +474,19 @@ def _ldap_alert(message):
 
 def _ldap_save_thumbnail(person, thumbnail):
     """
-    Store the directory photo as the avatar of the given person.
+    Store the directory photo as the avatar of the given person. The files
+    go into a private temporary folder, removed even when the photo cannot
+    be converted.
     """
-    fd, thumbnail_path = tempfile.mkstemp(suffix=".jpg")
-    with os.fdopen(fd, "wb") as th_file:
-        th_file.write(thumbnail)
-    thumbnail_png_path = thumbnail_utils.convert_jpg_to_png(thumbnail_path)
-    thumbnail_utils.turn_into_thumbnail(
-        thumbnail_png_path, size=thumbnail_utils.BIG_SQUARE_SIZE
-    )
-    file_store.add_picture("thumbnails", person["id"], thumbnail_png_path)
-    os.remove(thumbnail_png_path)
+    with tempfile.TemporaryDirectory() as folder:
+        thumbnail_path = os.path.join(folder, "ldap_th.jpg")
+        with open(thumbnail_path, "wb") as th_file:
+            th_file.write(thumbnail)
+        thumbnail_png_path = thumbnail_utils.convert_jpg_to_png(thumbnail_path)
+        thumbnail_utils.turn_into_thumbnail(
+            thumbnail_png_path, size=thumbnail_utils.BIG_SQUARE_SIZE
+        )
+        file_store.add_picture("thumbnails", person["id"], thumbnail_png_path)
     persons_service.update_person(
         person["id"], {"has_avatar": True}, bypass_protected_accounts=True
     )
