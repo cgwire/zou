@@ -19,7 +19,9 @@ from zou.app.exceptions import (
     LdapAccountConflictException,
     LdapAmbiguousGroupException,
     LdapAmbiguousUserException,
+    LdapConfigurationException,
     LdapGroupNotFoundException,
+    LdapUnreadableGroupException,
     PersonNotFoundException,
     WrongPasswordException,
 )
@@ -32,6 +34,8 @@ CLIENT_STRATEGY = ldap3.SYNC
 # entries page by page, below that limit.
 SEARCH_PAGE_SIZE = 500
 PAGED_RESULTS_CONTROL = "1.2.840.113556.1.4.319"
+# Servers a search goes through at most, from referral to referral.
+MAX_REFERRALS = 5
 IN_CHAIN_RULE = "1.2.840.113556.1.4.1941"
 # Role given by each role group setting, the highest role first: a user in
 # several role groups gets the first one. A user in none gets "user".
@@ -107,9 +111,7 @@ def get_attribute_name(settings, key, default):
     if not attribute:
         return default
     if not ATTRIBUTE_NAME.fullmatch(attribute):
-        raise ldap3.core.exceptions.LDAPInvalidFilterError(
-            f"Invalid {key}: {attribute}"
-        )
+        raise LdapConfigurationException(f"Invalid {key}: {attribute}")
     return attribute
 
 
@@ -196,12 +198,13 @@ def connect(settings, user, password, authentication, get_info=ldap3.ALL):
     """
     Open a connection to the directory and bind it with the given identity.
     With StartTLS, the connection is encrypted before the bind, and a
-    failed StartTLS raises before any password is sent.
+    failed StartTLS raises before any password is sent. ldap3 does not
+    follow the referrals: search_directory does.
     """
     auto_bind = True
     if settings["LDAP_START_TLS"]:
         if settings["LDAP_SSL"]:
-            raise ldap3.core.exceptions.LDAPSSLConfigurationError(
+            raise LdapConfigurationException(
                 "LDAP_SSL and LDAP_START_TLS cannot be both set"
             )
         auto_bind = ldap3.AUTO_BIND_TLS_BEFORE_BIND
@@ -212,8 +215,9 @@ def connect(settings, user, password, authentication, get_info=ldap3.ALL):
         authentication=authentication,
         raise_exceptions=True,
         auto_bind=auto_bind,
-        receive_timeout=settings["LDAP_TIMEOUT"],
-        auto_referrals=settings["LDAP_FOLLOW_REFERRALS"],
+        # 0 would make the socket non-blocking: it means no timeout.
+        receive_timeout=settings["LDAP_TIMEOUT"] or None,
+        auto_referrals=False,
         client_strategy=CLIENT_STRATEGY,
     )
     if not conn.bound:
@@ -228,9 +232,7 @@ def open_service_connection(settings):
     empty password: some directories take it as an anonymous bind.
     """
     if not settings["LDAP_PASSWORD"]:
-        raise ldap3.core.exceptions.LDAPPasswordIsMandatoryError(
-            "LDAP_PASSWORD is not set"
-        )
+        raise LdapConfigurationException("LDAP_PASSWORD is not set")
     if settings["LDAP_IS_AD_SIMPLE"]:
         user = settings["LDAP_USER"]
         authentication = ldap3.SIMPLE
@@ -351,6 +353,30 @@ def get_desktop_login(entry, settings):
     return clean_value(getattr(entry, get_login_attribute(settings)))
 
 
+def get_missing_attribute(entry, settings):
+    """
+    Name of the attribute without which an entry is not a user account, or
+    None when the entry has it: the login, and on Active Directory the
+    account flags (a contact has none).
+    """
+    if not get_desktop_login(entry, settings):
+        return get_login_attribute(settings)
+    if is_ad(settings) and entry.userAccountControl.value is None:
+        return "userAccountControl"
+    return None
+
+
+def get_ldap_uid(entry, settings):
+    """
+    Unique identifier of a directory entry, or None.
+    """
+    if is_ad(settings):
+        return clean_value(entry.objectGUID)
+    if entry.uniqueIdentifier:
+        return clean_value(entry.uniqueIdentifier)
+    return None
+
+
 def entry_to_user(entry, settings):
     """
     Convert a directory entry into a dict the person sync understands.
@@ -358,12 +384,6 @@ def entry_to_user(entry, settings):
     ad = is_ad(settings)
     mapped = get_mapped_attributes(settings)
     desktop_login = get_desktop_login(entry, settings)
-    if ad:
-        ldap_uid = clean_value(entry.objectGUID)
-    elif entry.uniqueIdentifier:
-        ldap_uid = clean_value(entry.uniqueIdentifier)
-    else:
-        ldap_uid = None
     thumbnail = None
     if settings["LDAP_IMPORT_THUMBNAIL"]:
         thumbnails = getattr(entry, mapped["thumbnail"]).raw_values
@@ -402,7 +422,7 @@ def entry_to_user(entry, settings):
         "desktop_login": desktop_login,
         "thumbnail": thumbnail,
         "active": active,
-        "ldap_uid": ldap_uid,
+        "ldap_uid": get_ldap_uid(entry, settings),
     }
 
 
@@ -428,11 +448,13 @@ def get_group_member_dns(conn, settings, group=None):
         return get_nested_group_member_dns(conn, settings, group)
     if is_dn(group):
         try:
-            conn.search(
+            entries = search_directory(
+                conn,
+                settings,
                 compact_dn(group),
                 "(objectClass=groupOfUniqueNames)",
-                search_scope=ldap3.BASE,
-                attributes=["uniqueMember"],
+                ["uniqueMember"],
+                scope=ldap3.BASE,
             )
         except (
             ldap3.core.exceptions.LDAPNoSuchObjectResult,
@@ -442,18 +464,32 @@ def get_group_member_dns(conn, settings, group=None):
             raise LdapGroupNotFoundException(f"LDAP group not found: {group}")
     else:
         escaped = escape_filter_chars(group)
-        conn.search(
+        entries = search_directory(
+            conn,
+            settings,
             settings["LDAP_BASE_DN"],
             f"(&(objectClass=groupOfUniqueNames)(cn={escaped}))",
-            attributes=["uniqueMember"],
+            ["uniqueMember"],
         )
-    if len(conn.entries) == 0:
+    if len(entries) == 0:
         raise LdapGroupNotFoundException(f"LDAP group not found: {group}")
-    if len(conn.entries) > 1:
-        raise_ambiguous_group(
-            group, [entry.entry_dn for entry in conn.entries]
+    if len(entries) > 1:
+        raise_ambiguous_group(group, [entry.entry_dn for entry in entries])
+    members = {normalize_dn(dn) for dn in entries[0].uniqueMember.values}
+    check_members_are_readable(entries[0].entry_dn, members)
+    return members
+
+
+def check_members_are_readable(group_dn, members):
+    """
+    Refuse an OpenLDAP group without any member: uniqueMember is mandatory
+    in a groupOfUniqueNames, so the connection cannot read it. Taken for an
+    empty group, it would deactivate its members or reset their role.
+    """
+    if len(members) == 0:
+        raise LdapUnreadableGroupException(
+            f"No readable uniqueMember in LDAP group {group_dn}"
         )
-    return {normalize_dn(dn) for dn in conn.entries[0].uniqueMember.values}
 
 
 def raise_ambiguous_group(group, dns):
@@ -492,7 +528,11 @@ def get_nested_group_member_dns(conn, settings, group):
     seen_groups = {root}
     to_expand = [root]
     while to_expand:
-        for member in groups[to_expand.pop()]["members"]:
+        group_details = groups[to_expand.pop()]
+        check_members_are_readable(
+            group_details["dn"], group_details["members"]
+        )
+        for member in group_details["members"]:
             if member in groups:
                 if member not in seen_groups:
                     seen_groups.add(member)
@@ -520,21 +560,36 @@ def read_groups(conn, settings):
                     for member in entry.uniqueMember.values
                 ],
             }
-            for entry in paged_search(
+            for entry in search_directory(
                 conn,
+                settings,
                 settings["LDAP_BASE_DN"],
                 "(objectClass=groupOfUniqueNames)",
                 ["cn", "uniqueMember"],
+                paged=True,
             )
         }
     return GROUPS_BY_CONNECTION[conn]
 
 
-def paged_search(conn, base_dn, search_filter, attributes):
+def search_directory(
+    conn,
+    settings,
+    base_dn,
+    search_filter,
+    attributes,
+    scope=ldap3.SUBTREE,
+    paged=False,
+    followed_referrals=0,
+):
     """
-    Entries of a search read page by page, so that the server size limit
-    does not cut the result. A server without paging support returns
-    everything in the first page.
+    Entries of a search. Paged, it is read page by page, so that the server
+    size limit does not cut the result: a server without paging support
+    returns everything in the first page.
+
+    Raise when the result is not complete. ldap3 does not for a search cut
+    by a size or time limit, nor for a referral that is not followed, and
+    the missing entries would pass for users gone from the directory.
     """
     entries = []
     cookie = None
@@ -542,13 +597,51 @@ def paged_search(conn, base_dn, search_filter, attributes):
         conn.search(
             base_dn,
             search_filter,
+            search_scope=scope,
             attributes=attributes,
-            paged_size=SEARCH_PAGE_SIZE,
+            paged_size=SEARCH_PAGE_SIZE if paged else None,
             paged_cookie=cookie,
         )
+        result = conn.result
+        if result["result"] == ldap3.core.results.RESULT_REFERRAL:
+            referral = None
+            if followed_referrals < MAX_REFERRALS:
+                referral = pick_referral(conn, settings, result["referrals"])
+            if referral is not None:
+                # The whole search starts again there: a page cookie is
+                # only good for the server and the connection it comes from.
+                referred_settings = get_referred_settings(settings, referral)
+                referred_conn = connect(
+                    referred_settings,
+                    conn.user,
+                    conn.password,
+                    conn.authentication,
+                    get_info=conn.server.get_info,
+                )
+                try:
+                    return search_directory(
+                        referred_conn,
+                        referred_settings,
+                        referral["base"] or base_dn,
+                        referral["filter"] or search_filter,
+                        attributes,
+                        scope=referral["scope"] or scope,
+                        paged=paged,
+                        followed_referrals=followed_referrals + 1,
+                    )
+                finally:
+                    referred_conn.unbind()
+        if result["result"] != ldap3.core.results.RESULT_SUCCESS:
+            raise ldap3.core.exceptions.LDAPOperationResult(
+                result=result["result"],
+                description=result["description"],
+                dn=result["dn"],
+                message=result["message"],
+                response_type=result["type"],
+            )
         entries.extend(conn.entries)
         cookie = (
-            conn.result.get("controls", {})
+            result.get("controls", {})
             .get(PAGED_RESULTS_CONTROL, {})
             .get("value", {})
             .get("cookie")
@@ -557,12 +650,50 @@ def paged_search(conn, base_dn, search_filter, attributes):
             return entries
 
 
-def search_users(conn, settings):
+def pick_referral(conn, settings, referrals):
+    """
+    First referral the search may follow, the encrypted ones first, or None.
+    The host must be allowed. The credentials are never sent in clear when
+    the directory connection is encrypted: from LDAPS, only LDAPS.
+    """
+    if not settings["LDAP_FOLLOW_REFERRALS"]:
+        return None
+    allowed = [
+        referral
+        for referral in conn.strategy.valid_referral_list(referrals or [])
+        if referral["ssl"] or not settings["LDAP_SSL"]
+    ]
+    allowed.sort(key=lambda referral: not referral["ssl"])
+    return allowed[0] if allowed else None
+
+
+def get_referred_settings(settings, referral):
+    """
+    Settings of the connection to the server of a referral: the ones of the
+    directory, certificate check included, for another host. A plain
+    connection keeps StartTLS when it is set.
+    """
+    allowed_hosts = [host for host, _ in get_allowed_referral_hosts(settings)]
+    return {
+        **settings,
+        "LDAP_HOST": referral["host"],
+        "LDAP_PORT": referral["port"] or settings["LDAP_PORT"],
+        "LDAP_SSL": referral["ssl"],
+        "LDAP_START_TLS": settings["LDAP_START_TLS"] and not referral["ssl"],
+        "LDAP_ALLOWED_REFERRAL_HOSTS": ",".join(allowed_hosts),
+    }
+
+
+def search_users(conn, settings, skipped_entries=None):
     """
     Read the user entries of the directory (or of the configured group) and
     return them as dicts the person sync understands. Raise when the
     configured group is missing: an empty result would make the sync
     deactivate every LDAP person.
+
+    An entry without its login or account flags is skipped. It is added to
+    the skipped_entries list, when given, unless its status marks it
+    inactive: its person has not left the directory.
     """
     group_members = None
     if is_ad(settings):
@@ -571,32 +702,74 @@ def search_users(conn, settings):
         group_members = get_group_member_dns(conn, settings)
     role_members = get_role_member_dns(conn, settings)
     users = []
-    for entry in paged_search(
+    for entry in search_directory(
         conn,
+        settings,
         settings["LDAP_BASE_DN"],
         build_person_filter(settings),
         get_user_attributes(settings),
+        paged=True,
     ):
-        desktop_login = get_desktop_login(entry, settings)
-        if not desktop_login:
-            # No login to match or create a person with.
-            current_app.logger.warning(
-                f"LDAP entry {entry.entry_dn} skipped: no "
-                f"{get_login_attribute(settings)} attribute."
-            )
-            continue
-        if is_excluded(settings, desktop_login):
+        if is_excluded(settings, get_desktop_login(entry, settings)):
             continue
         if (
             group_members is not None
             and normalize_dn(entry.entry_dn) not in group_members
         ):
             continue
+        missing_attribute = get_missing_attribute(entry, settings)
+        if missing_attribute is not None:
+            current_app.logger.warning(
+                f"LDAP entry {entry.entry_dn} skipped: no "
+                f"{missing_attribute} attribute."
+            )
+            if skipped_entries is not None and not is_explicitly_inactive(
+                entry, settings
+            ):
+                skipped_entries.append(
+                    describe_skipped_entry(entry, settings, missing_attribute)
+                )
+            continue
         user = entry_to_user(entry, settings)
         if role_members is not None:
             user["role"] = get_role(entry.entry_dn, role_members)
         users.append(user)
     return users
+
+
+def describe_skipped_entry(entry, settings, missing_attribute):
+    """
+    What identifies the person of an entry that the sync skips.
+    """
+    email_attribute = get_mapped_attributes(settings)["email"]
+    return {
+        "dn": entry.entry_dn,
+        "missing_attribute": missing_attribute,
+        "ldap_uid": get_ldap_uid(entry, settings),
+        "desktop_login": get_desktop_login(entry, settings),
+        "emails": [
+            str(email).lower()
+            for email in getattr(entry, email_attribute).values
+        ],
+    }
+
+
+def find_skipped_entry(person, skipped_entries):
+    """
+    Return the skipped entry of the given person or None. The directory uid
+    decides when both have one. Otherwise, the desktop login or an email
+    is enough.
+    """
+    for entry in skipped_entries:
+        if entry["ldap_uid"] and person["ldap_uid"]:
+            if entry["ldap_uid"] == person["ldap_uid"]:
+                return entry
+        elif (
+            entry["desktop_login"]
+            and entry["desktop_login"] == person["desktop_login"]
+        ) or (person["email"] or "").lower() in entry["emails"]:
+            return entry
+    return None
 
 
 def check_group_exists(conn, settings, group=None):
@@ -610,10 +783,13 @@ def check_group_exists(conn, settings, group=None):
         return
     if is_ad(settings):
         try:
-            conn.search(
+            entries = search_directory(
+                conn,
+                settings,
                 compact_dn(group),
                 "(objectClass=group)",
-                search_scope=ldap3.BASE,
+                ldap3.NO_ATTRIBUTES,
+                scope=ldap3.BASE,
             )
         except (
             ldap3.core.exceptions.LDAPNoSuchObjectResult,
@@ -621,7 +797,7 @@ def check_group_exists(conn, settings, group=None):
             ldap3.core.exceptions.LDAPInvalidDnError,
         ):
             raise LdapGroupNotFoundException(f"LDAP group not found: {group}")
-        if len(conn.entries) == 0:
+        if len(entries) == 0:
             raise LdapGroupNotFoundException(f"LDAP group not found: {group}")
     else:
         get_group_member_dns(conn, settings, group)
@@ -654,11 +830,13 @@ def get_role_member_dns(conn, settings):
             check_group_exists(conn, settings, group)
             members = {
                 normalize_dn(entry.entry_dn)
-                for entry in paged_search(
+                for entry in search_directory(
                     conn,
+                    settings,
                     settings["LDAP_BASE_DN"],
                     build_member_of_filter(settings, group),
                     ldap3.NO_ATTRIBUTES,
+                    paged=True,
                 )
             }
         else:
@@ -690,13 +868,14 @@ def get_entry_role(conn, settings, entry):
     for role, group in role_groups:
         if is_ad(settings):
             check_group_exists(conn, settings, group)
-            conn.search(
+            if search_directory(
+                conn,
+                settings,
                 entry.entry_dn,
                 build_member_of_filter(settings, group),
-                search_scope=ldap3.BASE,
-                attributes=ldap3.NO_ATTRIBUTES,
-            )
-            if len(conn.entries) > 0:
+                ldap3.NO_ATTRIBUTES,
+                scope=ldap3.BASE,
+            ):
                 return role
         elif normalize_dn(entry.entry_dn) in get_group_member_dns(
             conn, settings, group
@@ -729,12 +908,13 @@ def search_entries(conn, settings, identity_filter, group_members=None):
     Entries matching the identity filter anywhere under the base DN. When
     group members are given (normalized DNs), keep only their entries.
     """
-    conn.search(
+    entries = search_directory(
+        conn,
+        settings,
         settings["LDAP_BASE_DN"],
         build_person_filter(settings, identity_filter),
-        attributes=get_user_attributes(settings),
+        get_user_attributes(settings),
     )
-    entries = list(conn.entries)
     if group_members is not None:
         entries = [
             entry
@@ -801,7 +981,8 @@ def check_legacy_password(settings, person, password):
     Check the password of a person by binding with an identity built from
     its desktop login, without any search: the legacy LDAP login. Then look
     at the bound entry through that same connection and return why the
-    sync would deactivate it, or None (see get_legacy_refusal).
+    sync would deactivate it, or None (see get_legacy_refusal). The sync
+    never deactivates a protected account: its password is enough.
     """
     desktop_login = person["desktop_login"]
     if settings["LDAP_IS_AD_SIMPLE"]:
@@ -818,6 +999,8 @@ def check_legacy_password(settings, person, password):
         authentication = ldap3.SIMPLE
     conn = bind_user(settings, user, authentication, password)
     try:
+        if person["email"] in config.PROTECTED_ACCOUNTS:
+            return None
         return get_legacy_refusal(conn, settings, bound_dn, desktop_login)
     finally:
         conn.unbind()
@@ -858,28 +1041,31 @@ def read_bound_entry(conn, settings, bound_dn, desktop_login):
     else:
         attributes = ["organizationalStatus"]
     try:
-        conn.search(
+        entries = search_directory(
+            conn,
+            settings,
             compact_dn(base),
             search_filter,
-            search_scope=scope,
-            attributes=attributes,
+            attributes,
+            scope=scope,
         )
     except (
         ldap3.core.exceptions.LDAPOperationResult,
         ldap3.core.exceptions.LDAPInvalidDnError,
     ):
         return None
-    if len(conn.entries) != 1:
+    if len(entries) != 1:
         return None
-    return conn.entries[0]
+    return entries[0]
 
 
 def is_out_of_group(conn, settings, entry, bound_dn):
     """
     Whether the connection proves that the bound entry is out of the
     configured group. A group the user cannot read proves nothing, nor does
-    an Active Directory entry the user cannot read. A group name shared by
-    several groups still raises.
+    an Active Directory entry the user cannot read. Nor does an OpenLDAP
+    group whose members the user cannot read. A group name shared by several
+    groups still raises.
     """
     group = settings["LDAP_GROUP"]
     if len(group) == 0:
@@ -889,14 +1075,18 @@ def is_out_of_group(conn, settings, entry, bound_dn):
             if entry is None:
                 return False
             check_group_exists(conn, settings)
-            conn.search(
+            entries = search_directory(
+                conn,
+                settings,
                 compact_dn(entry.entry_dn),
                 build_member_of_filter(settings, group),
-                search_scope=ldap3.BASE,
+                ldap3.NO_ATTRIBUTES,
+                scope=ldap3.BASE,
             )
-            return len(conn.entries) == 0
+            return len(entries) == 0
+        members = get_group_member_dns(conn, settings)
         dn = bound_dn if entry is None else entry.entry_dn
-        return normalize_dn(dn) not in get_group_member_dns(conn, settings)
+        return normalize_dn(dn) not in members
     except LdapAmbiguousGroupException:
         raise
     except (
@@ -988,12 +1178,19 @@ def is_role_managed(user, person):
     """
     Whether the directory sets the role of the person: a role group is
     configured and the person is an LDAP person, not a protected account.
+    A client or a vendor whose role has no group keeps it: the user role,
+    given out of any role group, would raise its rights.
     """
-    return (
-        "role" in user
-        and person["is_generated_from_ldap"]
-        and person["email"] not in config.PROTECTED_ACCOUNTS
-    )
+    if (
+        "role" not in user
+        or not person["is_generated_from_ldap"]
+        or person["email"] in config.PROTECTED_ACCOUNTS
+    ):
+        return False
+    if user["role"] == "user" and person["role"] in ("client", "vendor"):
+        managed_roles = [role for role, _ in get_role_groups(get_settings())]
+        return person["role"] in managed_roles
+    return True
 
 
 def get_sync_conflict(person):

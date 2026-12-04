@@ -57,6 +57,8 @@ from zou.app import app, config
 from zou.app.blueprints.auth.schemas import CurrentCredentialsSchema
 from zou.app.blueprints.crud.base import BaseModelResource, BaseModelsResource
 from zou.app.exceptions import (
+    LdapGroupNotFoundException,
+    LdapUnavailableException,
     MissingOTPException,
     PersonInProtectedAccounts,
     TooManyLoginFailedAttempts,
@@ -185,6 +187,11 @@ def check_current_credentials(email):
         )
     except (WrongUserException, WrongPasswordException):
         raise WrongParameterException("Current password is wrong.")
+    except LdapGroupNotFoundException as exception:
+        app.logger.error(f"LDAP login impossible: {exception}")
+        raise WrongParameterException("The directory is unavailable.")
+    except LdapUnavailableException:
+        raise WrongParameterException("The directory is unavailable.")
     except TooManyLoginFailedAttempts:
         raise WrongParameterException(
             "Too many failed login attempts.",

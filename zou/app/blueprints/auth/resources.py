@@ -40,6 +40,7 @@ from zou.app.exceptions import (
     InactiveUserException,
     IsUserLimitReachedException,
     LdapGroupNotFoundException,
+    LdapUnavailableException,
     MissingOTPException,
     NoAuthStrategyConfigured,
     NoTwoFactorAuthenticationEnabled,
@@ -334,6 +335,11 @@ class LoginResource(MethodView):
         except LdapGroupNotFoundException as exception:
             current_app.logger.error(f"LDAP login impossible: {exception}")
             return {"login": False}, 409
+        except LdapUnavailableException:
+            return (
+                {"login": False, "message": "The directory is unavailable."},
+                400,
+            )
         except IsUserLimitReachedException:
             current_app.logger.info(
                 f"User {mask_email(email)} can't be created: user limit reached."
@@ -582,8 +588,19 @@ class ChangePasswordResource(MethodView):
             return {"error": True, "message": "Password is too short."}, 400
         except InactiveUserException:
             return {"error": True, "message": "User is unactive."}, 400
-        except WrongPasswordException:
+        except (WrongUserException, WrongPasswordException):
             return {"error": True, "message": "Old password is wrong."}, 400
+        except LdapGroupNotFoundException as exception:
+            current_app.logger.error(f"LDAP login impossible: {exception}")
+            return (
+                {"error": True, "message": "The directory is unavailable."},
+                400,
+            )
+        except LdapUnavailableException:
+            return (
+                {"error": True, "message": "The directory is unavailable."},
+                400,
+            )
         except TooManyLoginFailedAttempts:
             # check_auth applies the login lockout here too. The caller
             # holds a token for the account, so the true answer discloses

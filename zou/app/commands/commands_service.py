@@ -18,11 +18,13 @@ from ldap3.core.exceptions import (
     LDAPException,
     LDAPInvalidCredentialsResult,
     LDAPInvalidFilterError,
-    LDAPPasswordIsMandatoryError,
+    LDAPReferralResult,
+    LDAPSizeLimitExceededResult,
     LDAPSocketOpenError,
     LDAPSocketReceiveError,
     LDAPSSLConfigurationError,
     LDAPStartTLSError,
+    LDAPTimeLimitExceededResult,
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.expression import not_
@@ -38,7 +40,9 @@ from zou.app.commands import (
 from zou.app.exceptions import (
     IsUserLimitReachedException,
     LdapAmbiguousGroupException,
+    LdapConfigurationException,
     LdapGroupNotFoundException,
+    LdapUnreadableGroupException,
     PersonNotFoundException,
 )
 from zou.app.models.entity import Entity
@@ -302,11 +306,12 @@ def init_data(domain="3d"):
         output.success("The task statuses are ready.")
 
 
-def _ldap_update_persons(users):
+def _ldap_update_persons(users, skipped_entries):
     """
     Align the persons with the users of the directory:
 
     - disable the persons whose user is not in the directory,
+    - leave the persons whose directory entry is skipped untouched,
     - leave the protected and local accounts untouched,
     - update the persons whose user is in the directory,
     - create a person for each active user that has no person,
@@ -318,7 +323,7 @@ def _ldap_update_persons(users):
         users
     )
     found_ids = left_ids + [p[0]["id"] for p in persons_to_update]
-    _ldap_disable_missing_persons(found_ids)
+    _ldap_disable_missing_persons(found_ids, skipped_entries)
 
     failures = 0
     for person, user in persons_to_update:
@@ -376,20 +381,33 @@ def _ldap_match_persons(users):
     return left_ids, persons_to_update, persons_to_create
 
 
-def _ldap_disable_missing_persons(found_ids):
+def _ldap_disable_missing_persons(found_ids, skipped_entries):
     """
-    Disable the active LDAP persons whose id is not in found_ids.
+    Disable the active LDAP persons whose id is not in found_ids. A person
+    whose directory entry is skipped or that the sync must leave alone
+    stays untouched.
     """
     for person in (
         Person.query.filter_by(is_generated_from_ldap=True, active=True)
         .filter(not_(Person.id.in_(found_ids)))
         .all()
     ):
-        conflict = ldap_service.get_sync_conflict(person.serialize())
+        serialized_person = person.serialize()
+        conflict = ldap_service.get_sync_conflict(serialized_person)
         if conflict is not None:
             _ldap_alert(
                 f"User {person.desktop_login} not found in LDAP, left "
                 f"untouched: {conflict}."
+            )
+            continue
+        skipped_entry = ldap_service.find_skipped_entry(
+            serialized_person, skipped_entries
+        )
+        if skipped_entry is not None:
+            _ldap_alert(
+                f"User {person.desktop_login} left untouched: the entry "
+                f"{skipped_entry['dn']} has no "
+                f"{skipped_entry['missing_attribute']} attribute."
             )
             continue
         persons_service.update_person(
@@ -532,11 +550,13 @@ def sync_with_ldap_server():
     Return the number of users that Zou cannot update or create.
     """
     settings = ldap_service.get_settings()
+    skipped_entries = []
     try:
         conn = ldap_service.open_service_connection(settings)
-        users = ldap_service.search_users(conn, settings)
+        users = ldap_service.search_users(conn, settings, skipped_entries)
     except (
         LDAPException,
+        LdapConfigurationException,
         LdapGroupNotFoundException,
     ) as exception:
         _ldap_sync_error(settings, exception)
@@ -547,7 +567,7 @@ def sync_with_ldap_server():
             "The directory has no user. Examine LDAP_BASE_DN and "
             "LDAP_GROUP. Zou did not change an account."
         )
-    return _ldap_update_persons(users)
+    return _ldap_update_persons(users, skipped_entries)
 
 
 def _ldap_sync_error(settings, exception):
@@ -555,10 +575,15 @@ def _ldap_sync_error(settings, exception):
     Explain why the sync stopped before any change, then exit.
     """
     server = f"{settings['LDAP_HOST']}:{settings['LDAP_PORT']}"
-    if isinstance(exception, LDAPPasswordIsMandatoryError):
-        reason = "LDAP_PASSWORD is not set."
+    if isinstance(exception, LdapConfigurationException):
+        reason = f"{exception}."
     elif isinstance(exception, LdapAmbiguousGroupException):
         reason = f"{exception}"
+    elif isinstance(exception, LdapUnreadableGroupException):
+        reason = (
+            f"{exception}: let LDAP_USER read this attribute, or add a "
+            "member to the group."
+        )
     elif isinstance(exception, LdapGroupNotFoundException):
         reason = (
             f"{exception}. Check LDAP_GROUP, the LDAP_*_GROUP settings and "
@@ -568,6 +593,19 @@ def _ldap_sync_error(settings, exception):
         reason = (
             f"{server} did not answer within LDAP_TIMEOUT "
             f"({settings['LDAP_TIMEOUT']} s)."
+        )
+    elif isinstance(
+        exception, (LDAPSizeLimitExceededResult, LDAPTimeLimitExceededResult)
+    ):
+        reason = (
+            f"{server} cut a search short ({exception.description}): raise "
+            "its size and time limits for LDAP_USER."
+        )
+    elif isinstance(exception, LDAPReferralResult):
+        reason = (
+            f"{server} refers the search to another server that cannot be "
+            "followed: check LDAP_BASE_DN, LDAP_FOLLOW_REFERRALS and "
+            "LDAP_ALLOWED_REFERRAL_HOSTS."
         )
     elif isinstance(exception, LDAPStartTLSError):
         reason = (

@@ -114,10 +114,10 @@ def openldap_person(login):
 
 def openldap_group(name, members):
     """
-    Attributes of an OpenLDAP group with the given member DNs.
+    Attributes of an OpenLDAP group with the given member DNs. Without any,
+    the group has no uniqueMember, as when the account cannot read it.
     """
-    return {
-        "objectClass": "groupOfUniqueNames",
-        "cn": name,
-        "uniqueMember": members,
-    }
+    group = {"objectClass": "groupOfUniqueNames", "cn": name}
+    if members:
+        group["uniqueMember"] = members
+    return group

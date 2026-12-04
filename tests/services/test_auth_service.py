@@ -28,6 +28,8 @@ from zou.app.exceptions import (
     LdapAmbiguousGroupException,
     LdapAmbiguousUserException,
     LdapGroupNotFoundException,
+    LdapUnavailableException,
+    LdapUnreadableGroupException,
     MissingOTPException,
     NoAuthStrategyConfigured,
     TooManyLoginFailedAttempts,
@@ -250,7 +252,7 @@ class LdapStrategyTestCase(AuthTestCase):
             connection.side_effect = LDAPSocketReceiveError(
                 "error receiving data: timed out"
             )
-            self.assertRaises(TimeoutError, self.authenticate)
+            self.assertRaises(LdapUnavailableException, self.authenticate)
         self.assertEqual(self.failed_attemps(), 0)
 
     def test_the_bind_uses_start_tls(self):
@@ -401,6 +403,28 @@ class LdapLegacyDirectoryTestCase(LdapDirectoryMixin, AuthTestCase):
         self.use_directory([self.jdoe()], LDAP_GROUP=self.group)
         self.assert_logs_in()
 
+    def test_a_group_with_unreadable_members_is_skipped(self):
+        self.use_openldap(
+            [self.openldap_jdoe(), (self.group, openldap_group("Kitsu", []))],
+            LDAP_GROUP=self.group,
+        )
+        self.assert_logs_in()
+
+    def test_a_protected_account_needs_its_password_only(self):
+        """
+        The sync leaves it alone, whatever the directory says: a backup
+        admin must not be locked out.
+        """
+        self.use_directory(
+            [self.kitsu_group(), self.jdoe(userAccountControl=514)],
+            LDAP_GROUP=self.group,
+            LDAP_EXCLUDED_ACCOUNTS="jdoe",
+        )
+        with mock.patch.object(config, "PROTECTED_ACCOUNTS", [self.email]):
+            self.assert_logs_in()
+            self.assertRaises(WrongPasswordException, self.authenticate, "bad")
+        self.assertRaises(WrongUserException, self.authenticate, "secret")
+
     def test_an_unreadable_entry_logs_in(self):
         self.use_directory([self.jdoe()], LDAP_GROUP=self.group)
         with mock.patch.object(
@@ -540,6 +564,37 @@ class LdapSearchBindTestCase(LdapDirectoryMixin, AuthTestCase):
         self.assertRaises(LdapGroupNotFoundException, self.login, "jdoe")
         self.assertTrue(Person.get(person["id"]).active)
 
+    def test_unreadable_group_members_change_nobody(self):
+        """
+        The service account finds the group but cannot read its members,
+        for LDAP_GROUP then for a role group.
+        """
+        group = f"cn=Kitsu,ou=Groups,{BASE_DN}"
+        person = self.ldap_person(role="admin")
+        jdoe = {**openldap_person("jdoe"), "userPassword": "secret"}
+        for setting in ["LDAP_GROUP", "LDAP_ADMIN_GROUP"]:
+            for nested in [False, True]:
+                with self.subTest(setting=setting, nested=nested):
+                    self.use_directory(
+                        [
+                            (f"uid=jdoe,ou=People,{BASE_DN}", jdoe),
+                            (group, openldap_group("Kitsu", [])),
+                        ],
+                        **{
+                            "LDAP_IS_AD_SIMPLE": False,
+                            "LDAP_NESTED_GROUPS": nested,
+                            "LDAP_GROUP": "",
+                            "LDAP_ADMIN_GROUP": "",
+                            setting: group,
+                        },
+                    )
+                    self.assertRaises(
+                        LdapUnreadableGroupException, self.login, "jdoe"
+                    )
+                    stored = Person.get(person["id"])
+                    self.assertTrue(stored.active)
+                    self.assertEqual(stored.role.code, "admin")
+
     def test_unreachable_directory_deactivates_nobody(self):
         self.use_directory([self.jdoe()])
         person = self.ldap_person()
@@ -548,7 +603,7 @@ class LdapSearchBindTestCase(LdapDirectoryMixin, AuthTestCase):
             "open_service_connection",
             side_effect=LDAPSocketOpenError("unreachable"),
         ):
-            self.assertRaises(LDAPSocketOpenError, self.login, "jdoe")
+            self.assertRaises(LdapUnavailableException, self.login, "jdoe")
         self.assertTrue(Person.get(person["id"]).active)
 
     def test_ambiguous_result_deactivates_nobody(self):
@@ -590,7 +645,7 @@ class LdapSearchBindTestCase(LdapDirectoryMixin, AuthTestCase):
             "search_entries",
             side_effect=LDAPSocketOpenError("lost"),
         ):
-            self.assertRaises(LDAPSocketOpenError, self.login, "jdoe")
+            self.assertRaises(LdapUnavailableException, self.login, "jdoe")
         self.assertTrue(Person.get(person["id"]).active)
 
     def test_user_limit_reached_creates_nobody(self):
@@ -717,6 +772,24 @@ class LdapSearchBindTestCase(LdapDirectoryMixin, AuthTestCase):
             )
         check_user_password.assert_not_called()
         self.assertIsNone(Person.get_by(email="jdoe@studio.local"))
+
+    def test_wrong_login_attribute_deactivates_nobody(self):
+        """
+        The entry is found, so the person is not gone: LDAP_LOGIN_ATTRIBUTE
+        is wrong, uid on Active Directory for example.
+        """
+        self.use_directory([self.jdoe()], LDAP_LOGIN_ATTRIBUTE="uid")
+        person = self.ldap_person()
+        self.assertRaises(WrongUserException, self.login, "jdoe@studio.local")
+        self.assertTrue(Person.get(person["id"]).active)
+
+    def test_entry_without_account_control_deactivates_nobody(self):
+        dn, attributes = self.jdoe()
+        del attributes["userAccountControl"]
+        self.use_directory([(dn, attributes)])
+        person = self.ldap_person()
+        self.assertRaises(WrongUserException, self.login, "jdoe")
+        self.assertTrue(Person.get(person["id"]).active)
 
     def test_unknown_identifier(self):
         self.use_directory([self.jdoe()])
@@ -855,7 +928,7 @@ class LdapSearchBindTestCase(LdapDirectoryMixin, AuthTestCase):
                 "error receiving data: timed out"
             ),
         ):
-            self.assertRaises(TimeoutError, self.login, "jdoe")
+            self.assertRaises(LdapUnavailableException, self.login, "jdoe")
         self.assertTrue(Person.get(person["id"]).active)
 
     def test_missing_ca_file(self):

@@ -27,7 +27,9 @@ from zou.app.exceptions import (
     LdapAccountConflictException,
     LdapAmbiguousGroupException,
     LdapAmbiguousUserException,
+    LdapConfigurationException,
     LdapGroupNotFoundException,
+    LdapUnreadableGroupException,
     WrongPasswordException,
 )
 from zou.app.models.person import Person
@@ -366,8 +368,10 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         )
         conn = ldap_service.open_service_connection(settings)
         with mock.patch.object(
-            ldap_service, "paged_search", wraps=ldap_service.paged_search
-        ) as paged_search:
+            ldap_service,
+            "search_directory",
+            wraps=ldap_service.search_directory,
+        ) as search_directory:
             entry = ldap_service.find_user_entry(conn, settings, "bob")
             role = ldap_service.get_entry_role(conn, settings, entry)
             other_conn = ldap_service.open_service_connection(settings)
@@ -375,8 +379,8 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         self.assertEqual(role, "admin")
         group_reads = [
             call
-            for call in paged_search.call_args_list
-            if call.args[2] == "(objectClass=groupOfUniqueNames)"
+            for call in search_directory.call_args_list
+            if call.args[3] == "(objectClass=groupOfUniqueNames)"
         ]
         self.assertEqual(len(group_reads), 2)
 
@@ -388,6 +392,52 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         with self.assertRaises(LdapGroupNotFoundException):
             ldap_service.get_group_member_dns(conn, settings)
 
+    def test_get_group_member_dns_unreadable_subgroup(self):
+        """
+        The members of an unreadable subgroup would be taken for persons
+        out of the group. A group out of the tree does not matter.
+        """
+        groups = f"ou=Groups,{BASE_DN}"
+        settings = self.nested_openldap_directory(
+            [
+                (f"cn=Hidden,{groups}", openldap_group("Hidden", [])),
+                (
+                    f"cn=Parent,{groups}",
+                    openldap_group(
+                        "Parent",
+                        [
+                            f"uid=alice,ou=People,{BASE_DN}",
+                            f"cn=Hidden,{groups}",
+                        ],
+                    ),
+                ),
+            ],
+            LDAP_NESTED_GROUPS=True,
+        )
+        conn = ldap_service.open_service_connection(settings)
+        self.assertEqual(
+            len(ldap_service.get_group_member_dns(conn, settings)), 3
+        )
+        with self.assertRaises(LdapUnreadableGroupException) as context:
+            ldap_service.get_group_member_dns(conn, settings, "Parent")
+        self.assertIn("cn=Hidden", str(context.exception))
+
+    def test_sync_with_unreadable_role_group_members_keeps_roles(self):
+        person_id = self.ldap_person_with_role("alice", "admin")["id"]
+        settings = self.nested_openldap_directory(
+            [
+                (
+                    f"cn=Admins,ou=Groups,{BASE_DN}",
+                    openldap_group("Admins", []),
+                )
+            ],
+            LDAP_ADMIN_GROUP="Admins",
+        )
+        errors = self.failed_sync(settings)
+        self.assertIn("cn=Admins", errors)
+        self.assertIn("uniqueMember", errors)
+        self.assertEqual(Person.get(person_id).role.code, "admin")
+
     def test_open_service_connection_without_password(self):
         for mode in [
             {"LDAP_IS_AD_SIMPLE": True},
@@ -395,9 +445,7 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
             {"LDAP_IS_AD_SIMPLE": False},
         ]:
             settings = self.directory([], LDAP_PASSWORD="", **mode)
-            with self.assertRaises(
-                ldap3.core.exceptions.LDAPPasswordIsMandatoryError
-            ):
+            with self.assertRaises(LdapConfigurationException):
                 ldap_service.open_service_connection(settings)
 
     def connection_kwargs(self, settings):
@@ -431,9 +479,7 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
 
     def test_connect_ssl_and_start_tls(self):
         settings = self.tls_settings(LDAP_START_TLS=True)
-        with self.assertRaises(
-            ldap3.core.exceptions.LDAPSSLConfigurationError
-        ):
+        with self.assertRaises(LdapConfigurationException):
             ldap_service.connect(settings, "user", "secret", ldap3.SIMPLE)
 
     def test_get_login_attribute_default(self):
@@ -458,9 +504,7 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
     def test_get_login_attribute_invalid(self):
         for attribute in ["uid)(objectClass=*", "a b", "-uid"]:
             settings = self.directory([], LDAP_LOGIN_ATTRIBUTE=attribute)
-            with self.assertRaises(
-                ldap3.core.exceptions.LDAPInvalidFilterError
-            ):
+            with self.assertRaises(LdapConfigurationException):
                 ldap_service.get_login_attribute(settings)
 
     def test_search_users_custom_login_attribute(self):
@@ -531,28 +575,21 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         self.assertEqual(user["email"], "jdoe@studio.local")
         self.assertEqual(user["thumbnail"], b"photo")
 
-    def photo_directory(self, **overrides):
+    def photo_directory(self, photo=b"photo", **overrides):
         return self.directory(
             [
                 (
                     f"cn=jdoe,cn=Users,{BASE_DN}",
-                    ad_user("jdoe", thumbnailPhoto=b"photo"),
+                    ad_user("jdoe", thumbnailPhoto=photo),
                 )
             ],
             **overrides,
         )
 
     def test_sync_imports_the_photo_by_default(self):
-        settings = self.photo_directory()
-        with mock.patch.object(
-            commands_service, "_ldap_save_thumbnail"
-        ) as save_thumbnail:
-            self.sync(settings)
-        person = persons_service.get_person_by_desktop_login("jdoe")
-        save_thumbnail.assert_called_once()
-        self.assertEqual(save_thumbnail.call_args.args[0]["id"], person["id"])
-        self.assertEqual(
-            save_thumbnail.call_args.args[1]["thumbnail"], b"photo"
+        self.assertIn(
+            "store the photo of the user jdoe",
+            self.sync(self.photo_directory()),
         )
 
     def test_sync_without_photo_import(self):
@@ -560,11 +597,7 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         self.assertNotIn(
             "thumbnailPhoto", ldap_service.get_user_attributes(settings)
         )
-        with mock.patch.object(
-            commands_service, "_ldap_save_thumbnail"
-        ) as save_thumbnail:
-            self.sync(settings)
-        save_thumbnail.assert_not_called()
+        self.assertNotIn("photo", self.sync(settings))
         person = persons_service.get_person_by_desktop_login("jdoe")
         self.assertEqual(person["first_name"], "Given")
 
@@ -587,9 +620,7 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
             "LDAP_THUMBNAIL_ATTRIBUTE",
         ]:
             settings = self.directory([], **{key: "mail)(cn=*"})
-            with self.assertRaises(
-                ldap3.core.exceptions.LDAPInvalidFilterError
-            ):
+            with self.assertRaises(LdapConfigurationException):
                 ldap_service.get_user_attributes(settings)
 
     def role_directory(self, **overrides):
@@ -713,12 +744,10 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
             is_generated_from_ldap=True,
         )
 
-    def test_save_thumbnail_uses_a_private_temporary_folder(self):
-        person = persons_service.create_person(
-            "dave@studio.local", b"", "Dave", "Doe"
-        )
+    def test_sync_stores_the_photo_from_a_private_folder(self):
         photo = io.BytesIO()
         Image.new("RGB", (8, 8), "red").save(photo, "JPEG")
+        settings = self.photo_directory(photo=photo.getvalue())
         stored = []
 
         def add_picture(prefix, instance_id, path):
@@ -727,16 +756,12 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         with mock.patch.object(
             commands_service.file_store, "add_picture", add_picture
         ):
-            saved = commands_service._ldap_save_thumbnail(
-                person,
-                {"desktop_login": "dave", "thumbnail": photo.getvalue()},
-            )
-        self.assertTrue(saved)
+            self.sync(settings)
         path, folder_mode = stored[0]
         self.assertNotEqual(os.path.dirname(path), "/tmp")
         self.assertEqual(folder_mode & 0o077, 0)
         self.assertFalse(os.path.exists(os.path.dirname(path)))
-        self.assertTrue(Person.get(person["id"]).has_avatar)
+        self.assertTrue(Person.get_by(desktop_login="jdoe").has_avatar)
 
     def test_sync_applies_role_groups(self):
         settings = self.role_directory()
@@ -751,6 +776,28 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         self.assertEqual(
             Person.get_by(desktop_login="carol").role.code, "client"
         )
+
+    def test_sync_never_raises_a_role_without_group(self):
+        """
+        With an admin group only, a client or a vendor in no role group
+        must not become a user, a higher role.
+        """
+        settings = self.role_directory(
+            LDAP_MANAGER_GROUP="", LDAP_CLIENT_GROUP=""
+        )
+        bob = self.ldap_person_with_role("bob", "vendor")
+        carol = self.ldap_person_with_role("carol", "client")
+        dave = self.ldap_person_with_role("dave", "admin")
+        self.sync(settings)
+        self.assertEqual(Person.get(bob["id"]).role.code, "vendor")
+        self.assertEqual(Person.get(carol["id"]).role.code, "client")
+        self.assertEqual(Person.get(dave["id"]).role.code, "user")
+
+    def test_sync_client_out_of_the_client_group_becomes_user(self):
+        settings = self.role_directory()
+        dave = self.ldap_person_with_role("dave", "client")
+        self.sync(settings)
+        self.assertEqual(Person.get(dave["id"]).role.code, "user")
 
     def test_sync_keeps_role_without_role_group(self):
         settings = self.role_directory(
@@ -852,6 +899,103 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         self.assertIn("erin", errors)
         self.assertIn("PROTECTED_ACCOUNTS", errors)
 
+    def ldap_person(self, login, ldap_uid=None):
+        """
+        Create an active LDAP person and return its id.
+        """
+        return persons_service.create_person(
+            f"{login}@studio.local",
+            b"",
+            login.title(),
+            "Doe",
+            desktop_login=login,
+            is_generated_from_ldap=True,
+            ldap_uid=ldap_uid,
+        )["id"]
+
+    def openldap_sync_without_login(self, group_members=None, **attributes):
+        """
+        Run the sync on a directory where the entry of jdoe has lost its
+        login, and return what it wrote on the error output.
+        """
+        people = f"ou=People,{BASE_DN}"
+        nologin = {**openldap_person("jdoe"), **attributes}
+        del nologin["uid"]
+        entries = [
+            (f"uid=alice,{people}", openldap_person("alice")),
+            (f"cn=jdoe,{people}", nologin),
+        ]
+        options = {"LDAP_IS_AD_SIMPLE": False}
+        if group_members is not None:
+            entries.append(
+                (
+                    f"cn=Kitsu,ou=Groups,{BASE_DN}",
+                    openldap_group("Kitsu", group_members),
+                )
+            )
+            options["LDAP_GROUP"] = "Kitsu"
+        return self.sync(self.directory(entries, **options))
+
+    def test_sync_keeps_the_person_of_an_entry_without_login(self):
+        person_id = self.ldap_person("jdoe", "uid-jdoe")
+        gone_id = self.ldap_person("gone", "uid-gone")
+        errors = self.openldap_sync_without_login(
+            uniqueIdentifier="uid-jdoe", mail="renamed@studio.local"
+        )
+        person = Person.get(person_id)
+        self.assertTrue(person.active)
+        self.assertEqual(person.email, "jdoe@studio.local")
+        self.assertIn("jdoe left untouched", errors)
+        self.assertIn("no uid attribute", errors)
+        self.assertFalse(Person.get(gone_id).active)
+
+    def test_sync_keeps_the_person_of_an_entry_without_login_by_email(self):
+        person_id = self.ldap_person("jdoe")
+        self.openldap_sync_without_login(mail="JDoe@studio.local")
+        self.assertTrue(Person.get(person_id).active)
+
+    def test_sync_disables_the_person_of_another_entry_without_login(self):
+        """
+        The directory uids differ: the entry is another user that got the
+        email of a person gone from the directory.
+        """
+        person_id = self.ldap_person("jdoe", "uid-old")
+        self.openldap_sync_without_login(uniqueIdentifier="uid-new")
+        self.assertFalse(Person.get(person_id).active)
+
+    def test_sync_disables_an_inactive_entry_without_login(self):
+        person_id = self.ldap_person("jdoe", "uid-jdoe")
+        self.openldap_sync_without_login(
+            uniqueIdentifier="uid-jdoe", organizationalStatus="inactive"
+        )
+        self.assertFalse(Person.get(person_id).active)
+
+    def test_sync_disables_an_entry_without_login_out_of_the_group(self):
+        person_id = self.ldap_person("jdoe", "uid-jdoe")
+        alice = f"uid=alice,ou=People,{BASE_DN}"
+        jdoe = f"cn=jdoe,ou=People,{BASE_DN}"
+        self.openldap_sync_without_login(
+            [alice, jdoe], uniqueIdentifier="uid-jdoe"
+        )
+        self.assertTrue(Person.get(person_id).active)
+        self.openldap_sync_without_login([alice], uniqueIdentifier="uid-jdoe")
+        self.assertFalse(Person.get(person_id).active)
+
+    def test_sync_keeps_the_person_of_an_entry_without_account_control(self):
+        person_id = self.ldap_person("jdoe")
+        attributes = ad_user("jdoe")
+        del attributes["userAccountControl"]
+        errors = self.sync(
+            self.directory(
+                [
+                    (f"cn=jdoe,cn=Users,{BASE_DN}", attributes),
+                    (f"cn=bob,cn=Users,{BASE_DN}", ad_user("bob")),
+                ]
+            )
+        )
+        self.assertTrue(Person.get(person_id).active)
+        self.assertIn("no userAccountControl attribute", errors)
+
     def test_sync_never_takes_over_a_local_account(self):
         settings = self.role_directory()
         local = persons_service.create_person(
@@ -931,6 +1075,21 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         conn = ldap_service.open_service_connection(settings)
         users = ldap_service.search_users(conn, settings)
         self.assertIs(users[0]["active"], False)
+
+    def test_search_users_skips_a_contact(self):
+        contact = ad_user("contact")
+        del contact["userAccountControl"]
+        settings = self.directory(
+            [
+                (f"cn=contact,cn=Users,{BASE_DN}", contact),
+                (f"cn=jdoe,cn=Users,{BASE_DN}", ad_user("jdoe")),
+            ]
+        )
+        conn = ldap_service.open_service_connection(settings)
+        with self.assertLogs(app.logger, "WARNING") as logs:
+            users = ldap_service.search_users(conn, settings)
+        self.assertEqual([user["desktop_login"] for user in users], ["jdoe"])
+        self.assertIn("no userAccountControl", "".join(logs.output))
 
     def test_search_users_excluded_entry_without_account_control(self):
         attributes = ad_user("svc2")
@@ -1227,17 +1386,163 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
             self.connection_kwargs(settings)["receive_timeout"], 7
         )
 
-    def test_connect_follows_referrals_by_default(self):
-        settings = self.tls_settings(LDAP_SSL=False)
-        self.assertIs(self.connection_kwargs(settings)["auto_referrals"], True)
+    def test_connect_without_timeout(self):
+        settings = self.tls_settings(LDAP_SSL=False, LDAP_TIMEOUT=0)
+        self.assertIsNone(self.connection_kwargs(settings)["receive_timeout"])
 
-    def test_connect_without_referrals(self):
-        settings = self.tls_settings(
-            LDAP_SSL=False, LDAP_FOLLOW_REFERRALS=False
-        )
+    def test_connect_leaves_the_referrals_to_the_search(self):
+        settings = self.tls_settings(LDAP_SSL=False)
         self.assertIs(
             self.connection_kwargs(settings)["auto_referrals"], False
         )
+
+    def search_result(self, conn, code, description, referrals=None):
+        """
+        Make the searches of the connection answer the given result, after
+        the entries found by the mock directory.
+        """
+        search = conn.search
+
+        def search_with_result(*args, **kwargs):
+            search(*args, **kwargs)
+            conn.result = {
+                "result": code,
+                "description": description,
+                "dn": "",
+                "message": "",
+                "referrals": referrals,
+                "type": "searchResDone",
+            }
+
+        patcher = mock.patch.object(conn, "search", search_with_result)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_search_cut_by_the_server_raises(self):
+        settings = self.photo_directory()
+        for code, description in [
+            (3, "timeLimitExceeded"),
+            (4, "sizeLimitExceeded"),
+        ]:
+            conn = ldap_service.open_service_connection(settings)
+            self.search_result(conn, code, description)
+            with self.assertRaises(ldap3.core.exceptions.LDAPOperationResult):
+                ldap_service.search_users(conn, settings)
+            with self.assertRaises(ldap3.core.exceptions.LDAPOperationResult):
+                ldap_service.find_user_entry(conn, settings, "jdoe")
+
+    def test_sync_cut_by_the_server_keeps_persons(self):
+        settings = self.photo_directory()
+        gone = self.ldap_person_with_role("gone", "user")
+        conn = ldap_service.open_service_connection(settings)
+        self.search_result(conn, 4, "sizeLimitExceeded")
+        with mock.patch.object(
+            ldap_service, "open_service_connection", return_value=conn
+        ):
+            self.assertIn("sizeLimitExceeded", self.failed_sync(settings))
+        self.assertTrue(Person.get(gone["id"]).active)
+
+    def referred_search(self, referral, **overrides):
+        """
+        Run a paged search on a directory that refers it to another server.
+        Return the found logins and the settings of the second connection.
+        """
+        settings = self.directory(
+            [
+                (f"cn={login},cn=Users,{BASE_DN}", ad_user(login))
+                for login in ["alice", "bob", "carol"]
+            ],
+            LDAP_ALLOWED_REFERRAL_HOSTS="dc2.studio.local",
+            **overrides,
+        )
+        with mock.patch.dict(
+            settings, {"LDAP_SSL": False, "LDAP_START_TLS": False}
+        ):
+            conn = ldap_service.open_service_connection(settings)
+            referred_conn = ldap_service.open_service_connection(settings)
+        conn.server.allowed_referral_hosts = (
+            ldap_service.get_allowed_referral_hosts(settings)
+        )
+        self.search_result(conn, 10, "referral", [referral])
+        with mock.patch.object(
+            ldap_service, "SEARCH_PAGE_SIZE", 2
+        ), mock.patch.object(
+            ldap_service, "connect", return_value=referred_conn
+        ) as connect:
+            entries = ldap_service.search_directory(
+                conn,
+                settings,
+                BASE_DN,
+                "(objectClass=person)",
+                ["cn"],
+                paged=True,
+            )
+        self.assertEqual(connect.call_args.args[1:3], (conn.user, "p"))
+        return sorted(entry.cn.value for entry in entries), (
+            connect.call_args.args[0]
+        )
+
+    def test_referral_followed_for_every_page(self):
+        logins, settings = self.referred_search(
+            f"ldap://dc2.studio.local:1389/{BASE_DN}"
+        )
+        self.assertEqual(logins, ["alice", "bob", "carol"])
+        self.assertEqual(settings["LDAP_HOST"], "dc2.studio.local")
+        self.assertEqual(settings["LDAP_PORT"], 1389)
+        self.assertFalse(settings["LDAP_SSL"])
+
+    def test_referral_keeps_start_tls_and_the_certificate_check(self):
+        _, settings = self.referred_search(
+            f"ldap://dc2.studio.local/{BASE_DN}",
+            LDAP_START_TLS=True,
+            LDAP_VERIFY_CERTIFICATES=True,
+        )
+        self.assertTrue(settings["LDAP_START_TLS"])
+        self.assertEqual(settings["LDAP_PORT"], "389")
+        tls = ldap_service.get_tls(settings)
+        self.assertEqual(tls.validate, ssl.CERT_REQUIRED)
+        self.assertEqual(tls.sni, "dc2.studio.local")
+
+    def test_referral_to_ldaps_replaces_start_tls(self):
+        _, settings = self.referred_search(
+            f"ldaps://dc2.studio.local/{BASE_DN}", LDAP_START_TLS=True
+        )
+        self.assertTrue(settings["LDAP_SSL"])
+        self.assertFalse(settings["LDAP_START_TLS"])
+        self.assertEqual(settings["LDAP_PORT"], 636)
+
+    def test_referral_not_followed_raises(self):
+        """
+        No entry would pass for a user gone from the directory.
+        """
+        plain = f"ldap://dc2.studio.local:389/{BASE_DN}"
+        for referral, overrides in [
+            (plain, {"LDAP_FOLLOW_REFERRALS": False}),
+            (plain, {"LDAP_SSL": True}),
+            (f"ldap://evil.example.com/{BASE_DN}", {}),
+        ]:
+            with mock.patch.object(
+                ldap_service, "get_referred_settings"
+            ) as follow, self.assertRaises(
+                ldap3.core.exceptions.LDAPReferralResult
+            ):
+                self.referred_search(referral, **overrides)
+            follow.assert_not_called()
+
+    def test_referral_loop_raises(self):
+        settings = self.directory([])
+        conn = ldap_service.open_service_connection(settings)
+        conn.server.allowed_referral_hosts = [("*", True)]
+        self.search_result(conn, 10, "referral", [f"ldap://mock/{BASE_DN}"])
+        with mock.patch.object(
+            ldap_service, "connect", return_value=conn
+        ) as connect, self.assertRaises(
+            ldap3.core.exceptions.LDAPReferralResult
+        ):
+            ldap_service.search_directory(
+                conn, settings, BASE_DN, "(cn=jdoe)", ["cn"]
+            )
+        self.assertEqual(connect.call_count, ldap_service.MAX_REFERRALS)
 
     def test_referrals_stay_on_the_directory_host(self):
         settings = self.tls_settings(LDAP_SSL=False)
