@@ -41,6 +41,18 @@ class ProjectTasksConditionalGetTestCase(ApiDBTestCase):
         self.assertEqual(second.status_code, 304)
         self.assertEqual(second.get_data(), b"")
 
+    def test_a_validator_weakened_by_a_proxy_answers_304(self):
+        # Zou sends the validator weak, and nginx makes a strong one weak
+        # when it gzips. Thus, the browser sends it back with the W/ prefix.
+        # The 304 has the same validator as the 200 (RFC 9110, section
+        # 15.4.5).
+        first = self.get_response()
+        self.assertEqual(first.status_code, 200)
+        tag = first.headers["ETag"].removeprefix("W/")
+        second = self.get_response(headers={"If-None-Match": f"W/{tag}"})
+        self.assertEqual(second.status_code, 304)
+        self.assertEqual(second.headers.get("ETag"), first.headers["ETag"])
+
     def test_a_task_change_invalidates_the_etag(self):
         first = self.get_response()
         etag = first.headers.get("ETag")

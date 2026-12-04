@@ -31,9 +31,10 @@ def build_etag(*parts):
 def is_fresh(etag):
     """
     Tell whether the If-None-Match header of the client has the given
-    ETag.
+    ETag. The comparison is weak (RFC 9110, section 13.1.2). Thus, the tag
+    matches with or without the W/ prefix.
     """
-    return request.if_none_match.contains(etag)
+    return request.if_none_match.contains_weak(etag)
 
 
 def not_modified(etag):
@@ -56,9 +57,10 @@ def json_response(body, etag):
 def mark(response, etag):
     """
     Add the given ETag and the revalidation cache policy to an existing
-    response.
+    response. The ETag is weak because it comes from the inputs of the
+    response, not from its bytes.
     """
-    response.set_etag(etag)
+    response.set_etag(etag, weak=True)
     response.cache_control.private = True
     response.cache_control.no_cache = True
     return response
