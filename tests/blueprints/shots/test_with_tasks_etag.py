@@ -1,4 +1,7 @@
+from unittest import mock
+
 from tests.base import ApiDBTestCase
+from zou import __version__
 from zou.app.services import (
     subscriptions_service,
 )
@@ -120,6 +123,24 @@ class WithTasksConditionalGetTestCase(ApiDBTestCase):
             self.shots_path, headers={"If-None-Match": etag}
         )
         self.assertEqual(second.status_code, 200)
+
+    def test_a_zou_update_invalidates_the_board(self):
+        # A Zou update can change the board for the same data, for example
+        # with a new field. Most releases change only the last number of the
+        # version.
+        prefix, last = __version__.rsplit(".", 1)
+        next_version = f"{prefix}.{int(last) + 1}"
+        etag = self.get_etag(self.shots_path)
+        with mock.patch("zou.app.utils.http_cache.__version__", next_version):
+            second = self.get_response(
+                self.shots_path, headers={"If-None-Match": etag}
+            )
+        self.assertEqual(second.status_code, 200)
+        self.assertNotIn(second.headers.get("ETag"), (None, etag))
+        third = self.get_response(
+            self.shots_path, headers={"If-None-Match": etag}
+        )
+        self.assertEqual(third.status_code, 304)
 
     def test_the_compact_board_honors_the_validator_too(self):
         path = f"{self.shots_path}&compact=true"

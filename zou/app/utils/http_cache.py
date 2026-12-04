@@ -6,7 +6,7 @@ ETag must include every input that changes the response: a cheap signal
 of data freshness, the identity of the caller and the effective role.
 Thus, if the role or the account changes on the same browser, the
 revalidation fails. It does not validate a payload made for a different
-person.
+person. The build_etag function also adds the Zou version to the hash.
 
 The responses have the "private, no-cache" policy: the browser keeps the
 copy but revalidates it on each request. Thus, the server always decides
@@ -17,14 +17,17 @@ import hashlib
 
 from flask import current_app, request
 
+from zou import __version__
 from zou.app.utils.flask_utils import dumps_bytes
 
 
 def build_etag(*parts):
     """
     Hash the given inputs that change the response into an ETag value.
+    The hash also includes the Zou version, because a Zou update can
+    change the response for the same data.
     """
-    raw = "|".join(str(part) for part in parts)
+    raw = "|".join(str(part) for part in (__version__, *parts))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 

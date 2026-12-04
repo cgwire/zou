@@ -1,4 +1,7 @@
+from unittest import mock
+
 from tests.base import ApiDBTestCase
+from zou import __version__
 from zou.app.services import projects_service
 
 
@@ -60,6 +63,22 @@ class ProjectTasksConditionalGetTestCase(ApiDBTestCase):
         self.task.update({"priority": 3})
         second = self.get_response(headers={"If-None-Match": etag})
         self.assertEqual(second.status_code, 200)
+
+    def test_a_zou_update_invalidates_the_etag(self):
+        # A Zou update can change the listing for the same data, for example
+        # with a new field. Most releases change only the last number of the
+        # version.
+        prefix, last = __version__.rsplit(".", 1)
+        next_version = f"{prefix}.{int(last) + 1}"
+        first = self.get_response()
+        etag = first.headers.get("ETag")
+        self.assertIsNotNone(etag)
+        with mock.patch("zou.app.utils.http_cache.__version__", next_version):
+            second = self.get_response(headers={"If-None-Match": etag})
+        self.assertEqual(second.status_code, 200)
+        self.assertNotIn(second.headers.get("ETag"), (None, etag))
+        third = self.get_response(headers={"If-None-Match": etag})
+        self.assertEqual(third.status_code, 304)
 
     def test_the_validator_is_bound_to_the_caller(self):
         first = self.get_response()
