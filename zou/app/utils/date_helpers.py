@@ -195,10 +195,13 @@ def add_business_days_to_date(
     Add a number of business days to a date. The business days are the
     working days of the studio, from Monday to Sunday. By default, they are
     Monday to Friday. A week without a working day has no business day to
-    count: then the default week applies.
+    count: then the default week applies. A date on a day off first goes to
+    the next working day, as in Kitsu.
     """
     if not any(day > 0 for day in working_days):
         working_days = DEFAULT_WORKING_DAYS
+    while working_days[date.weekday()] <= 0:
+        date += datetime.timedelta(days=1)
     while nb_days > 0:
         date += datetime.timedelta(days=1)
         if working_days[date.weekday()] > 0:

@@ -135,6 +135,20 @@ class DateHelpersTestCase(unittest.TestCase):
             datetime.date(2024, 1, 14),
         )
 
+    def test_business_days_count_from_the_first_working_day(self):
+        # As in Kitsu, a date on a day off first goes to the next working
+        # day: a task that starts on a Saturday works its first day on the
+        # Monday.
+        saturday = datetime.date(2024, 1, 13)
+        self.assertEqual(
+            date_helpers.add_business_days_to_date(saturday, 0),
+            datetime.date(2024, 1, 15),
+        )
+        self.assertEqual(
+            date_helpers.add_business_days_to_date(saturday, 1),
+            datetime.date(2024, 1, 16),
+        )
+
     def test_business_days_of_a_week_without_working_day(self):
         # Such a week has no business day to count: the default week
         # applies, instead of a count that runs to the end of the calendar.
