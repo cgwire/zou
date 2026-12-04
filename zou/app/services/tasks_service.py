@@ -1094,12 +1094,17 @@ def update_preview_file_info(preview_file):
     return entity
 
 
-def get_project_tasks_fingerprint(project_id):
+def get_project_tasks_fingerprint(project_id, episode_filter=False):
     """
     Return a low-cost change signal for the tasks of the given project:
     the latest update date and the row count. Each create, update, delete
     or assignation changes at least one of them (an assignation saves the
     task).
+
+    With episode_filter, the signal also covers the entities and the row
+    of the project. The episode filter reads the parents of the entities.
+    For a member who is neither an admin nor a vendor, it also keeps only
+    the open projects.
     """
     max_updated_at, task_count = (
         Task.query.with_entities(
@@ -1108,7 +1113,24 @@ def get_project_tasks_fingerprint(project_id):
         .filter(Task.project_id == project_id)
         .one()
     )
-    return f"{max_updated_at}:{task_count}"
+    fingerprint = f"{max_updated_at}:{task_count}"
+    if episode_filter:
+        entity_updated_at, entity_count = (
+            Entity.query.with_entities(
+                func.max(Entity.updated_at), func.count(Entity.id)
+            )
+            .filter(Entity.project_id == project_id)
+            .one()
+        )
+        project_updated_at = (
+            Project.query.with_entities(Project.updated_at)
+            .filter(Project.id == project_id)
+            .scalar()
+        )
+        fingerprint += (
+            f"|{entity_updated_at}:{entity_count}|{project_updated_at}"
+        )
+    return fingerprint
 
 
 def get_full_task(task_id, user_id, minimal_persons=False):

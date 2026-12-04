@@ -91,3 +91,99 @@ class ProjectTasksConditionalGetTestCase(ApiDBTestCase):
         self.log_in_cg_artist()
         second = self.get_response(headers={"If-None-Match": etag})
         self.assertEqual(second.status_code, 200)
+
+    def use_episode_listing(self):
+        """
+        Put a shot task in the episode E01, and filter the listing on E01.
+        The episode E02 is the target of the moves.
+        """
+        self.episode_a = self.generate_fixture_episode("E01")
+        self.sequence_a = self.generate_fixture_sequence(
+            "SA", episode_id=self.episode_a.id
+        )
+        self.episode_b = self.generate_fixture_episode("E02")
+        self.sequence_b = self.generate_fixture_sequence(
+            "SB", episode_id=self.episode_b.id
+        )
+        self.shot = self.generate_fixture_shot(
+            "SH01", sequence_id=self.sequence_a.id
+        )
+        self.shot_task = self.generate_fixture_shot_task()
+        self.path = (
+            f"/data/projects/{self.project.id}/tasks"
+            f"?episode_id={self.episode_a.id}"
+        )
+
+    def get_task_ids(self, response):
+        return [task["id"] for task in response.get_json()]
+
+    def test_an_unchanged_episode_listing_answers_304(self):
+        self.use_episode_listing()
+        first = self.get_response()
+        self.assertEqual(first.status_code, 200)
+        second = self.get_response(
+            headers={"If-None-Match": first.headers["ETag"]}
+        )
+        self.assertEqual(second.status_code, 304)
+
+    def test_a_shot_moving_to_another_episode_invalidates_the_etag(self):
+        self.use_episode_listing()
+        first = self.get_response()
+        self.assertIn(str(self.shot_task.id), self.get_task_ids(first))
+        self.put(
+            f"data/entities/{self.shot.id}",
+            {"parent_id": str(self.sequence_b.id)},
+        )
+        second = self.get_response(
+            headers={"If-None-Match": first.headers["ETag"]}
+        )
+        self.assertEqual(second.status_code, 200)
+        self.assertNotIn(str(self.shot_task.id), self.get_task_ids(second))
+
+    def test_a_sequence_moving_to_another_episode_invalidates_the_etag(self):
+        self.use_episode_listing()
+        first = self.get_response()
+        self.assertIn(str(self.shot_task.id), self.get_task_ids(first))
+        self.put(
+            f"data/entities/{self.sequence_a.id}",
+            {"parent_id": str(self.episode_b.id)},
+        )
+        second = self.get_response(
+            headers={"If-None-Match": first.headers["ETag"]}
+        )
+        self.assertEqual(second.status_code, 200)
+        self.assertNotIn(str(self.shot_task.id), self.get_task_ids(second))
+
+    def test_closing_the_project_invalidates_the_etag_of_a_member(self):
+        # For a member who is neither an admin nor a vendor, the episode
+        # filter keeps only the open projects.
+        self.use_episode_listing()
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            str(self.project.id), self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+        first = self.get_response()
+        self.assertIn(str(self.shot_task.id), self.get_task_ids(first))
+        self.generate_fixture_project_closed_status()
+        self.project.update({"project_status_id": self.closed_status.id})
+        second = self.get_response(
+            headers={"If-None-Match": first.headers["ETag"]}
+        )
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(self.get_task_ids(second), [])
+
+    def test_an_entity_move_keeps_the_etag_of_the_full_listing(self):
+        # Without an episode, the listing reads only the tasks. Thus, an
+        # entity move does not change it.
+        self.use_episode_listing()
+        self.path = f"/data/projects/{self.project.id}/tasks"
+        first = self.get_response()
+        self.put(
+            f"data/entities/{self.shot.id}",
+            {"parent_id": str(self.sequence_b.id)},
+        )
+        second = self.get_response(
+            headers={"If-None-Match": first.headers["ETag"]}
+        )
+        self.assertEqual(second.status_code, 304)
