@@ -722,10 +722,10 @@ def get_project_board_fingerprint(project_id, user_id):
 def get_project_board_etag(criterions):
     """
     Build the conditional GET validator for a with-tasks board. If the request
-    is not for one project, return None. The validator is a hash of the board
-    fingerprint, the caller, its effective role and the resolved criterions
-    (vendor scoping included). Call it after the permission checks. The
-    effective role needs the resolved project.
+    is not for one project, return None. The validator is a hash of the Zou
+    version, the board fingerprint, the caller, its effective role, and the
+    resolved criterions (vendor scoping included). Call it after the
+    permission checks. The effective role needs the resolved project.
     """
     project_id = criterions.get("project_id")
     if project_id is None:

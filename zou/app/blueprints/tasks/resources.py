@@ -743,20 +743,24 @@ class ProjectTasksResource(MethodView, ArgsMixin):
         """
         projects_service.get_project(project_id)
         permissions_service.check_project_access(project_id)
-        # The validator hashes all the data that changes the response: the
-        # freshness signal of the tasks, the caller and its effective role.
-        # Thus, after a role change or an account switch in the same browser, a
-        # payload made for another person never validates.
+        # The validator hashes all the inputs that change the response: the
+        # Zou version, the freshness signal of the tasks, the caller, and its
+        # effective role. Thus, after a role change or an account switch in the
+        # same browser, a payload made for another person never validates.
+        # With an episode, the signal also covers the entities and the
+        # project, which the episode filter reads.
         current_user = persons_service.get_current_user()
+        episode_id = self.get_episode_id()
         etag = http_cache.build_etag(
-            tasks_service.get_project_tasks_fingerprint(project_id),
+            tasks_service.get_project_tasks_fingerprint(
+                project_id, episode_filter=episode_id is not None
+            ),
             current_user["id"],
             permissions.get_effective_role(),
         )
         if http_cache.is_fresh(etag):
             return http_cache.not_modified(etag)
         task_type_id = self.get_task_type_id()
-        episode_id = self.get_episode_id()
         tasks = todos_service.get_tasks_for_project(
             project_id,
             task_type_id=task_type_id,
