@@ -153,6 +153,35 @@ class ImportCsvTaskTypeEstimationsTestCase(ApiDBTestCase):
         self.assertEqual(task.estimation, 720)
         self.assertEqual(task.due_date.strftime("%Y-%m-%d"), "2024-01-09")
 
+    def test_import_due_date_follows_the_working_days_of_the_studio(self):
+        # The studio works from Sunday to Thursday: two days from a
+        # Thursday end on the Sunday.
+        organisation = organisation_service.get_organisation()
+        organisation_service.update_organisation(
+            organisation["id"], {"working_days": [1, 1, 1, 1, 0, 0, 1]}
+        )
+        self.generate_fixture_task()
+        task = self.import_estimations(
+            "Parent,Entity,Estimation,Start date\n"
+            "Props,Tree,1.5,2024-01-11\n"
+        )
+        self.assertEqual(task.due_date.strftime("%Y-%m-%d"), "2024-01-14")
+
+    def test_import_due_date_counts_from_the_first_working_day(self):
+        # The studio works from Sunday to Thursday: a one-day task that
+        # starts on a Friday, a day off, is due on the Sunday, as Kitsu
+        # computes it.
+        organisation = organisation_service.get_organisation()
+        organisation_service.update_organisation(
+            organisation["id"], {"working_days": [1, 1, 1, 1, 0, 0, 1]}
+        )
+        self.generate_fixture_task()
+        task = self.import_estimations(
+            "Parent,Entity,Estimation,Start date\nProps,Tree,1,2024-01-12\n"
+        )
+        self.assertEqual(task.start_date.strftime("%Y-%m-%d"), "2024-01-12")
+        self.assertEqual(task.due_date.strftime("%Y-%m-%d"), "2024-01-14")
+
     def test_import_estimation_in_hours(self):
         """
         An organisation that displays durations in hours sees and exports

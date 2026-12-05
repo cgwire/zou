@@ -6,6 +6,10 @@ from dateutil import relativedelta
 
 from zou.app.exceptions import WrongDateFormatException
 
+# The working days of a studio, from Monday to Sunday. 1 is a working day
+# and 0 is a day off.
+DEFAULT_WORKING_DAYS = (1, 1, 1, 1, 1, 0, 0)
+
 
 def get_now():
     """
@@ -184,13 +188,22 @@ def get_utc_from_local_datetime(date_obj, timezone):
     return localized.astimezone(pytz.utc).replace(tzinfo=None)
 
 
-def add_business_days_to_date(date, nb_days):
+def add_business_days_to_date(
+    date, nb_days, working_days=DEFAULT_WORKING_DAYS
+):
     """
-    Add a number of business days to a date. Business days are Monday to
-    Friday.
+    Add a number of business days to a date. The business days are the
+    working days of the studio, from Monday to Sunday. By default, they are
+    Monday to Friday. A week without a working day has no business day to
+    count: then the default week applies. A date on a day off first goes to
+    the next working day, as in Kitsu.
     """
+    if not any(day > 0 for day in working_days):
+        working_days = DEFAULT_WORKING_DAYS
+    while working_days[date.weekday()] <= 0:
+        date += datetime.timedelta(days=1)
     while nb_days > 0:
         date += datetime.timedelta(days=1)
-        if date.weekday() < 5:
+        if working_days[date.weekday()] > 0:
             nb_days -= 1
     return date

@@ -1,7 +1,7 @@
 from zou.app.exceptions import OrganisationNotFoundException
 from zou.app.models.organisation import Organisation
 from zou.app.services import base_service
-from zou.app.utils import cache, events
+from zou.app.utils import cache, date_helpers, events
 
 
 @cache.memoize_function(120)
@@ -16,6 +16,17 @@ def get_organisation(sensitive=False):
     if sensitive:
         return organisation.present()
     return organisation.present_minimal()
+
+
+def get_working_days():
+    """
+    Return the working days of the organisation, from Monday to Sunday. An
+    organisation cached by a Zou older than the working days has no such
+    field: until the cache expires, the studio works from Monday to Friday.
+    """
+    return get_organisation().get(
+        "working_days", list(date_helpers.DEFAULT_WORKING_DAYS)
+    )
 
 
 def clear_organisation_cache():

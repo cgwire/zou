@@ -13,6 +13,28 @@ from zou.app.utils.permissions import has_admin_permissions
 SPECS = load_specs(__file__, "openapi/organisation.yml")
 
 
+def parse_working_days(working_days):
+    """
+    Return the working days of a studio as floats. The week has 7 values,
+    from Monday to Sunday: 1 for a working day and 0 for a day off. A week
+    without a working day is not valid. JSON lets a week mix 1 and 1.0, and
+    the database driver refuses a list of mixed types: floats give it one.
+    Booleans are refused: Python takes True for 1.
+    """
+    if (
+        not isinstance(working_days, list)
+        or len(working_days) != 7
+        or any(
+            isinstance(day, bool) or day not in (0, 1) for day in working_days
+        )
+        or 1 not in working_days
+    ):
+        raise WrongParameterException(
+            "working_days must be 7 values of 0 or 1, with at least one 1."
+        )
+    return [float(day) for day in working_days]
+
+
 class OrganisationsResource(BaseModelsResource):
     def __init__(self):
         BaseModelsResource.__init__(self, Organisation)
@@ -54,6 +76,11 @@ class OrganisationsResource(BaseModelsResource):
         """
         return super().post()
 
+    def check_creation_integrity(self, data):
+        if "working_days" in data:
+            data["working_days"] = parse_working_days(data["working_days"])
+        return data
+
 
 class OrganisationResource(BaseModelResource):
     def __init__(self):
@@ -92,6 +119,8 @@ class OrganisationResource(BaseModelResource):
                 data["hours_by_day"] = float(data["hours_by_day"])
             except (TypeError, ValueError):
                 raise WrongParameterException("hours_by_day must be a number.")
+        if "working_days" in data:
+            data["working_days"] = parse_working_days(data["working_days"])
         return data
 
     def serialize_instance(self, data, relations=True):

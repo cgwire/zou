@@ -102,6 +102,7 @@ class TaskTypeEstimationsCsvImportResource(BaseCsvProjectImportResource):
 
     def prepare_import(self, project_id, task_type, episode_id=None):
         self.organisation = organisation_service.get_organisation()
+        self.working_days = organisation_service.get_working_days()
         self.reads_real_dates = (
             config.EXPERT_MODE_ENABLED and permissions.has_admin_permissions()
         )
@@ -360,6 +361,7 @@ class TaskTypeEstimationsCsvImportResource(BaseCsvProjectImportResource):
             new_data["due_date"] = date_helpers.add_business_days_to_date(
                 new_data["start_date"],
                 self.get_estimation_days(estimation) - 1,
+                self.working_days,
             )
 
         difficulty = self.read_cell(row, "Difficulty", WHOLE_NUMBER_FORMAT)
