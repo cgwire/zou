@@ -774,6 +774,31 @@ class ProjectBudgetRoutesTestCase(ApiDBTestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["department_id"], str(self.department.id))
 
+    def test_budget_entry_without_required_fields_is_refused(self):
+        self.generate_fixture_department()
+        budget = self._create_budget("Entry Budget")
+        path = (
+            f"/data/projects/{self.project_id}"
+            f"/budgets/{budget['id']}/entries"
+        )
+        entry_data = {
+            "department_id": str(self.department.id),
+            "start_date": "2024-01-01",
+            "months_duration": 6,
+            "daily_salary": 500,
+        }
+        for field in ["start_date", "months_duration", "daily_salary"]:
+            self.post(path, {**entry_data, field: None}, 400)
+            missing = {k: v for k, v in entry_data.items() if k != field}
+            self.post(path, missing, 400)
+        self.post(path, {**entry_data, "start_date": "not-a-date"}, 400)
+        self.assertEqual(self.get(path), [])
+
+        entry = self.post(path, entry_data, 200)
+        self.put(f"{path}/{entry['id']}", {"start_date": None}, 400)
+        self.put(f"{path}/{entry['id']}", {"start_date": "2024-02-01"})
+        self.assertEqual(self.get(path)[0]["start_date"], "2024-02-01")
+
     def test_a_budget_answers_only_under_its_project_and_budget(self):
         self.generate_fixture_department()
         budget = self._create_budget()
