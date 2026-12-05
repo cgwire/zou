@@ -2,9 +2,10 @@
 Pydantic schemas that validate the request bodies of the projects blueprint.
 """
 
+from datetime import date
 from typing import List, Literal, Optional
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from zou.app.utils.validation import BaseSchema
 
@@ -209,9 +210,9 @@ class BudgetEntrySchema(BaseSchema):
 
     department_id: str = Field(..., min_length=1)
     person_id: Optional[str] = None
-    start_date: Optional[str] = None
-    months_duration: Optional[int] = None
-    daily_salary: Optional[float] = None
+    start_date: date
+    months_duration: int
+    daily_salary: float
     position: Optional[str] = None
     seniority: Optional[str] = None
 
@@ -223,12 +224,22 @@ class BudgetEntryUpdateSchema(BaseSchema):
 
     department_id: Optional[str] = None
     person_id: Optional[str] = None
-    start_date: Optional[str] = None
+    start_date: Optional[date] = None
     months_duration: Optional[int] = None
     daily_salary: Optional[float] = None
     position: Optional[str] = None
     seniority: Optional[str] = None
     exceptions: Optional[dict] = Field(default={})
+
+    @field_validator("start_date", "months_duration", "daily_salary")
+    @classmethod
+    def refuse_null(cls, value):
+        """
+        The columns are NOT NULL: a field can be left out, not set to null.
+        """
+        if value is None:
+            raise ValueError("cannot be null")
+        return value
 
 
 class ScheduleVersionCopySchema(BaseSchema):
