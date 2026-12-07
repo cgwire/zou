@@ -45,8 +45,8 @@ class PreviewBackgroundFilesResource(BaseModelsResource):
         return data
 
     def post_creation(self, instance):
-        if instance.is_default:
-            files_service.reset_default_preview_background_files(instance.id)
+        # The other files stay the default until the file of this one is
+        # stored: the upload route deletes the row of a refused file.
         files_service.clear_preview_background_file_cache(str(instance.id))
         return instance.serialize(relations=True)
 

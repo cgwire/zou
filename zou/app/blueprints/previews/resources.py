@@ -1959,6 +1959,10 @@ class CreatePreviewBackgroundFileResource(MethodView):
                 )
             )
             files_service.clear_preview_background_file_cache(instance_id)
+            if preview_background_file["is_default"]:
+                files_service.reset_default_preview_background_files(
+                    instance_id
+                )
             self.emit_preview_background_file_event(preview_background_file)
             return preview_background_file, 201
 
