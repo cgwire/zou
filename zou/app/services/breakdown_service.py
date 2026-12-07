@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import DetachedInstanceError, StaleDataError
 
+from zou.app import db
 from zou.app.exceptions import (
     AssetInstanceNotFoundException,
     AssetNotFoundException,
@@ -101,18 +102,22 @@ def get_production_episodes_casting(project_id):
     castings = {}
     Episode = aliased(Entity, name="episode")
     links = (
-        EntityLink.query.join(Episode, EntityLink.entity_in_id == Episode.id)
-        .join(Entity, EntityLink.entity_out_id == Entity.id)
-        .join(EntityType, Entity.entity_type_id == EntityType.id)
-        .filter(Episode.project_id == project_id)
-        .filter(Entity.canceled != True)
-        .add_columns(
+        db.session.query(
+            EntityLink.entity_in_id,
+            EntityLink.entity_out_id,
+            EntityLink.nb_occurences,
+            EntityLink.label,
             Entity.name,
             EntityType.name,
             Entity.preview_file_id,
             Entity.is_shared,
             Entity.project_id,
         )
+        .join(Episode, EntityLink.entity_in_id == Episode.id)
+        .join(Entity, EntityLink.entity_out_id == Entity.id)
+        .join(EntityType, Entity.entity_type_id == EntityType.id)
+        .filter(Episode.project_id == project_id)
+        .filter(Entity.canceled != True)
         .order_by(
             EntityType.name,
             Entity.name,
@@ -120,27 +125,30 @@ def get_production_episodes_casting(project_id):
     )
 
     for (
-        link,
+        episode_id,
+        asset_id,
+        nb_occurences,
+        label,
         entity_name,
         entity_type_name,
         entity_preview_file_id,
         entity_is_shared,
         entity_project_id,
     ) in links:
-        episode_id = str(link.entity_in_id)
+        episode_id = str(episode_id)
         if episode_id not in castings:
             castings[episode_id] = []
         castings[episode_id].append(
             {
-                "asset_id": fields.serialize_value(link.entity_out_id),
+                "asset_id": fields.serialize_value(asset_id),
                 "name": entity_name,
                 "asset_name": entity_name,
                 "asset_type_name": entity_type_name,
                 "preview_file_id": fields.serialize_value(
                     entity_preview_file_id
                 ),
-                "nb_occurences": link.nb_occurences,
-                "label": link.label,
+                "nb_occurences": nb_occurences,
+                "label": label,
                 "is_shared": entity_is_shared,
                 "project_id": entity_project_id,
             }
@@ -161,12 +169,11 @@ def get_sequence_casting(sequence_id, project_id=None, episode_id=None):
     Shot = aliased(Entity, name="shot")
     Sequence = aliased(Entity, name="sequence")
     links = (
-        EntityLink.query.join(Shot, EntityLink.entity_in_id == Shot.id)
-        .join(Sequence, Shot.parent_id == Sequence.id)
-        .join(Entity, EntityLink.entity_out_id == Entity.id)
-        .join(EntityType, Entity.entity_type_id == EntityType.id)
-        .filter(Entity.canceled != True)
-        .add_columns(
+        db.session.query(
+            EntityLink.entity_in_id,
+            EntityLink.entity_out_id,
+            EntityLink.nb_occurences,
+            EntityLink.label,
             Entity.name,
             EntityType.name,
             Entity.preview_file_id,
@@ -174,6 +181,11 @@ def get_sequence_casting(sequence_id, project_id=None, episode_id=None):
             Entity.project_id,
             Sequence.name,
         )
+        .join(Shot, EntityLink.entity_in_id == Shot.id)
+        .join(Sequence, Shot.parent_id == Sequence.id)
+        .join(Entity, EntityLink.entity_out_id == Entity.id)
+        .join(EntityType, Entity.entity_type_id == EntityType.id)
+        .filter(Entity.canceled != True)
     )
 
     if sequence_id is not None:
@@ -192,7 +204,10 @@ def get_sequence_casting(sequence_id, project_id=None, episode_id=None):
         )
 
     for (
-        link,
+        shot_id,
+        asset_id,
+        nb_occurences,
+        label,
         entity_name,
         entity_type_name,
         entity_preview_file_id,
@@ -200,12 +215,12 @@ def get_sequence_casting(sequence_id, project_id=None, episode_id=None):
         entity_project_id,
         sequence_name,
     ) in links:
-        shot_id = str(link.entity_in_id)
+        shot_id = str(shot_id)
         if shot_id not in castings:
             castings[shot_id] = []
         castings[shot_id].append(
             {
-                "asset_id": fields.serialize_value(link.entity_out_id),
+                "asset_id": fields.serialize_value(asset_id),
                 "name": entity_name,
                 "asset_name": entity_name,
                 "asset_type_name": entity_type_name,
@@ -213,8 +228,8 @@ def get_sequence_casting(sequence_id, project_id=None, episode_id=None):
                 "preview_file_id": fields.serialize_value(
                     entity_preview_file_id
                 ),
-                "nb_occurences": link.nb_occurences,
-                "label": link.label,
+                "nb_occurences": nb_occurences,
+                "label": label,
                 "is_shared": entity_is_shared,
                 "project_id": entity_project_id,
             }
@@ -242,31 +257,47 @@ def get_asset_type_casting(project_id, asset_type_id):
     castings = {}
     Asset = aliased(Entity, name="asset")
     links = (
-        EntityLink.query.join(Asset, EntityLink.entity_in_id == Asset.id)
+        db.session.query(
+            EntityLink.entity_in_id,
+            EntityLink.entity_out_id,
+            EntityLink.nb_occurences,
+            EntityLink.label,
+            Entity.name,
+            EntityType.name,
+            Entity.preview_file_id,
+        )
+        .join(Asset, EntityLink.entity_in_id == Asset.id)
         .join(Entity, EntityLink.entity_out_id == Entity.id)
         .join(EntityType, Entity.entity_type_id == EntityType.id)
         .filter(Asset.project_id == project_id)
         .filter(Asset.entity_type_id == asset_type_id)
         .filter(Entity.canceled != True)
-        .add_columns(Entity.name, EntityType.name, Entity.preview_file_id)
         .order_by(EntityType.name, Entity.name)
     )
 
-    for link, entity_name, entity_type_name, entity_preview_file_id in links:
-        asset_id = str(link.entity_in_id)
-        if asset_id not in castings:
-            castings[asset_id] = []
-        castings[asset_id].append(
+    for (
+        parent_id,
+        asset_id,
+        nb_occurences,
+        label,
+        entity_name,
+        entity_type_name,
+        entity_preview_file_id,
+    ) in links:
+        parent_id = str(parent_id)
+        if parent_id not in castings:
+            castings[parent_id] = []
+        castings[parent_id].append(
             {
-                "asset_id": fields.serialize_value(link.entity_out_id),
+                "asset_id": fields.serialize_value(asset_id),
                 "name": entity_name,
                 "asset_name": entity_name,
                 "asset_type_name": entity_type_name,
                 "preview_file_id": fields.serialize_value(
                     entity_preview_file_id
                 ),
-                "nb_occurences": link.nb_occurences,
-                "label": link.label,
+                "nb_occurences": nb_occurences,
+                "label": label,
             }
         )
     return castings
