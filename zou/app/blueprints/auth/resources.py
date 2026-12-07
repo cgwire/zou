@@ -314,9 +314,6 @@ class LoginResource(MethodView):
                 f"User {email} can't be created: user limit reached."
             )
             return {"login": False, "message": "User limit reached."}, 400
-        except TimeoutError:
-            current_app.logger.info("Timeout occurs while logging in.")
-            return {"login": False}, 400
         except InactiveUserException:
             current_app.logger.info(f"User {email} is unactive.")
             return (
@@ -370,7 +367,8 @@ class LoginResource(MethodView):
                 },
                 400,
             )
-        except OperationalError as exception:
+        # TimeoutError: every connection of the pool stayed busy.
+        except (OperationalError, TimeoutError) as exception:
             current_app.logger.error(exception, exc_info=1)
             return (
                 {
