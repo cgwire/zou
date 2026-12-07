@@ -22,6 +22,21 @@ AssetTypeCastingResource_get:
       schema:
         type: string
         format: uuid
+    - in: query
+      name: compact
+      description: Encode the casting as a list of rows, one row of values
+        for each link. Field names are given by the casting_fields entry of
+        the response, map values by name, never by hardcoded position.
+      schema:
+        type: boolean
+        default: false
+    - in: query
+      name: stream
+      description: With compact, stream the response as NDJSON (one header
+        line, then one link per line) instead of a single JSON document.
+      schema:
+        type: boolean
+        default: false
   responses:
     200:
       description: A map of asset identifiers to castings
@@ -375,6 +390,21 @@ EpisodeSequenceAllCastingResource_get:
       schema:
         type: string
         format: uuid
+    - in: query
+      name: compact
+      description: Encode the casting as a list of rows, one row of values
+        for each link. Field names are given by the casting_fields entry of
+        the response, map values by name, never by hardcoded position.
+      schema:
+        type: boolean
+        default: false
+    - in: query
+      name: stream
+      description: With compact, stream the response as NDJSON (one header
+        line, then one link per line) instead of a single JSON document.
+      schema:
+        type: boolean
+        default: false
   responses:
     200:
       description: A map of shot identifiers to castings
@@ -427,6 +457,21 @@ EpisodesCastingResource_get:
       schema:
         type: string
         format: uuid
+    - in: query
+      name: compact
+      description: Encode the casting as a list of rows, one row of values
+        for each link. Field names are given by the casting_fields entry of
+        the response, map values by name, never by hardcoded position.
+      schema:
+        type: boolean
+        default: false
+    - in: query
+      name: stream
+      description: With compact, stream the response as NDJSON (one header
+        line, then one link per line) instead of a single JSON document.
+      schema:
+        type: boolean
+        default: false
   responses:
     200:
       description: A map of episode identifiers to castings
@@ -798,6 +843,21 @@ SequenceAllCastingResource_get:
       schema:
         type: string
         format: uuid
+    - in: query
+      name: compact
+      description: Encode the casting as a list of rows, one row of values
+        for each link. Field names are given by the casting_fields entry of
+        the response, map values by name, never by hardcoded position.
+      schema:
+        type: boolean
+        default: false
+    - in: query
+      name: stream
+      description: With compact, stream the response as NDJSON (one header
+        line, then one link per line) instead of a single JSON document.
+      schema:
+        type: boolean
+        default: false
   responses:
     200:
       description: A map of shot identifiers to castings
@@ -867,6 +927,21 @@ SequenceCastingResource_get:
       schema:
         type: string
         format: uuid
+    - in: query
+      name: compact
+      description: Encode the casting as a list of rows, one row of values
+        for each link. Field names are given by the casting_fields entry of
+        the response, map values by name, never by hardcoded position.
+      schema:
+        type: boolean
+        default: false
+    - in: query
+      name: stream
+      description: With compact, stream the response as NDJSON (one header
+        line, then one link per line) instead of a single JSON document.
+      schema:
+        type: boolean
+        default: false
   responses:
     200:
       description: A map of shot identifiers to castings

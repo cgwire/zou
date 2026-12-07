@@ -17,10 +17,29 @@ from zou.app.services import (
     projects_service,
     shots_service,
 )
-from zou.app.utils import permissions, validation
+from zou.app.utils import flask_utils, permissions, validation
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
+
+
+def casting_listing_response(castings):
+    """
+    Answer a casting listing. Kitsu asks for compact=true: one list of
+    values for each link, the field names in the header. stream=true sends
+    it as NDJSON.
+    """
+    if request.args.get("compact") != "true":
+        return castings
+    header = {
+        "compact": True,
+        "casting_fields": breakdown_service.CASTING_FIELDS,
+    }
+    return flask_utils.rows_response(
+        header,
+        breakdown_service.get_casting_rows(castings),
+        request.args.get("stream") == "true",
+    )
 
 
 class CastingResource(MethodView):
@@ -120,7 +139,9 @@ class EpisodesCastingResource(MethodView):
         permissions_service.check_project_access(project_id)
         if permissions.has_vendor_permissions():
             raise permissions.PermissionDenied
-        return breakdown_service.get_production_episodes_casting(project_id)
+        return casting_listing_response(
+            breakdown_service.get_production_episodes_casting(project_id)
+        )
 
 
 class EpisodeSequenceAllCastingResource(MethodView):
@@ -133,8 +154,10 @@ class EpisodeSequenceAllCastingResource(MethodView):
         permissions_service.check_project_access(project_id)
         if permissions.has_vendor_permissions():
             raise permissions.PermissionDenied
-        return breakdown_service.get_all_sequences_casting(
-            project_id, episode_id=episode_id
+        return casting_listing_response(
+            breakdown_service.get_all_sequences_casting(
+                project_id, episode_id=episode_id
+            )
         )
 
 
@@ -148,7 +171,9 @@ class SequenceAllCastingResource(MethodView):
         permissions_service.check_project_access(project_id)
         if permissions.has_vendor_permissions():
             raise permissions.PermissionDenied
-        return breakdown_service.get_all_sequences_casting(project_id)
+        return casting_listing_response(
+            breakdown_service.get_all_sequences_casting(project_id)
+        )
 
 
 class SequenceCastingResource(MethodView):
@@ -164,7 +189,9 @@ class SequenceCastingResource(MethodView):
         sequence = shots_service.get_sequence(sequence_id)
         if sequence["project_id"] != project_id:
             raise permissions.PermissionDenied
-        return breakdown_service.get_sequence_casting(sequence_id)
+        return casting_listing_response(
+            breakdown_service.get_sequence_casting(sequence_id)
+        )
 
 
 class AssetTypeCastingResource(MethodView):
@@ -178,8 +205,8 @@ class AssetTypeCastingResource(MethodView):
         if permissions.has_vendor_permissions():
             raise permissions.PermissionDenied
         entity_types_service.get_asset_type(asset_type_id)
-        return breakdown_service.get_asset_type_casting(
-            project_id, asset_type_id
+        return casting_listing_response(
+            breakdown_service.get_asset_type_casting(project_id, asset_type_id)
         )
 
 

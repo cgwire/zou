@@ -170,6 +170,28 @@ class BreakdownRoutesTestCase(ApiDBTestCase):
         )
         self.assertEqual(list(result), [self.shot_id])
 
+    def test_get_sequences_all_casting_stream_compact(self):
+        self._set_shot_casting()
+        path = f"/data/projects/{self.project_id}/sequences/all/casting"
+        reference = self.get(path)
+
+        header, rows = self.get_ndjson(f"{path}?stream=true&compact=true")
+
+        self.assertTrue(header["compact"])
+        rebuilt = {}
+        for row in rows:
+            link = dict(zip(header["casting_fields"], row))
+            rebuilt.setdefault(link.pop("entity_id"), []).append(link)
+        expected = {
+            shot_id: [
+                {key: link[key] for key in header["casting_fields"][1:]}
+                for link in casting
+            ]
+            for shot_id, casting in reference.items()
+        }
+        self.assertEqual(rebuilt, expected)
+        self.assertEqual(len(rows), 2)
+
     def test_a_vendor_reads_no_casting(self):
         self.generate_fixture_user_vendor()
         projects_service.add_team_member(

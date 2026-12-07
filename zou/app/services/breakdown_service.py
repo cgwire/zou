@@ -39,6 +39,32 @@ from zou.app.services import (
 )
 from zou.app.utils import events, fields
 
+# Field order of the compact encoding of the casting listings. Clients must
+# read these names from the response header to map the values. They must
+# never use hardcoded positions.
+CASTING_FIELDS = [
+    "entity_id",
+    "asset_id",
+    "asset_name",
+    "asset_type_name",
+    "preview_file_id",
+    "nb_occurences",
+    "label",
+    "is_shared",
+    "project_id",
+]
+
+
+def get_casting_rows(castings):
+    """
+    Yield one list of values for each link of the given casting map, in the
+    order of CASTING_FIELDS. The casting map is the result of a casting
+    listing: the keys are entity IDs and the values are castings.
+    """
+    for entity_id, casting in castings.items():
+        for link in casting:
+            yield [entity_id] + [link.get(key) for key in CASTING_FIELDS[1:]]
+
 
 def get_casting(shot_id):
     """
