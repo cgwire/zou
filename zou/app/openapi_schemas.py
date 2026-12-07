@@ -1219,6 +1219,26 @@ StudioSchema = {
     },
 }
 
+ClosureSchema = {
+    "type": "object",
+    "properties": {
+        "date": {
+            "type": "string",
+            "format": "date",
+            "description": "First day of the closure",
+        },
+        "end_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Last day of the closure, included",
+        },
+        "description": {
+            "type": "string",
+            "description": "Reason of the closure, such as a public holiday",
+        },
+    },
+}
+
 TaskSchema = {
     "type": "object",
     "properties": {
