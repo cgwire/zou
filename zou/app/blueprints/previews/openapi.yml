@@ -283,7 +283,9 @@ CreatePreviewBackgroundFileResource_post:
   summary: Upload a preview background file
   description: Upload the file of a preview background. The route also makes a
     thumbnail. Send the file in a multipart form. You must be an
-    administrator.
+    administrator. If the preview background file is the default, the other
+    files stop being the default. A refused file deletes the preview
+    background file.
   tags:
     - Previews
   parameters:

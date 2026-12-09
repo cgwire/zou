@@ -231,7 +231,8 @@ PreviewBackgroundFilesResource_post:
     - Crud
   description: Create a preview background file. Send the fields of the new
     row in JSON. You must be an administrator. The name must be unique. If
-    is_default is true, the other files stop being the default.
+    is_default is true, the other files stop being the default once the file
+    of this one is uploaded.
   requestBody:
     required: true
     content:

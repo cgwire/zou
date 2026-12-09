@@ -1,3 +1,5 @@
+import os
+
 from tests.base import ApiDBTestCase
 from zou.app.utils import fields
 
@@ -85,3 +87,68 @@ class PreviewBackgroundFileTestCase(ApiDBTestCase):
             self.get(path)["default_preview_background_file_id"],
             background_id,
         )
+
+    def create_default_background(self):
+        self.current_default = self.generate_fixture_preview_background_file(
+            "current default", is_default=True
+        )
+        return self.post(
+            "data/preview-background-files",
+            {"name": "new default", "is_default": True},
+        )
+
+    def upload_background(self, background, file_name, code=201):
+        return self.upload_file(
+            f"/pictures/preview-background-files/{background['id']}",
+            self.get_fixture_file_path(os.path.join("thumbnails", file_name)),
+            code,
+        )
+
+    def is_current_default(self):
+        return self.get(
+            f"data/preview-background-files/{self.current_default.id}"
+        )["is_default"]
+
+    def test_a_new_default_background_takes_the_flag_with_its_file(self):
+        background = self.create_default_background()
+        self.assertTrue(self.is_current_default())
+
+        self.upload_background(background, "sample.hdr")
+
+        self.assertEqual(
+            {
+                preview_background_file["name"]: preview_background_file[
+                    "is_default"
+                ]
+                for preview_background_file in self.get(
+                    "data/preview-background-files"
+                )
+            },
+            {
+                "test": False,
+                "test1": False,
+                "current default": False,
+                "new default": True,
+            },
+        )
+
+    def test_the_file_of_another_background_leaves_the_default(self):
+        self.current_default = self.generate_fixture_preview_background_file(
+            "current default", is_default=True
+        )
+        background = self.post(
+            "data/preview-background-files", {"name": "other"}
+        )
+
+        self.upload_background(background, "sample.hdr")
+
+        self.assertTrue(self.is_current_default())
+
+    # The upload route deletes the background whose file it refuses.
+    def test_a_refused_file_leaves_the_current_default_background(self):
+        background = self.create_default_background()
+
+        self.upload_background(background, "th01.png", 400)
+
+        self.get_404(f"data/preview-background-files/{background['id']}")
+        self.assertTrue(self.is_current_default())

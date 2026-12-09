@@ -9,6 +9,7 @@ from ldap3.core.exceptions import (
     LDAPBindError,
     LDAPPasswordIsMandatoryError,
 )
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from tests.base import ApiDBTestCase
 from zou.app.exceptions import (
@@ -175,6 +176,16 @@ class AuthTestCase(ApiDBTestCase):
         self.assertFalse(result["login"])
         self.assertEqual(result["message"], "Wrong email or password.")
         self.assertIsNotAuthenticated(result, 422)
+
+    def test_login_database_pool_timeout_answers_500(self):
+        with mock.patch.object(
+            auth_service,
+            "check_auth",
+            side_effect=PoolTimeoutError("QueuePool limit reached"),
+        ):
+            result = self.post("auth/login", self.credentials, 500)
+        self.assertFalse(result["login"])
+        self.assertEqual(result["message"], "Database doesn't seem reachable.")
 
     def test_login_ldap_group_missing_answers_409(self):
         with mock.patch.object(
