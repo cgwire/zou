@@ -165,6 +165,26 @@ class RemoveTaskTestCase(DeletionTestCase):
         self.assertEqual(result["id"], task_id)
         self.assertIsNone(Task.get(task_id))
 
+    def test_remove_task_force_when_another_request_deletes_it(self):
+        self.generate_fixture_comment()
+        task_id = str(self.task.id)
+
+        def delete_task_elsewhere(*args):
+            for statement in (
+                "DELETE FROM task_person_link WHERE task_id = :id",
+                "DELETE FROM task WHERE id = :id",
+            ):
+                db.session.execute(text(statement), {"id": task_id})
+            db.session.commit()
+
+        with mock.patch.object(
+            news_service, "delete_news", side_effect=delete_task_elsewhere
+        ):
+            result = deletion_service.remove_task(task_id, force=True)
+
+        self.assertIsNone(result)
+        self.assertIsNone(Task.get(task_id))
+
     def test_remove_task_force_takes_the_rows_pointing_at_it(self):
         """
         None of these foreign keys cascade: the service deletes each row
