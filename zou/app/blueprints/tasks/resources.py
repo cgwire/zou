@@ -683,8 +683,9 @@ class DeleteAllTasksForTaskTypeResource(MethodView):
         """
         Delete tasks for type
         """
-        permissions.check_admin_permissions()
+        permissions_service.check_manager_project_access(project_id)
         projects_service.get_project(project_id)
+        task_types_service.get_task_type(task_type_id)
         deletion_service.remove_tasks_for_project_and_task_type(
             project_id, task_type_id
         )

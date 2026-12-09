@@ -13,6 +13,7 @@ from zou.app.services import (
     tasks_service,
     time_spents_service,
 )
+from zou.app.utils import fields
 
 
 class TaskTestCase(ApiDBTestCase):
@@ -1294,7 +1295,38 @@ class TaskRoutesTestCase(TaskTestCase):
         self.log_in_admin()
         self.get(f"/data/tasks/{task_id}")
 
-    def test_delete_all_tasks_for_task_type_is_for_admins(self):
+    def test_delete_all_tasks_for_task_type_needs_a_manager_of_the_production(
+        self,
+    ):
+        task_id = str(self.generate_fixture_task().id)
+        self.generate_fixture_user_manager()
+        self.generate_fixture_user_cg_artist()
+        self.generate_fixture_user_supervisor()
+        for user in (self.user_cg_artist, self.user_supervisor):
+            projects_service.add_team_member(self.project_id, user["id"])
+        path = (
+            f"/actions/projects/{self.project_id}"
+            f"/task-types/{self.task_type_id}/delete-tasks"
+        )
+        for log_in in (
+            self.log_in_manager,
+            self.log_in_cg_artist,
+            self.log_in_supervisor,
+        ):
+            with self.subTest(user=log_in.__name__):
+                log_in()
+                self.delete(path, 403)
+
+        # The project role wins over the global one.
+        projects_service.add_team_member(
+            self.project_id, self.user_manager["id"], role="user"
+        )
+        self.log_in_manager()
+        self.delete(path, 403)
+        self.log_in_admin()
+        self.get(f"/data/tasks/{task_id}")
+
+    def test_a_manager_by_global_role_deletes_all_tasks_for_task_type(self):
         task_id = str(self.generate_fixture_task().id)
         self.generate_fixture_user_manager()
         projects_service.add_team_member(
@@ -1303,11 +1335,49 @@ class TaskRoutesTestCase(TaskTestCase):
         self.log_in_manager()
         self.delete(
             f"/actions/projects/{self.project_id}"
-            f"/task-types/{self.task_type_id}/delete-tasks",
-            403,
+            f"/task-types/{self.task_type_id}/delete-tasks"
         )
         self.log_in_admin()
-        self.get(f"/data/tasks/{task_id}")
+        self.get(f"/data/tasks/{task_id}", 404)
+
+    def test_a_manager_by_project_role_deletes_all_tasks_for_task_type(self):
+        # Alone in its test: tests/base.py pushes an app context in setUp,
+        # so g.project_role survives from one request to the next. A
+        # "manager" left there by an earlier request would hide a guard
+        # that reads the role before it resolves the project.
+        task_id = str(self.generate_fixture_task().id)
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"], role="manager"
+        )
+        self.log_in_cg_artist()
+        self.delete(
+            f"/actions/projects/{self.project_id}"
+            f"/task-types/{self.task_type_id}/delete-tasks"
+        )
+        self.log_in_admin()
+        self.get(f"/data/tasks/{task_id}", 404)
+
+    def test_delete_all_tasks_for_a_missing_project_or_task_type(self):
+        self.generate_fixture_user_manager()
+        projects_service.add_team_member(
+            self.project_id, self.user_manager["id"]
+        )
+        missing_ids = ("not-an-id", str(fields.gen_uuid()))
+        paths = [
+            f"/actions/projects/{missing_id}"
+            f"/task-types/{self.task_type_id}/delete-tasks"
+            for missing_id in missing_ids
+        ] + [
+            f"/actions/projects/{self.project_id}"
+            f"/task-types/{missing_id}/delete-tasks"
+            for missing_id in missing_ids
+        ]
+        for log_in in (self.log_in_admin, self.log_in_manager):
+            log_in()
+            for path in paths:
+                with self.subTest(user=log_in.__name__, path=path):
+                    self.delete(path, 404)
 
     def test_reorder_task_type_links(self):
         project_id = str(self.project.id)

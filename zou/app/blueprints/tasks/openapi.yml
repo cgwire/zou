@@ -746,7 +746,7 @@ DeleteAllTasksForTaskTypeResource_delete:
     - Tasks
   description: Delete all the tasks of a task type in a project, with their
     comments and previews. Use it when tasks were created by mistake. You must
-    be an administrator.
+    be a manager of the project.
   parameters:
     - in: path
       name: project_id
@@ -768,9 +768,9 @@ DeleteAllTasksForTaskTypeResource_delete:
     204:
       description: The tasks are deleted
     403:
-      description: You are not an administrator
+      description: You are not a manager of the project
     404:
-      description: The project does not exist
+      description: The project or the task type does not exist
 
 DeleteTasksResource_post:
   summary: Delete tasks
