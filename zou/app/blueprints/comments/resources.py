@@ -46,6 +46,10 @@ class DownloadAttachmentResource(MethodView):
                 attachment_file["comment_id"]
             )
             permissions_service.check_task_access(comment["object_id"])
+            if comment.get("is_draft", False):
+                permissions_service.check_comment_access(
+                    comment["id"], comment=comment
+                )
         elif attachment_file["chat_message_id"] is not None:
             message = chats_service.get_chat_message(
                 attachment_file["chat_message_id"]
@@ -92,8 +96,12 @@ class AckCommentResource(MethodView):
         """
         Acknowledge comment
         """
-        comments_service.get_task_comment(task_id, comment_id)
+        comment = comments_service.get_task_comment(task_id, comment_id)
         permissions_service.check_task_access(task_id)
+        if comment.get("is_draft", False):
+            permissions_service.check_comment_access(
+                comment["id"], comment=comment
+            )
         return comments_service.acknowledge_comment(comment_id)
 
 
@@ -113,6 +121,7 @@ class CommentTaskResource(MethodView):
             checklist,
             links,
             for_client,
+            is_draft,
         ) = self.get_arguments()
 
         try:
@@ -129,7 +138,8 @@ class CommentTaskResource(MethodView):
                 != str(task["task_status_id"]).lower()
             ):
                 raise
-        project_id = tasks_service.get_task(task_id)["project_id"]
+        task = tasks_service.get_task(task_id)
+        project_id = task["project_id"]
         permissions_service.resolve_project_role(project_id)
         permissions_service.check_task_status_access(
             task_status_id, project_id
@@ -140,6 +150,17 @@ class CommentTaskResource(MethodView):
             person_id = None
             created_at = None
             for_client = False
+            is_draft = False
+        if (
+            is_draft
+            and str(task_status_id).lower()
+            != str(task["task_status_id"]).lower()
+        ):
+            # A hidden comment must not move the task: the move would tell
+            # the team about it.
+            raise WrongParameterException(
+                "A draft comment cannot change the task status."
+            )
         comment = comments_service.create_comment(
             person_id,
             task_id,
@@ -150,6 +171,7 @@ class CommentTaskResource(MethodView):
             created_at,
             links,
             for_client=for_client,
+            is_draft=is_draft,
         )
         return comment, 201
 
@@ -163,6 +185,7 @@ class CommentTaskResource(MethodView):
             body.checklist,
             body.links,
             body.for_client,
+            body.is_draft,
         )
 
 
@@ -349,6 +372,10 @@ class ReplyCommentResource(MethodView, ArgsMixin):
         comment = comments_service.get_comment(comment_id)
         if comment["object_id"] != task_id:
             raise permissions.PermissionDenied()
+        if comment.get("is_draft", False):
+            permissions_service.check_comment_access(
+                comment["id"], comment=comment
+            )
         # If the author is still on the project, they can answer their own
         # thread.
         permissions_service.check_task_access(task_id)

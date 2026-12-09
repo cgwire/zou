@@ -118,7 +118,8 @@ CommentResource_put:
     computed again from the text. You become the editor of the comment. An
     administrator can change all the fields. Other users must be in the team
     of the project. A manager of the project can change all the fields. Other
-    users must be able to read the comment and cannot change for_client. Only
+    users must be able to read the comment and cannot change
+    for_client or is_draft. Only
     the author can change the fields other than pinned and checklist. Only a
     supervisor of the department of the task type, or without a department,
     can change pinned. Only the author, an assignee of the task or such a

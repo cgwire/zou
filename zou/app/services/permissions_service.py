@@ -609,6 +609,8 @@ def can_read_comment(person_id, comment, project_id):
     if persons_service.get_person(person_id)["role"] == "admin":
         return True
     role = get_project_role(person_id, project_id)
+    if comment.get("is_draft", False):
+        return role in ("manager", "supervisor")
     if role in ("manager", "supervisor"):
         return True
     is_author_client = (
