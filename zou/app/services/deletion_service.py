@@ -12,6 +12,9 @@ this module, so a module-level import here makes an import cycle.
 import datetime
 import logging
 
+from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
+
+from zou.app import db
 from zou.app.exceptions import (
     CommentNotFoundException,
     ModelWithRelationsDeletionException,
@@ -149,8 +152,20 @@ def remove_task(task_id, force=False, restore_main=True):
     entity removal and the project removal pass restore_main=False, because
     the entity also goes. _remove_task_batch also passes it, and restores
     the preview once at the end.
-    """
 
+    If another request deletes the task during the removal, return None,
+    as for a task that does not exist.
+    """
+    try:
+        return _remove_task(task_id, force, restore_main)
+    except (ObjectDeletedError, StaleDataError):
+        # Each removal of a related row commits and expires the task. The
+        # next read of the task, or its DELETE, then finds no row.
+        db.session.rollback()
+        return None
+
+
+def _remove_task(task_id, force, restore_main):
     task = Task.get(task_id)
     if task is None:
         return None
