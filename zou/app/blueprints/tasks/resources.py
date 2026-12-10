@@ -872,6 +872,23 @@ class SetTasksMainPreviewResource(MethodView):
         return entities
 
 
+def check_team_schedule_access(open_project_ids):
+    """
+    Let a supervisor or a manager into the team schedule, and an artist who
+    is a supervisor or a manager on one of the given open projects of their
+    teams. Clients and vendors stay out.
+    """
+    if permissions.has_at_least_supervisor_permissions():
+        return
+    if persons_service.get_current_user()["role"] != "user":
+        raise permissions.PermissionDenied
+    supervised_project_ids = user_service.get_project_ids_with_roles(
+        "supervisor", "manager"
+    )
+    if not set(supervised_project_ids) & set(open_project_ids):
+        raise permissions.PermissionDenied
+
+
 class PersonsTasksDatesResource(MethodView, ArgsMixin):
 
     @jwt_required()
@@ -884,17 +901,17 @@ class PersonsTasksDatesResource(MethodView, ArgsMixin):
         project_ids = None
         busy_project_ids = None
         if not permissions.has_admin_permissions():
-            # Supervisors also get to the team schedule page. Like managers,
-            # they see only the projects of their teams. If the call names a
-            # project, the route resolves the role on that project before the
-            # check.
+            # Supervisors and managers get to the team schedule page, and so
+            # do the artists who are one of them on an open project. They see
+            # only the projects of their teams. If the call names a project,
+            # the route resolves the role on that project before the check.
             if project_id is not None:
                 if not permissions_service.check_belong_to_project(project_id):
                     raise permissions.PermissionDenied
                 permissions.check_at_least_supervisor_permissions()
             else:
-                permissions.check_at_least_supervisor_permissions()
                 project_ids = user_service.get_open_project_ids()
+                check_team_schedule_access(project_ids)
                 # The other open productions come back as anonymous busy
                 # periods: only pairs of dates. Thus, the schedule can show
                 # that a person is busy, but it does not show the production or
