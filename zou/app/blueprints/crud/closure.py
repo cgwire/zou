@@ -17,13 +17,13 @@ def read_days(data, closure=None):
     """
     Turn the dates of the payload into days. PostgreSQL would store
     infinity and the years after 9999, which Python cannot read back: the
-    context of every user would then fail. It would also keep the day of a
-    time without its time zone.
+    context of every user would then fail.
 
     A closure lasts 366 days at most: Zou and every Kitsu tab list its days
     one by one, and a typo in a year would make them list centuries of
-    days. On an update, a date left out of the payload is the one of the
-    stored closure. An end before the start gets its own message: the
+    days. On a creation without an end date, the closure lasts one day. On
+    an update, a date left out of the payload is the one of the stored
+    closure. An end before the start gets its own message: the
     constraint of the table would only name a conflict.
     """
     if not isinstance(data, dict):
@@ -38,6 +38,8 @@ def read_days(data, closure=None):
                     f"Invalid date for '{key}': '{value}'. Expected a day "
                     "as YYYY-MM-DD."
                 )
+    if closure is None and "end_date" not in data and "date" in data:
+        data["end_date"] = data["date"]
     date = data.get("date", getattr(closure, "date", None))
     end_date = data.get("end_date", getattr(closure, "end_date", None))
     if date and end_date and end_date < date:

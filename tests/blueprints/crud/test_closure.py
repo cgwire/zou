@@ -22,6 +22,10 @@ class ClosureTestCase(ApiDBTestCase):
         self.assertEqual(closure["description"], "Summer closure")
         self.assertEqual(closure["type"], "Closure")
 
+    def test_a_closure_without_end_date_lasts_one_day(self):
+        closure = self.post("data/closures", {"date": "2026-12-25"})
+        self.assertEqual(closure["end_date"], "2026-12-25")
+
     def test_get_closures(self):
         self.closure("2026-12-25")
         self.closure("2026-05-01")

@@ -264,7 +264,6 @@ ClosuresResource_post:
           type: object
           required:
             - date
-            - end_date
           properties:
             date:
               type: string
@@ -274,7 +273,8 @@ ClosuresResource_post:
             end_date:
               type: string
               format: date
-              description: Last day of the closure, included
+              description: Last day of the closure, included. Without it,
+                the closure lasts one day.
               example: '2026-08-21'
             description:
               type: string

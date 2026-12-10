@@ -123,7 +123,7 @@ class SyncEventTestCase(ApiDBTestCase):
         fetch_one.assert_not_called()
         self.assertIsNone(Project.get(self.remote_project_id))
 
-    def test_a_closure_event_refreshes_the_cached_closures(self):
+    def test_a_synced_closure_event_refreshes_the_cached_closures(self):
         closure_id = str(uuid.uuid4())
         closure = {
             "id": closure_id,
@@ -310,7 +310,7 @@ class EntryCallbackTestCase(ApiDBTestCase):
         self.assertIsNone(Entity.get(asset_id))
         self.assertEqual(len(captured), 1)
 
-    def test_a_closure_event_refreshes_the_cached_closures(self):
+    def test_a_closure_callback_refreshes_the_cached_closures(self):
         closure_id = str(uuid.uuid4())
         closure = {
             "id": closure_id,

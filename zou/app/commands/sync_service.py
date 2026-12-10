@@ -185,11 +185,6 @@ main_events = [
 # A source released before these data has no route for them
 optional_main_events = ["closure"]
 
-# The memoized lists that a sync drops after it writes their model
-memoized_lists = {
-    Closure: closures_service.clear_closure_cache,
-}
-
 
 special_events = [
     "preview-file:set-main",
@@ -697,8 +692,8 @@ def clear_memoized_list(model):
     Drop the memoized list of the model, if it has one, so that the next
     reads get the imported rows.
     """
-    if model in memoized_lists:
-        memoized_lists[model]()
+    if model is Closure:
+        closures_service.clear_closure_cache()
 
 
 def sync_event(event):
