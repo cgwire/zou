@@ -1,20 +1,31 @@
 import datetime
+import ssl
 from unittest import mock
 
+import ldap3
 import pyotp
 import pytest
 from ldap3.core.exceptions import (
     LDAPInvalidCredentialsResult,
     LDAPPasswordIsMandatoryError,
     LDAPSocketOpenError,
+    LDAPSocketReceiveError,
+    LDAPStartTLSError,
 )
 
 from tests.services.cases import AuthTestCase
-from tests.services.ldap_fixtures import BASE_DN, LdapDirectoryMixin, ad_user
+from tests.services.ldap_fixtures import (
+    BASE_DN,
+    LdapDirectoryMixin,
+    ad_user,
+    openldap_group,
+    openldap_person,
+)
 from zou.app import app, config, db
 from zou.app.exceptions import (
     InactiveUserException,
     IsUserLimitReachedException,
+    LdapAmbiguousGroupException,
     LdapAmbiguousUserException,
     LdapGroupNotFoundException,
     MissingOTPException,
@@ -182,6 +193,13 @@ class LdapStrategyTestCase(AuthTestCase):
             "LDAP_FALLBACK",
             app.config["LDAP_FALLBACK"],
         )
+        # The connection is a mock: the entry read after the bind is
+        # LdapLegacyDirectoryTestCase's business.
+        patcher = mock.patch.object(
+            ldap_service, "get_legacy_refusal", return_value=None
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_a_local_person_falls_back_on_the_local_strategy(self):
         app.config["LDAP_FALLBACK"] = True
@@ -212,11 +230,83 @@ class LdapStrategyTestCase(AuthTestCase):
         self.person.update({"is_generated_from_ldap": True})
         with mock.patch("ldap3.Connection") as connection:
             self.assertEqual(self.authenticate()["first_name"], "John")
-            connection.return_value.bind.side_effect = (
-                LDAPInvalidCredentialsResult()
-            )
+            connection.side_effect = LDAPInvalidCredentialsResult()
             self.assertRaises(WrongPasswordException, self.authenticate)
         self.assertEqual(self.failed_attemps(), 1)
+
+    def test_the_bind_has_timeouts(self):
+        self.person.update({"is_generated_from_ldap": True})
+        self.use_timeouts(LDAP_CONNECT_TIMEOUT=3, LDAP_TIMEOUT=7)
+        with mock.patch("ldap3.Server") as server, mock.patch(
+            "ldap3.Connection"
+        ) as connection:
+            self.authenticate()
+        self.assertEqual(server.call_args.kwargs["connect_timeout"], 3)
+        self.assertEqual(connection.call_args.kwargs["receive_timeout"], 7)
+
+    def test_a_directory_that_does_not_answer(self):
+        self.person.update({"is_generated_from_ldap": True})
+        with mock.patch("ldap3.Connection") as connection:
+            connection.side_effect = LDAPSocketReceiveError(
+                "error receiving data: timed out"
+            )
+            self.assertRaises(TimeoutError, self.authenticate)
+        self.assertEqual(self.failed_attemps(), 0)
+
+    def test_the_bind_uses_start_tls(self):
+        """
+        The legacy login shares the connection of the search-bind login:
+        StartTLS and the certificate check apply to it too.
+        """
+        self.person.update({"is_generated_from_ldap": True})
+        self.use_timeouts(
+            LDAP_START_TLS=True,
+            LDAP_VERIFY_CERTIFICATES=True,
+            LDAP_HOST="ldap.studio.local",
+        )
+        with mock.patch("ldap3.Server") as server, mock.patch(
+            "ldap3.Connection"
+        ) as connection:
+            self.authenticate()
+        self.assertEqual(
+            connection.call_args.kwargs["auto_bind"],
+            ldap3.AUTO_BIND_TLS_BEFORE_BIND,
+        )
+        tls = server.call_args.kwargs["tls"]
+        self.assertEqual(tls.validate, ssl.CERT_REQUIRED)
+        self.assertEqual(tls.sni, "ldap.studio.local")
+
+    def test_the_bind_builds_the_legacy_identity(self):
+        self.person.update(
+            {"is_generated_from_ldap": True, "desktop_login": "jdoe"}
+        )
+        self.use_timeouts(
+            LDAP_IS_AD=False,
+            LDAP_IS_AD_SIMPLE=False,
+            LDAP_BASE_DN="ou=people,dc=studio,dc=local",
+        )
+        with mock.patch("ldap3.Connection") as connection:
+            self.authenticate()
+        self.assertEqual(
+            connection.call_args.kwargs["user"],
+            "uid=jdoe,ou=people,dc=studio,dc=local",
+        )
+        self.assertEqual(
+            connection.call_args.kwargs["authentication"], ldap3.SIMPLE
+        )
+
+    def test_a_failed_start_tls_refuses_the_login(self):
+        self.person.update({"is_generated_from_ldap": True})
+        self.use_timeouts(LDAP_START_TLS=True)
+        with mock.patch("ldap3.Connection") as connection:
+            connection.side_effect = LDAPStartTLSError("no TLS")
+            self.assertRaises(NoAuthStrategyConfigured, self.authenticate)
+        self.assertEqual(self.failed_attemps(), 0)
+
+    def use_timeouts(self, **settings):
+        for key, value in settings.items():
+            self.addCleanup(app.config.__setitem__, key, app.config[key])
+            app.config[key] = value
 
     def test_an_empty_password_leaves_local_people_to_their_rules(self):
         """
@@ -226,6 +316,151 @@ class LdapStrategyTestCase(AuthTestCase):
         app.config["LDAP_FALLBACK"] = False
         self.assertRaises(
             UserCantConnectDueToNoFallback, self.authenticate, ""
+        )
+
+
+class LdapLegacyDirectoryTestCase(LdapDirectoryMixin, AuthTestCase):
+    """
+    The legacy login looks at the bound entry through its own connection,
+    and refuses what this connection proves the sync would deactivate.
+    """
+
+    group = f"cn=Kitsu,ou=Groups,{BASE_DN}"
+
+    def setUp(self):
+        super().setUp()
+        app.config["AUTH_STRATEGY"] = "auth_remote_ldap"
+        self.person.update(
+            {"is_generated_from_ldap": True, "desktop_login": "jdoe"}
+        )
+        persons_service.clear_person_cache()
+
+    def use_directory(self, entries, **overrides):
+        settings = self.directory(entries, **overrides)
+        settings["LDAP_SEARCH_BIND"] = False
+        for key, value in settings.items():
+            self.addCleanup(app.config.__setitem__, key, app.config[key])
+            app.config[key] = value
+
+    def use_openldap(self, entries, **overrides):
+        self.use_directory(
+            entries, LDAP_IS_AD=False, LDAP_IS_AD_SIMPLE=False, **overrides
+        )
+
+    def jdoe(self, **attributes):
+        attributes.setdefault("userPassword", "secret")
+        return f"cn=jdoe,{BASE_DN}", ad_user("jdoe", **attributes)
+
+    def openldap_jdoe(self, dn=f"uid=jdoe,{BASE_DN}", **attributes):
+        entry = openldap_person("jdoe")
+        entry["userPassword"] = "secret"
+        entry.update(attributes)
+        return dn, entry
+
+    def kitsu_group(self):
+        return self.group, {"objectClass": "group"}
+
+    def assert_refused_and_kept(self):
+        self.assertRaises(WrongUserException, self.authenticate, "secret")
+        self.assertTrue(Person.get(self.person_id).active)
+        self.assertEqual(self.failed_attemps(), 0)
+
+    def assert_logs_in(self):
+        self.assertEqual(self.authenticate("secret")["id"], self.person_id)
+
+    def test_an_entry_of_the_group_logs_in(self):
+        self.use_directory(
+            [self.kitsu_group(), self.jdoe(memberOf=self.group)],
+            LDAP_GROUP=self.group,
+        )
+        self.assert_logs_in()
+
+    def test_a_wrong_password_is_still_counted(self):
+        self.use_directory([self.jdoe()])
+        self.assertRaises(WrongPasswordException, self.authenticate, "bad")
+        self.assertEqual(self.failed_attemps(), 1)
+
+    def test_an_entry_out_of_the_group_is_refused(self):
+        self.use_directory(
+            [self.kitsu_group(), self.jdoe()], LDAP_GROUP=self.group
+        )
+        self.assert_refused_and_kept()
+
+    def test_an_inactive_entry_is_refused(self):
+        self.use_directory([self.jdoe(userAccountControl=514)])
+        self.assert_refused_and_kept()
+
+    def test_an_excluded_account_is_refused_before_the_bind(self):
+        self.use_directory([self.jdoe()], LDAP_EXCLUDED_ACCOUNTS="svc,jdoe")
+        with mock.patch.object(ldap_service, "connect") as connect:
+            self.assert_refused_and_kept()
+        connect.assert_not_called()
+
+    def test_an_unreadable_group_is_skipped(self):
+        # As before the check: the legacy login stops only on a proof.
+        self.use_directory([self.jdoe()], LDAP_GROUP=self.group)
+        self.assert_logs_in()
+
+    def test_an_unreadable_entry_logs_in(self):
+        self.use_directory([self.jdoe()], LDAP_GROUP=self.group)
+        with mock.patch.object(
+            ldap_service, "read_bound_entry", return_value=None
+        ):
+            self.assert_logs_in()
+
+    def test_an_openldap_entry_without_status_logs_in(self):
+        _, entry = self.openldap_jdoe()
+        del entry["organizationalStatus"]
+        self.use_openldap([(f"uid=jdoe,{BASE_DN}", entry)])
+        self.assert_logs_in()
+
+    def test_an_openldap_entry_without_the_person_class_logs_in(self):
+        self.use_openldap(
+            [self.openldap_jdoe(objectClass=["account", "posixAccount"])]
+        )
+        self.assert_logs_in()
+
+    def test_an_openldap_entry_marked_inactive_is_refused(self):
+        self.use_openldap([self.openldap_jdoe(organizationalStatus="left")])
+        self.assert_refused_and_kept()
+
+    def test_the_group_is_checked_on_the_bound_entry(self):
+        # Another entry of the same login sits in the group: it must not
+        # let the bound entry in.
+        other = f"uid=jdoe,ou=Other,{BASE_DN}"
+        self.use_openldap(
+            [
+                self.openldap_jdoe(),
+                self.openldap_jdoe(dn=other),
+                (self.group, openldap_group("Kitsu", [other])),
+            ],
+            LDAP_GROUP=self.group,
+        )
+        self.assert_refused_and_kept()
+
+    def test_an_openldap_member_of_the_group_logs_in(self):
+        dn = f"uid=jdoe,{BASE_DN}"
+        self.use_openldap(
+            [
+                self.openldap_jdoe(),
+                (self.group, openldap_group("Kitsu", [dn])),
+            ],
+            LDAP_GROUP=self.group,
+        )
+        self.assert_logs_in()
+
+    def test_an_ambiguous_group_stops_the_login(self):
+        dn = f"uid=jdoe,{BASE_DN}"
+        self.use_openldap(
+            [
+                self.openldap_jdoe(),
+                (self.group, openldap_group("Kitsu", [dn])),
+                (f"cn=Kitsu,{BASE_DN}", openldap_group("Kitsu", [dn])),
+            ],
+            LDAP_GROUP="Kitsu",
+        )
+        self.assertRaises(
+            LdapAmbiguousGroupException, self.authenticate, "secret"
         )
 
 
@@ -412,6 +647,77 @@ class LdapSearchBindTestCase(LdapDirectoryMixin, AuthTestCase):
         self.assertRaises(WrongPasswordException, self.login, "jdoe", "x")
         self.assertIsNone(Person.get_by(desktop_login="jdoe"))
 
+    def directory_keys(self):
+        return [
+            key
+            for key in auth_tokens_store.keys()
+            if key.startswith("ldap-login-failed:")
+        ]
+
+    def test_unknown_person_locked_out_after_failed_logins(self):
+        """
+        A directory user new to Zou has no person row: the failures are
+        counted in the store, by entry, whatever identifier is typed.
+        """
+        self.use_directory([self.jdoe()])
+        for identifier in ["jdoe", "jdoe@studio.local"] * 2 + ["jdoe"]:
+            self.assertRaises(
+                WrongPasswordException, self.login, identifier, "wrong"
+            )
+        with mock.patch.object(
+            ldap_service, "check_user_password"
+        ) as check_user_password:
+            self.assertRaises(TooManyLoginFailedAttempts, self.login, "jdoe")
+        check_user_password.assert_not_called()
+        self.assertIsNone(Person.get_by(desktop_login="jdoe"))
+        (key,) = self.directory_keys()
+        ttl = auth_tokens_store.revoked_tokens_store.ttl(key)
+        self.assertTrue(
+            0 < ttl <= auth_service.LOGIN_LOCKOUT_DELAY.total_seconds()
+        )
+
+    def test_unknown_person_lockout_ends_with_the_counter(self):
+        self.use_directory([self.jdoe()])
+        for _ in range(auth_service.MAX_LOGIN_FAILED_ATTEMPS):
+            self.assertRaises(
+                WrongPasswordException, self.login, "jdoe", "wrong"
+            )
+        self.assertRaises(TooManyLoginFailedAttempts, self.login, "jdoe")
+        for key in self.directory_keys():
+            auth_tokens_store.delete(key)
+        self.assertEqual(self.login("jdoe")["desktop_login"], "jdoe")
+
+    def test_unknown_person_counter_cleared_on_success(self):
+        self.use_directory([self.jdoe()])
+        self.assertRaises(WrongPasswordException, self.login, "jdoe", "x")
+        self.assertEqual(len(self.directory_keys()), 1)
+        logged = self.login("jdoe")
+        self.assertEqual(self.directory_keys(), [])
+        self.assertEqual(Person.get(logged["id"]).login_failed_attemps, 0)
+
+    def test_known_person_failures_stay_in_the_database(self):
+        self.use_directory([self.jdoe()])
+        self.ldap_person()
+        self.assertRaises(WrongPasswordException, self.login, "jdoe", "x")
+        self.assertEqual(self.directory_keys(), [])
+
+    def test_entry_without_login_is_refused(self):
+        """
+        Found by email, an entry without a login attribute is refused
+        before the password, as the sync skips it.
+        """
+        self.use_directory(
+            [self.jdoe()], LDAP_LOGIN_ATTRIBUTE="sAMAccountName"
+        )
+        with mock.patch.object(
+            ldap_service, "check_user_password"
+        ) as check_user_password:
+            self.assertRaises(
+                WrongUserException, self.login, "jdoe@studio.local"
+            )
+        check_user_password.assert_not_called()
+        self.assertIsNone(Person.get_by(email="jdoe@studio.local"))
+
     def test_unknown_identifier(self):
         self.use_directory([self.jdoe()])
         self.assertRaises(WrongUserException, self.login, "nobody")
@@ -467,6 +773,112 @@ class LdapSearchBindTestCase(LdapDirectoryMixin, AuthTestCase):
         self.use_directory([self.jdoe()], LDAP_USER="")
         self.assertRaises(NoAuthStrategyConfigured, self.login, "jdoe")
 
+    def test_first_login_with_custom_login_attribute(self):
+        self.use_directory(
+            [
+                self.jdoe(
+                    dn=f"cn=John Doe,cn=Users,{BASE_DN}",
+                    cn="John Doe",
+                    sAMAccountName="jdoe",
+                )
+            ],
+            LDAP_LOGIN_ATTRIBUTE="sAMAccountName",
+        )
+        person = self.login("jdoe")
+        self.assertEqual(person["desktop_login"], "jdoe")
+
+    def test_unknown_mapped_attribute(self):
+        self.use_directory(
+            [self.jdoe()], LDAP_FIRST_NAME_ATTRIBUTE="notAnAttribute"
+        )
+        self.assertRaises(NoAuthStrategyConfigured, self.login, "jdoe")
+
+    def test_invalid_login_attribute(self):
+        self.use_directory([self.jdoe()], LDAP_LOGIN_ATTRIBUTE="a b")
+        self.assertRaises(NoAuthStrategyConfigured, self.login, "jdoe")
+
+    def role_settings(self):
+        admins = f"cn=Admins,ou=Groups,{BASE_DN}"
+        return admins, {"LDAP_ADMIN_GROUP": admins}
+
+    def test_first_login_takes_role_from_group(self):
+        admins, settings = self.role_settings()
+        self.use_directory(
+            [(admins, {"objectClass": "group"}), self.jdoe(memberOf=admins)],
+            **settings,
+        )
+        person = self.login("jdoe")
+        self.assertEqual(person["role"], "admin")
+
+    def test_login_demotes_person_out_of_role_group(self):
+        admins, settings = self.role_settings()
+        person = self.ldap_person(role="admin")
+        self.use_directory(
+            [(admins, {"objectClass": "group"}), self.jdoe()], **settings
+        )
+        self.login("jdoe")
+        self.assertEqual(Person.get(person["id"]).role.code, "user")
+
+    def test_login_role_group_missing(self):
+        person = self.ldap_person(role="admin")
+        self.use_directory(
+            [self.jdoe()],
+            LDAP_ADMIN_GROUP=f"cn=Missing,ou=Groups,{BASE_DN}",
+        )
+        self.assertRaises(LdapGroupNotFoundException, self.login, "jdoe")
+        self.assertEqual(Person.get(person["id"]).role.code, "admin")
+
+    def test_no_service_password(self):
+        person = self.ldap_person()
+        self.use_directory([self.jdoe()], LDAP_PASSWORD="")
+        self.assertRaises(NoAuthStrategyConfigured, self.login, "jdoe")
+        self.assertTrue(Person.get(person["id"]).active)
+
+    def test_start_tls_failure(self):
+        person = self.ldap_person()
+        self.use_directory([self.jdoe()])
+        with mock.patch.object(
+            ldap_service,
+            "open_service_connection",
+            side_effect=ldap3.core.exceptions.LDAPStartTLSError("refused"),
+        ):
+            self.assertRaises(NoAuthStrategyConfigured, self.login, "jdoe")
+        self.assertTrue(Person.get(person["id"]).active)
+
+    def test_directory_timeout(self):
+        person = self.ldap_person()
+        self.use_directory([self.jdoe()])
+        with mock.patch.object(
+            ldap_service,
+            "find_user_entry",
+            side_effect=LDAPSocketReceiveError(
+                "error receiving data: timed out"
+            ),
+        ):
+            self.assertRaises(TimeoutError, self.login, "jdoe")
+        self.assertTrue(Person.get(person["id"]).active)
+
+    def test_missing_ca_file(self):
+        self.use_directory(
+            [self.jdoe()],
+            LDAP_VERIFY_CERTIFICATES=True,
+            LDAP_CA_FILE="/nonexistent/ca.pem",
+        )
+        with mock.patch.object(
+            ldap_service,
+            "get_server",
+            side_effect=lambda settings, **kwargs: ldap3.Server(
+                "mock", tls=ldap_service.get_tls(settings)
+            ),
+        ):
+            self.assertRaises(NoAuthStrategyConfigured, self.login, "jdoe")
+
+    def test_invalid_user_filter(self):
+        person = self.ldap_person()
+        self.use_directory([self.jdoe()], LDAP_USER_FILTER="(objectClass=")
+        self.assertRaises(NoAuthStrategyConfigured, self.login, "jdoe")
+        self.assertTrue(Person.get(person["id"]).active)
+
     def lock(self, person_id):
         auth_service.update_login_failed_attempts(
             person_id,
@@ -515,6 +927,8 @@ class LdapSearchBindTestCase(LdapDirectoryMixin, AuthTestCase):
             ldap_service, "open_service_connection"
         ) as open_service_connection, mock.patch(
             "ldap3.Connection"
+        ), mock.patch.object(
+            ldap_service, "get_legacy_refusal", return_value=None
         ):
             self.assertEqual(self.login("jdoe")["id"], person["id"])
         open_service_connection.assert_not_called()
