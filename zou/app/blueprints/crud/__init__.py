@@ -18,6 +18,10 @@ from zou.app.blueprints.crud.chat_message import (
     ChatMessageResource,
     ChatMessagesResource,
 )
+from zou.app.blueprints.crud.closure import (
+    ClosureResource,
+    ClosuresResource,
+)
 from zou.app.blueprints.crud.comments import CommentResource, CommentsResource
 from zou.app.blueprints.crud.custom_action import (
     CustomActionResource,
@@ -251,6 +255,8 @@ routes = [
     ),
     ("/data/studios", StudiosResource),
     ("/data/studios/<instance_id>", StudioResource),
+    ("/data/closures", ClosuresResource),
+    ("/data/closures/<instance_id>", ClosureResource),
     ("/data/salary-scales", SalaryScalesResource),
     ("/data/salary-scales/<instance_id>", SalaryScaleResource),
     ("/data/budgets", BudgetsResource),

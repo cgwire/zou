@@ -3,16 +3,18 @@ import datetime
 from freezegun import freeze_time
 
 from tests.services.cases import ShotsTestCase
+from zou.app.models.closure import Closure
 from zou.app.models.person import Person
 from zou.app.models.studio import Studio
 from zou.app.models.task import Task
 from zou.app.services import (
+    closures_service,
     organisation_service,
     quotas_service,
     tasks_service,
     time_spents_service,
 )
-from zou.app.utils import fields
+from zou.app.utils import date_helpers, fields
 
 
 class QuotaTestCase(ShotsTestCase):
@@ -419,6 +421,22 @@ class QuotaTestCase(ShotsTestCase):
         )
         self.assertEqual(
             days, [datetime.date(2026, 9, 17), datetime.date(2026, 9, 20)]
+        )
+
+    def test_the_working_days_skip_the_closures(self):
+        """
+        Set to WIP on Monday 21 and ended on Friday 25 December 2026, a task
+        works four days when Christmas is a closure.
+        """
+        days = quotas_service._get_working_days(
+            datetime.datetime(2026, 12, 21, 10, 0),
+            datetime.datetime(2026, 12, 25, 10, 0),
+            "Europe/Paris",
+            date_helpers.DEFAULT_WORKING_DAYS,
+            frozenset({datetime.date(2026, 12, 25)}),
+        )
+        self.assertEqual(
+            days, [datetime.date(2026, 12, day) for day in range(21, 25)]
         )
 
     def test_the_day_list_spreads_a_shot_over_the_days_of_the_user(self):
@@ -926,6 +944,63 @@ class QuotaTestCase(ShotsTestCase):
         entry = quotas[str(self.person.id)]
         self.assertEqual(
             entry["day"]["count"], {"2024-06-06": 0.5, "2024-06-09": 0.5}
+        )
+
+    def add_closure(self, day):
+        Closure.create(date=day, end_date=day)
+        closures_service.clear_closure_cache()
+
+    def test_a_shot_without_time_spent_skips_the_closures(self):
+        """
+        Worked from Monday 3 to Wednesday 5 June 2024 with a closure on the
+        Tuesday, a shot is split over the Monday and the Wednesday.
+        """
+        self.add_closure(datetime.date(2024, 6, 4))
+        task = self.generate_shot_task()
+        self.shot.update({"nb_frames": 90})
+        task.update(
+            {
+                "real_start_date": datetime.datetime(2024, 6, 3, 10, 0),
+                "end_date": datetime.datetime(2024, 6, 5, 10, 0),
+            }
+        )
+
+        quotas = quotas_service.get_weighted_quotas(
+            str(self.project.id), str(self.task_type_animation.id)
+        )
+
+        entry = quotas[str(self.person.id)]
+        self.assertEqual(
+            entry["day"]["count"], {"2024-06-03": 0.5, "2024-06-05": 0.5}
+        )
+        self.assertEqual(
+            entry["day"]["frames"], {"2024-06-03": 45, "2024-06-05": 45}
+        )
+
+    def test_the_shot_list_skips_the_closures(self):
+        """
+        Worked from Monday 3 to Friday 14 June 2024 with a closure on Friday
+        7, a shot has nine working days, four of them in the week of the
+        3rd.
+        """
+        self.add_closure(datetime.date(2024, 6, 7))
+        task = self.a_shot_without_time_spent(
+            datetime.datetime(2024, 6, 3, 10, 0),
+            datetime.datetime(2024, 6, 14, 10, 0),
+        )
+        task.update({"done_date": datetime.datetime(2024, 6, 14, 10, 0)})
+
+        quota_shots = quotas_service.get_week_quota_shots(
+            str(self.person.id),
+            2024,
+            23,
+            project_id=str(self.project.id),
+            task_type_id=str(self.task_type_animation.id),
+            timezone="Europe/Paris",
+        )
+        self.assertEqual(
+            [(shot["name"], shot["weight"]) for shot in quota_shots],
+            [("P01", 0.44)],
         )
 
     def test_the_shot_list_follows_the_week_of_the_studio(self):

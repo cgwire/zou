@@ -22,6 +22,7 @@ import sqlalchemy
 
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.build_job import BuildJob
+from zou.app.models.closure import Closure
 from zou.app.models.comment import Comment
 from zou.app.models.custom_action import CustomAction
 from zou.app.models.day_off import DayOff
@@ -51,6 +52,7 @@ from zou.app.models.task_status import TaskStatus
 from zou.app.models.task_type import TaskType
 from zou.app.models.time_spent import TimeSpent
 from zou.app.services import (
+    closures_service,
     deletion_service,
     tasks_service,
 )
@@ -66,6 +68,7 @@ event_name_model_map = {
     "asset": Entity,
     "asset-type": EntityType,
     "build-job": BuildJob,
+    "closure": Closure,
     "custom-action": CustomAction,
     "comment": Comment,
     "concept": Entity,
@@ -106,6 +109,7 @@ event_name_model_path_map = {
     "asset": "assets",
     "asset-type": "entity-types",
     "build-job": "build-jobs",
+    "closure": "closures",
     "comment": "comments",
     "concept": "concepts",
     "custom-action": "custom-actions",
@@ -165,6 +169,7 @@ project_events = [
 
 main_events = [
     "studio",
+    "closure",
     "department",
     "task-type",
     "task-status",
@@ -176,6 +181,9 @@ main_events = [
     "person",
     "project",
 ]
+
+# A source released before these data has no route for them
+optional_main_events = ["closure"]
 
 
 special_events = [
@@ -300,11 +308,17 @@ def run_main_data_sync(project=None):
     """
     Get and import all the cross-project data from the source instance. If a
     project name is given, import only that project from the projects list.
+    The optional data that the source does not have are skipped.
     """
     for event in main_events:
         path = event_name_model_path_map[event]
         model = event_name_model_map[event]
-        sync_entries(path, model, project=project)
+        try:
+            sync_entries(path, model, project=project)
+        except gazu.exception.RouteNotFoundException:
+            if event not in optional_main_events:
+                raise
+            logger.warning(f"The source has no {path}: skipped.")
 
 
 def run_project_data_sync(project=None):
@@ -673,6 +687,15 @@ def run_last_events_sync(minutes=0, limit=300):
                 )
 
 
+def clear_memoized_list(model):
+    """
+    Drop the memoized list of the model, if it has one, so that the next
+    reads get the imported rows.
+    """
+    if model is Closure:
+        closures_service.clear_closure_cache()
+
+
 def sync_event(event):
     """
     Use the information of an event to get the related data and apply it.
@@ -693,6 +716,7 @@ def sync_event(event):
         model.create_from_import(instance)
     elif action in ["delete"]:
         model.delete_from_import(instance_id)
+    clear_memoized_list(model)
 
 
 def sync_entries(model_name, model, project=None):
@@ -735,6 +759,7 @@ def sync_entries(model_name, model, project=None):
         page += 1
         init = False
         model.create_from_import_list(results["data"])
+    clear_memoized_list(model)
 
     logger.info(f"{len(instances)} {model_name} synced.")
 
@@ -879,6 +904,7 @@ def create_entry(model_name, event_name, model, event_type):
         try:
             instance = gazu.client.fetch_one(model_name, model_id)
             model.create_from_import(instance)
+            clear_memoized_list(model)
             forward_base_event(event_name, event_type, data)
             if event_type == "new":
                 logger.info(f"Creation: {event_name} {model_id}")
@@ -908,6 +934,7 @@ def delete_entry(model_name, event_name, model):
             tasks_service.reset_task_data(comment["object_id"])
         else:
             model.delete_all_by(id=model_id)
+            clear_memoized_list(model)
         forward_base_event(event_name, "delete", data)
         logger.info(f"Deletion: {model_name} {model_id}")
 

@@ -182,6 +182,19 @@ class ImportCsvTaskTypeEstimationsTestCase(ApiDBTestCase):
         self.assertEqual(task.start_date.strftime("%Y-%m-%d"), "2024-01-12")
         self.assertEqual(task.due_date.strftime("%Y-%m-%d"), "2024-01-14")
 
+    def test_import_due_date_skips_the_closures(self):
+        # Christmas, a Friday, is closed: two days from the Thursday end on
+        # the Monday.
+        self.post(
+            "data/closures",
+            {"date": "2026-12-25", "end_date": "2026-12-25"},
+        )
+        self.generate_fixture_task()
+        task = self.import_estimations(
+            "Parent,Entity,Estimation,Start date\nProps,Tree,2,2026-12-24\n"
+        )
+        self.assertEqual(task.due_date.strftime("%Y-%m-%d"), "2026-12-28")
+
     def test_import_estimation_in_hours(self):
         """
         An organisation that displays durations in hours sees and exports

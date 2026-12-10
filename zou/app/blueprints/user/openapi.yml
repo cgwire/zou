@@ -335,6 +335,14 @@ ContextResource_get:
                   type: object
                 description: Available studios
                 example: [{id: uuid, name: Studio Name}]
+              closures:
+                type: array
+                items:
+                  type: object
+                description: Closures, the ranges of days off for everyone,
+                  sorted by start date
+                example: [{id: uuid, date: '2026-12-25', end_date:
+                  '2026-12-25', description: Christmas}]
               notification_count:
                 type: integer
                 description: Number of unread notifications

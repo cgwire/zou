@@ -149,6 +149,36 @@ class DateHelpersTestCase(unittest.TestCase):
             datetime.date(2024, 1, 16),
         )
 
+    def test_business_days_skip_the_closures(self):
+        # Christmas, a Friday, is closed: one day after the Thursday is the
+        # Monday.
+        christmas = frozenset({datetime.date(2026, 12, 25)})
+        self.assertEqual(
+            date_helpers.add_business_days_to_date(
+                datetime.date(2026, 12, 24),
+                1,
+                date_helpers.DEFAULT_WORKING_DAYS,
+                christmas,
+            ),
+            datetime.date(2026, 12, 28),
+        )
+
+    def test_business_days_count_from_the_first_open_day(self):
+        # A date in a closure first goes to the next working day, as a date
+        # on a day off of the week. The import gives midnight datetimes.
+        winter_closure = frozenset(
+            datetime.date(2026, 12, day) for day in range(24, 32)
+        )
+        self.assertEqual(
+            date_helpers.add_business_days_to_date(
+                datetime.datetime(2026, 12, 24),
+                0,
+                date_helpers.DEFAULT_WORKING_DAYS,
+                winter_closure,
+            ),
+            datetime.datetime(2027, 1, 1),
+        )
+
     def test_business_days_of_a_week_without_working_day(self):
         # Such a week has no business day to count: the default week
         # applies, instead of a count that runs to the end of the calendar.

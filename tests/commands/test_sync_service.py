@@ -11,6 +11,7 @@ from zou.app import db
 from zou.app.commands import (
     sync_service,
 )
+from zou.app.models.closure import Closure
 from zou.app.models.comment import Comment
 from zou.app.models.entity import Entity
 from zou.app.models.entity_type import EntityType
@@ -20,7 +21,7 @@ from zou.app.models.playlist import Playlist
 from zou.app.models.project import Project
 from zou.app.models.studio import Studio
 from zou.app.models.task_status import TaskStatus
-from zou.app.services import news_service
+from zou.app.services import closures_service, news_service
 
 
 class EventMapTestCase(unittest.TestCase):
@@ -121,6 +122,24 @@ class SyncEventTestCase(ApiDBTestCase):
             )
         fetch_one.assert_not_called()
         self.assertIsNone(Project.get(self.remote_project_id))
+
+    def test_a_synced_closure_event_refreshes_the_cached_closures(self):
+        closure_id = str(uuid.uuid4())
+        closure = {
+            "id": closure_id,
+            "type": "Closure",
+            "date": "2026-12-25",
+            "end_date": "2026-12-25",
+            "description": "Christmas",
+        }
+        self.assertEqual(closures_service.get_closures(), [])
+        self.sync("closure:new", {"closure_id": closure_id}, closure)
+        self.assertEqual(
+            [row["id"] for row in closures_service.get_closures()],
+            [closure_id],
+        )
+        self.sync("closure:delete", {"closure_id": closure_id})
+        self.assertEqual(closures_service.get_closures(), [])
 
     def test_the_path_of_the_event_drives_the_fetch(self):
         """
@@ -291,6 +310,31 @@ class EntryCallbackTestCase(ApiDBTestCase):
         self.assertIsNone(Entity.get(asset_id))
         self.assertEqual(len(captured), 1)
 
+    def test_a_closure_callback_refreshes_the_cached_closures(self):
+        closure_id = str(uuid.uuid4())
+        closure = {
+            "id": closure_id,
+            "type": "Closure",
+            "date": "2026-12-25",
+            "end_date": "2026-12-25",
+            "description": "Christmas",
+        }
+        self.assertEqual(closures_service.get_closures(), [])
+        with mock.patch.object(
+            sync_service.gazu.client, "fetch_one", return_value=closure
+        ):
+            sync_service.create_entry("closures", "closure", Closure, "new")(
+                {"closure_id": closure_id}
+            )
+        self.assertEqual(
+            [row["id"] for row in closures_service.get_closures()],
+            [closure_id],
+        )
+        sync_service.delete_entry("closures", "closure", Closure)(
+            {"closure_id": closure_id}
+        )
+        self.assertEqual(closures_service.get_closures(), [])
+
     def test_a_deleted_comment_goes_through_the_deletion_service(self):
         """
         A comment carries the news of the status it set, its notifications
@@ -435,6 +479,41 @@ class SyncEntriesTestCase(ApiDBTestCase):
         self.assertEqual(
             sorted(studio.name for studio in Studio.get_all()),
             ["Blue", "Red"],
+        )
+
+    def test_the_closures_are_synced_with_the_main_data(self):
+        page = {
+            "data": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "type": "Closure",
+                    "date": "2026-12-25",
+                    "end_date": "2026-12-25",
+                    "description": "Christmas",
+                }
+            ],
+            "nb_pages": 1,
+        }
+        self.assertIn("closure", sync_service.main_events)
+        self.assertEqual(closures_service.get_closures(), [])
+        with mock.patch.object(
+            sync_service.gazu.client, "fetch_all", return_value=page
+        ):
+            sync_service.sync_entries(
+                sync_service.event_name_model_path_map["closure"],
+                sync_service.event_name_model_map["closure"],
+            )
+
+        self.assertEqual(
+            [
+                (str(closure.date), closure.description)
+                for closure in Closure.get_all()
+            ],
+            [("2026-12-25", "Christmas")],
+        )
+        self.assertEqual(
+            [row["description"] for row in closures_service.get_closures()],
+            ["Christmas"],
         )
 
     def test_the_concept_task_statuses_are_dropped(self):
@@ -672,10 +751,11 @@ class RunMainDataSyncTestCase(ApiDBTestCase):
         self.generate_fixture_project_status()
         self.remote_project_id = str(uuid.uuid4())
 
-    def run_sync(self, project=None):
+    def run_sync(self, project=None, missing_paths=()):
         """
         Run the whole pass against a source holding one production and
-        nothing else, and return the paths it asked for.
+        nothing else, and return the paths it asked for. The source answers
+        404 on the missing paths.
         """
         payload = {
             "id": self.remote_project_id,
@@ -684,6 +764,10 @@ class RunMainDataSyncTestCase(ApiDBTestCase):
         }
 
         def fetch_all(model_name, params=None):
+            if model_name in missing_paths:
+                raise sync_service.gazu.exception.RouteNotFoundException(
+                    model_name
+                )
             data = [payload] if model_name == "projects" else []
             return {"data": data, "nb_pages": 1}
 
@@ -738,6 +822,26 @@ class RunMainDataSyncTestCase(ApiDBTestCase):
                 for event in sync_service.main_events
             ],
         )
+
+    def test_a_source_older_than_the_closures_syncs_the_rest(self):
+        """
+        Every Zou released before the closures answers 404 on their route.
+        """
+        paths = self.run_sync(missing_paths=["closures"])
+        self.assertEqual(
+            paths,
+            [
+                sync_service.event_name_model_path_map[event]
+                for event in sync_service.main_events
+            ],
+        )
+        self.assertIsNotNone(Project.get(self.remote_project_id))
+
+    def test_a_source_without_another_route_stops_the_sync(self):
+        with self.assertRaises(
+            sync_service.gazu.exception.RouteNotFoundException
+        ):
+            self.run_sync(missing_paths=["departments"])
 
 
 class PushProjectDataTestCase(ApiDBTestCase):

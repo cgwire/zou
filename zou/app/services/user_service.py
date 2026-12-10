@@ -21,6 +21,7 @@ from zou.app.models.subscription import Subscription
 from zou.app.models.task import Task
 from zou.app.models.task_type import TaskType
 from zou.app.services import (
+    closures_service,
     custom_actions_service,
     departments_service,
     entities_service,
@@ -969,6 +970,8 @@ def get_context():
     - task types
     - statuses
     - departments
+    - studios
+    - closures
     - persons
     - custom actions
     - the filters of the user.
@@ -987,6 +990,7 @@ def get_context():
         "status_automations": status_automations_service.get_status_automations(),
         "departments": departments_service.get_departments(),
         "studios": task_types_service.get_studios(),
+        "closures": closures_service.get_closures(),
         "notification_count": get_unread_notifications_count(),
         "persons": persons,
         "project_status": projects_service.get_project_statuses(),

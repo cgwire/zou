@@ -11,6 +11,7 @@ from zou.app.blueprints.source.csv.base import (
 )
 from zou.app.services import (
     assets_service,
+    closures_service,
     edits_service,
     organisation_service,
     permissions_service,
@@ -103,6 +104,7 @@ class TaskTypeEstimationsCsvImportResource(BaseCsvProjectImportResource):
     def prepare_import(self, project_id, task_type, episode_id=None):
         self.organisation = organisation_service.get_organisation()
         self.working_days = organisation_service.get_working_days()
+        self.closed_dates = closures_service.get_closed_dates()
         self.reads_real_dates = (
             config.EXPERT_MODE_ENABLED and permissions.has_admin_permissions()
         )
@@ -362,6 +364,7 @@ class TaskTypeEstimationsCsvImportResource(BaseCsvProjectImportResource):
                 new_data["start_date"],
                 self.get_estimation_days(estimation) - 1,
                 self.working_days,
+                self.closed_dates,
             )
 
         difficulty = self.read_cell(row, "Difficulty", WHOLE_NUMBER_FORMAT)
