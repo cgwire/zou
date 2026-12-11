@@ -45,6 +45,10 @@ class ProjectTemplateTestCase(ApiDBTestCase):
         templates = self.get("data/project-templates")
         self.assertEqual(len(templates), 4)
 
+    def test_create_project_template_without_name(self):
+        result = self.post("data/project-templates", {}, 400)
+        self.assertEqual(result["message"], "name is required")
+
     def test_create_and_update_project_template_fps(self):
         self.post(
             "data/project-templates", {"name": "Feature", "fps": "0"}, 400

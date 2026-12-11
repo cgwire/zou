@@ -71,6 +71,17 @@ def build_db_error_message(exception):
     return str(exception)
 
 
+def get_json_object():
+    """
+    Return the body of the request. If it is not a JSON object, raise
+    WrongParameterException.
+    """
+    data = request.json
+    if not isinstance(data, dict):
+        raise WrongParameterException("A JSON object is expected.")
+    return data
+
+
 class BaseModelsResource(MethodView, ArgsMixin):
     def __init__(self, model):
         MethodView.__init__(self)
@@ -325,12 +336,7 @@ class BaseModelsResource(MethodView, ArgsMixin):
         Create model
         """
         try:
-            data = request.json
-            if data is None:
-                raise WrongParameterException(
-                    "Data are empty. Please verify that you sent JSON data and"
-                    " that you set the right headers."
-                )
+            data = get_json_object()
             self.check_create_permissions(data)
             self.check_creation_integrity(data)
             data = self.update_data(data)
@@ -394,7 +400,7 @@ class BaseModelResource(MethodView, ArgsMixin):
         return permissions.check_admin_permissions()
 
     def get_arguments(self):
-        return request.json
+        return get_json_object()
 
     def update_data(self, data, instance_id):
         for field in self.protected_fields:
@@ -410,8 +416,6 @@ class BaseModelResource(MethodView, ArgsMixin):
         with a clear message. Thus a malformed value like ``"2026-04-"``
         does not cause a crash in PostgreSQL.
         """
-        if data is None:
-            return
         columns = {
             col.name: col
             for col in self.model.__table__.columns
@@ -485,11 +489,6 @@ class BaseModelResource(MethodView, ArgsMixin):
         """
         try:
             data = self.get_arguments()
-            if data is None:
-                raise WrongParameterException(
-                    "Data are empty. Please verify that you sent JSON data and"
-                    " that you set the right headers."
-                )
             self.instance = self.get_model_or_404(instance_id)
             instance_dict = self.instance.serialize()
             self.check_update_permissions(instance_dict, data)

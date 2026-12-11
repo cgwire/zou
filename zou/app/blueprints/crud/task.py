@@ -1,4 +1,4 @@
-from flask import current_app, request
+from flask import current_app
 from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import IntegrityError, StatementError
 
@@ -7,6 +7,7 @@ from zou.app.blueprints.crud.base import (
     BaseModelResource,
     BaseModelsResource,
     build_db_error_message,
+    get_json_object,
 )
 from zou.app.exceptions import (
     WrongParameterException,
@@ -118,9 +119,7 @@ class TasksResource(BaseModelsResource, ArgsMixin):
         Create task
         """
         try:
-            data = request.json
-            if not isinstance(data, dict):
-                raise WrongParameterException("A JSON object is expected.")
+            data = get_json_object()
             for key in ("task_type_id", "entity_id"):
                 if not fields.is_valid_id(data.get(key)):
                     raise WrongParameterException(

@@ -100,7 +100,7 @@ def get_project_template(template_id):
     return get_project_template_raw(template_id).serialize()
 
 
-def create_project_template(name, description=None, **settings):
+def create_project_template(name=None, description=None, **settings):
     """
     Create a new empty template. If other keyword arguments are production
     settings, file_tree, data or metadata_descriptors, send them to the

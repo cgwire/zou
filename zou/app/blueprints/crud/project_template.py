@@ -1,9 +1,9 @@
-from flask import request
 from flask_jwt_extended import jwt_required
 
 from zou.app.blueprints.crud.base import (
     BaseModelResource,
     BaseModelsResource,
+    get_json_object,
 )
 from zou.app.exceptions import (
     ProjectTemplateNotFoundException,
@@ -50,7 +50,7 @@ class ProjectTemplatesResource(BaseModelsResource):
         """
         Create project template
         """
-        data = request.json or {}
+        data = get_json_object()
         self.check_create_permissions(data)
         try:
             template = project_templates_service.create_project_template(
@@ -88,7 +88,7 @@ class ProjectTemplateResource(BaseModelResource):
         """
         Update project template
         """
-        data = request.json or {}
+        data = get_json_object()
         self.check_update_permissions(None, data)
         try:
             template = project_templates_service.update_project_template(
