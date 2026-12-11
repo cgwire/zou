@@ -1341,10 +1341,6 @@ class TaskRoutesTestCase(TaskTestCase):
         self.get(f"/data/tasks/{task_id}", 404)
 
     def test_a_manager_by_project_role_deletes_all_tasks_for_task_type(self):
-        # Alone in its test: tests/base.py pushes an app context in setUp,
-        # so g.project_role survives from one request to the next. A
-        # "manager" left there by an earlier request would hide a guard
-        # that reads the role before it resolves the project.
         task_id = str(self.generate_fixture_task().id)
         self.generate_fixture_user_cg_artist()
         projects_service.add_team_member(

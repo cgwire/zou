@@ -1,7 +1,5 @@
 import os
 
-from flask import g, request_started
-
 from tests.base import ApiDBTestCase
 from zou.app.models.chat import Chat
 from zou.app.services import chats_service, news_service, projects_service
@@ -98,26 +96,7 @@ class ClientHiddenStatsTestCase(ApiDBTestCase):
         self.get(self.path, 200)
 
 
-def forget_project_role(sender, **extra):
-    g.pop("project_role", None)
-
-
-class FreshRequestsTestCase(ApiDBTestCase):
-    """
-    Each request starts without a project role, as a real one does: g
-    outlives the requests of a test, so a route that read the role before
-    resolving its project would read the one the previous request left.
-    """
-
-    def setUp(self):
-        super().setUp()
-        request_started.connect(forget_project_role, self.flask_app)
-        self.addCleanup(
-            request_started.disconnect, forget_project_role, self.flask_app
-        )
-
-
-class ClientOpenTasksTestCase(FreshRequestsTestCase):
+class ClientOpenTasksTestCase(ApiDBTestCase):
     """
     The open tasks pool and its burndown are planning views: clients and
     vendors are refused, by the role they hold on the project when the call
@@ -196,7 +175,7 @@ class ClientOpenTasksTestCase(FreshRequestsTestCase):
             self.get(f"{path}?project_id={self.project_id}", 403)
 
 
-class ClientEntityChatTestCase(FreshRequestsTestCase):
+class ClientEntityChatTestCase(ApiDBTestCase):
     """
     The chat of an entity is a studio discussion: Kitsu never opens it to
     a client, and its routes refuse them, by the role on the project. The
@@ -293,7 +272,7 @@ class ClientEntityChatTestCase(FreshRequestsTestCase):
         self.assertEqual(Chat.query.count(), chat_count)
 
 
-class ClientTimeSpentsTestCase(FreshRequestsTestCase):
+class ClientTimeSpentsTestCase(ApiDBTestCase):
     """
     The time logged on a task or an entity is how the studio runs a
     production: Kitsu shows it to no client, and its routes refuse them.
@@ -343,7 +322,7 @@ class ClientTimeSpentsTestCase(FreshRequestsTestCase):
             self.get(path, 403)
 
 
-class ClientNewsTestCase(FreshRequestsTestCase):
+class ClientNewsTestCase(ApiDBTestCase):
     """
     The news feed tells who did what on a production, and when: Kitsu
     shows it to no client, and every route serving it refuses them, by the

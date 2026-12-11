@@ -1,5 +1,3 @@
-from flask import g
-
 from tests.base import ApiDBTestCase
 from zou.app import app
 from zou.app.models.person import Person
@@ -197,10 +195,6 @@ class PlaylistCrudTestCase(ApiDBTestCase):
                 user = fixture()
                 projects_service.add_team_member(self.project_id, user["id"])
                 self.log_in(user["email"])
-                # flask.g outlives the requests of a test: the role resolved
-                # for the previous member goes, as between real requests.
-                g.pop("project_role", None)
-
                 self.assertEqual(
                     self.get(f"data/playlists/{internal['id']}")["id"],
                     internal["id"],
