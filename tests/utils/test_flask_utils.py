@@ -1,7 +1,10 @@
 import json
 import unittest
 
+from flask import Flask
+
 from zou.app.utils.flask_utils import (
+    ORJSONProvider,
     ParsedUserAgent,
     dumps_bytes,
     is_from_browser,
@@ -50,6 +53,18 @@ class FlaskUtilsTestCase(unittest.TestCase):
         )
         lines = list(response.response)
         self.assertEqual(json.loads(lines[1]), {"frame": 2**70})
+
+    def test_loads_keeps_keys_with_same_hash_apart(self):
+        """
+        These two keys have the same XXH3 hash: a JSON library that caches
+        keys by hash must still read each one as itself.
+        """
+        provider = ORJSONProvider(Flask(__name__))
+        first = {"admin": False}
+        second = {"group:tkim2bobgfja6gmln7n": True}
+        self.assertEqual(provider.loads(json.dumps(first)), first)
+        self.assertEqual(provider.loads(json.dumps(second)), second)
+        self.assertEqual(provider.loads(json.dumps(first)), first)
 
     def test_parsed_user_agent_properties(self):
         ua = ParsedUserAgent(
