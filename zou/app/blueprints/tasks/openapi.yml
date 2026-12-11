@@ -1435,12 +1435,13 @@ PersonsTasksDatesResource_get:
   tags:
     - Tasks
   description: For each active person, get the first start date and the last
-    end date of their tasks. The schedule of the team uses it. An
-    administrator gets all the projects. A manager or a supervisor gets the
-    projects of their teams. The other open projects come as busy periods,
-    without the project or the task. Without project_id, the route uses your
-    global role. You must be a supervisor, a manager or an administrator in
-    the studio. With project_id, the route uses your role on this project.
+    end date of their tasks. The schedule of the team uses it. Without
+    project_id, an administrator gets all the projects. The other users get
+    the open projects of their teams, and the other open projects come as
+    busy periods, without the project or the task. They must be a
+    supervisor or a manager in the studio, or an artist who is a supervisor
+    or a manager of one of these open projects. With project_id, you get
+    this project only, and the route uses your role on it.
   parameters:
     - in: query
       name: project_id
