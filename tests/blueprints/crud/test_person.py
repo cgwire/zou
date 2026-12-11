@@ -303,6 +303,7 @@ class PersonTestCase(PersonFixtureTestCase):
             "otp_recovery_codes": [b"$2b$12$notarealrecoverycodehash"],
         }
         Person.get(artist_id).update(settings)
+        persons_service.clear_person_cache()
         data = {
             "first_name": "Jane",
             "totp_enabled": False,
