@@ -654,9 +654,11 @@ class TaskTimeSpentResource(MethodView):
         """
         try:
             current_user = persons_service.get_current_user()
-            return time_spents_service.get_time_spent(
+            time_spent = time_spents_service.get_time_spent(
                 current_user["id"], task_id, date
             )
+            # Flask refuses a view that returns None, so jsonify the null.
+            return jsonify(time_spent)
         except WrongDateFormatException:
             raise WrongParameterException("Wrong date format.")
 

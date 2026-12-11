@@ -664,6 +664,9 @@ class UserWorkloadTestCase(UserContextTestCase):
 
     def test_get_task_time_spent_for_date(self):
         path = f"data/user/tasks/{self.task_id}/time-spents/2026-08-05"
+        # Nothing logged on that day is a null, as the spec says.
+        self.assertIsNone(self.get(path))
+
         time_spents_service.create_or_update_time_spent(
             self.task_id, self.user_id, "2026-08-05", 3600
         )
