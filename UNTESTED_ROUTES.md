@@ -13,7 +13,6 @@ segments, not on whole paths.
 
 | Area | Routes | Notes |
 |---|---|---|
-| Guest annotations | `PUT /shared/playlists/<token>/annotations` | The only write a share link guest can do; the other `shared/` routes are covered in `tests/blueprints/shared/` |
 | Public probes | `GET /status/influx`, `/status/resources`, `/status/test-event` | `tests/blueprints/index/test_index.py` covers `/`, `/status` and `/stats` only |
 | OIDC flow | `GET /auth/oidc/login` and the callback | `tests/blueprints/auth/test_oidc.py` covers the claims helper only |
 | FIDO/WebAuthn | `/auth/fido` happy path | The 400 branches are covered in `tests/blueprints/auth/test_fido.py`; a successful assertion needs a mocked authenticator |

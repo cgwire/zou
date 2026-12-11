@@ -49,8 +49,7 @@ SharedPlaylistAnnotationsResource_put:
             deletions:
               type: array
               items:
-                type: string
-                format: uuid
+                type: object
   responses:
     200:
       description: Updated preview file with the new annotations
@@ -59,7 +58,8 @@ SharedPlaylistAnnotationsResource_put:
           schema:
             type: object
     400:
-      description: Missing required body fields
+      description: A required body field is missing, or an annotation entry
+        has no time or has a bad shape
     403:
       description: Annotations are disabled for this link, the guest is not a
         guest of this link, or the preview is not in the shared playlist

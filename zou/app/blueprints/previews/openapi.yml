@@ -1069,10 +1069,11 @@ UpdateAnnotationsResource_put:
   summary: Change the annotations of a preview
   description: Change the annotations of a preview. Give the annotations to
     add in additions, the annotations to change in updates, and the
-    annotations to delete in deletions. Managers and clients of the project
-    can use this route. A supervisor can use it for the tasks of their
-    departments, or for all the tasks if the supervisor has no department.
-    Other users cannot use this route.
+    annotations to delete in deletions. Each entry needs the time of its
+    annotation, in seconds. Managers and clients of the project can use this
+    route. A supervisor can use it for the tasks of their departments, or for
+    all the tasks if the supervisor has no department. Other users cannot use
+    this route.
   tags:
     - Previews
   parameters:
@@ -1096,20 +1097,19 @@ UpdateAnnotationsResource_put:
               description: Annotations to add
               items:
                 type: object
-              example: [{type: drawing, x: 100, y: 200}]
+              example: [{time: 1.5, drawing: {objects: [{id: uuid, type: path}]}}]
             updates:
               type: array
               description: Annotations to update
               items:
                 type: object
-              example: [{id: uuid, x: 150, y: 250}]
+              example: [{time: 1.5, drawing: {objects: [{id: uuid, type: path}]}}]
             deletions:
               type: array
-              description: Annotation IDs to remove
+              description: IDs of the drawing objects to remove, for each time
               items:
-                type: string
-                format: uuid
-              example: [a24a6ea4-ce75-4665-a070-57453082c250]
+                type: object
+              example: [{time: 1.5, objects: [a24a6ea4-ce75-4665-a070-57453082c250]}]
   responses:
     200:
       description: The preview with its annotations
@@ -1129,7 +1129,8 @@ UpdateAnnotationsResource_put:
                 items:
                   type: object
     400:
-      description: additions, updates or deletions is not a list
+      description: additions, updates or deletions is not a list, or an entry
+        has no time or has a bad shape
     403:
       description: You cannot change the annotations of this preview
     404:

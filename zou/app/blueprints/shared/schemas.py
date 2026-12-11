@@ -122,5 +122,5 @@ class UpdateGuestAnnotationsSchema(BaseSchema):
     )
     deletions: Optional[List[Any]] = Field(
         None,
-        description="Annotation identifiers to remove",
+        description="Objects to remove, with the time of their annotation",
     )

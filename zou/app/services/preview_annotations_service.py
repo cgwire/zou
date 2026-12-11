@@ -55,6 +55,9 @@ def update_preview_file_annotations(
     with ``person_id``. Keep only the updates and deletions of the objects
     that have this stamp from before. Thus, a guest never changes a drawing
     of the team or of a different guest.
+
+    If a change has another shape than the one that
+    _check_annotation_changes describes, raise WrongParameterException.
     """
     if additions is None:
         additions = []
@@ -62,6 +65,7 @@ def update_preview_file_annotations(
         updates = []
     if deletions is None:
         deletions = []
+    _check_annotation_changes(additions, updates, deletions)
     with with_preview_file_lock(
         preview_file_id, timeout=30, wait_timeout=35
     ) as acquired:
@@ -96,6 +100,63 @@ def update_preview_file_annotations(
         return preview_file
 
 
+def _is_key(value):
+    """
+    Tell whether a value of a JSON body can be a key: any value but a list
+    or an object.
+    """
+    return not isinstance(value, (dict, list))
+
+
+def _check_annotation_changes(additions, updates, deletions):
+    """
+    Make sure that the changes have the shape that the code below reads.
+    The time is a key, so it cannot be a list or an object. An addition or
+    an update can have a drawing, an object whose objects are a list of
+    objects, and the ID of such an object is a key too. A deletion can have
+    the list of the IDs of the objects to remove, whatever they are: Kitsu
+    sends a null as the ID of an old object that has none, and an object
+    stored with a list as ID must stay removable. Thus, a change of a bad
+    shape refuses the request before the annotations are read. If a change
+    has another shape, raise WrongParameterException.
+    """
+
+    def has_time(change):
+        return (
+            isinstance(change, dict)
+            and "time" in change
+            and _is_key(change["time"])
+        )
+
+    def is_drawing(drawing):
+        objects = (
+            drawing.get("objects", []) if isinstance(drawing, dict) else None
+        )
+        return isinstance(objects, list) and all(
+            isinstance(drawing_object, dict)
+            and _is_key(drawing_object.get("id"))
+            for drawing_object in objects
+        )
+
+    if not all(
+        has_time(change) and is_drawing(change.get("drawing", {}))
+        for change in [*additions, *updates]
+    ):
+        raise WrongParameterException(
+            "Each addition and update must be an object with a time, and its"
+            " drawing an object with a list of objects. Neither the time nor"
+            " an ID can be a list or an object."
+        )
+    if not all(
+        has_time(change) and isinstance(change.get("objects", []), list)
+        for change in deletions
+    ):
+        raise WrongParameterException(
+            "Each deletion must be an object with a time and a list of object"
+            " IDs. The time cannot be a list or an object."
+        )
+
+
 def _keep_own_objects(
     previous_annotations, person_id, additions, updates, deletions
 ):
@@ -113,6 +174,7 @@ def _keep_own_objects(
             "objects", []
         )
         if drawing_object.get("person_id") == person_id
+        and _is_key(drawing_object.get("id"))
     }
     for annotation in additions + updates:
         for drawing_object in annotation.get("drawing", {}).get(
@@ -130,7 +192,7 @@ def _keep_own_objects(
         deletion["objects"] = [
             object_id
             for object_id in deletion.get("objects", [])
-            if (deletion["time"], object_id) in own
+            if _is_key(object_id) and (deletion["time"], object_id) in own
         ]
 
 
