@@ -1,6 +1,9 @@
 from flask import current_app
 
-from zou.app.exceptions import ChatNotFoundException
+from zou.app.exceptions import (
+    ChatMessageNotFoundException,
+    ChatNotFoundException,
+)
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.chat import Chat
 from zou.app.models.chat_message import ChatMessage
@@ -73,9 +76,11 @@ def get_chat_by_id(chat_id):
 def get_chat_message_raw(chat_message_id):
     """
     Return the chat message that has the given chat message ID, as an
-    active record.
+    active record. If it does not exist, raise ChatMessageNotFoundException.
     """
-    return ChatMessage.get(chat_message_id)
+    return base_service.get_instance(
+        ChatMessage, chat_message_id, ChatMessageNotFoundException
+    )
 
 
 @cache.memoize_function(1200)

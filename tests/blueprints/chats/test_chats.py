@@ -95,6 +95,16 @@ class EventsRoutesTestCase(ApiDBTestCase):
             chat_message["id"],
         )
 
+    def test_a_deleted_chat_message_is_a_404(self):
+        chat_message = self.generate_fixture_chat_message()
+        path = (
+            f"/data/entities/{self.asset.id}/chat/messages"
+            f"/{chat_message['id']}"
+        )
+        self.delete(path)
+        self.delete(path, 404)
+        self.get(path, 404)
+
     def test_post_chat_message_refuses_a_non_participant(self):
         path = f"/data/entities/{self.asset.id}/chat/messages"
         self.post(path, {"message": "Hello, World!"}, 400)
