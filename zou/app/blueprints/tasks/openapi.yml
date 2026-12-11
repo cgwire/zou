@@ -2506,10 +2506,10 @@ TaskForEntityResource_get:
 TaskFullResource_get:
   summary: Get a task with all its data
   description: Get a task with the details of its assignees, its task type,
-    its task status, its entity and its project. A manager gets all the
-    fields of the assignees and of the assigner. Other users get the minimal
-    fields. A client gets a reduced task, without the assignees and the
-    assigner.
+    its task status, its entity and its project. An admin gets all the
+    fields of the assignees and of the assigner. A manager gets the minimal
+    fields and the email. Other users get the minimal fields. A client gets
+    a reduced task, without the assignees and the assigner.
   tags:
     - Tasks
   parameters:

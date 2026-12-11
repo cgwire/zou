@@ -547,7 +547,11 @@ class TaskFullResource(MethodView):
         task = tasks_service.get_full_task(
             task_id,
             persons_service.get_current_user()["id"],
-            minimal_persons=not permissions.has_manager_permissions(),
+            # A manager here can also be an artist who manages this project
+            # only. The contract, the phone, and the salary stay with the
+            # admins.
+            minimal_persons=not permissions.has_admin_permissions(),
+            with_emails=permissions.has_manager_permissions(),
         )
         if permissions.has_client_permissions():
             task = entities_service.blank_task_for_client(task)
