@@ -1133,7 +1133,7 @@ def get_project_tasks_fingerprint(project_id, episode_filter=False):
     return fingerprint
 
 
-def get_full_task(task_id, user_id, minimal_persons=False):
+def get_full_task(task_id, user_id, minimal_persons=False, with_emails=False):
     """
     Return a task with all the data that the task page shows:
     - entity
@@ -1143,7 +1143,7 @@ def get_full_task(task_id, user_id, minimal_persons=False):
     - assignees
     - subscription state.
     If minimal_persons is True, the assignees and the assigner are minimal
-    person dicts.
+    person dicts, with the emails if with_emails is True.
     """
     task = get_task(task_id, relations=True)
     task_type = task_types_service.get_task_type(task["task_type_id"])
@@ -1157,7 +1157,7 @@ def get_full_task(task_id, user_id, minimal_persons=False):
         user_id, task_id
     )
     assignees = persons_service.get_persons_by_ids(
-        task["assignees"], minimal=minimal_persons
+        task["assignees"], minimal=minimal_persons, with_email=with_emails
     )
 
     task.update(
@@ -1175,7 +1175,9 @@ def get_full_task(task_id, user_id, minimal_persons=False):
 
     try:
         assigner = persons_service.get_person(
-            task["assigner_id"], minimal=minimal_persons
+            task["assigner_id"],
+            minimal=minimal_persons,
+            with_email=with_emails,
         )
         task["assigner"] = assigner
     except PersonNotFoundException:

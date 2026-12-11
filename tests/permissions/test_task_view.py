@@ -213,8 +213,8 @@ class ClientTaskViewTestCase(ApiDBTestCase):
 
 class TaskFullPersonsTestCase(ApiDBTestCase):
     """
-    The task page embeds the assignees and the assigner of the task, shaped
-    as the person routes shape them: whole for managers, minimal for the
+    The task page embeds the assignees and the assigner of the task: whole
+    for admins, minimal with the email for managers, and minimal for the
     other studio roles.
     """
 
@@ -241,17 +241,30 @@ class TaskFullPersonsTestCase(ApiDBTestCase):
         self.assignee_ids = sorted(
             [str(self.person.id), self.user_vendor["id"]]
         )
+        self.assigner.update({"email": "ema.peel@example.com"})
 
-    def test_managers_get_the_whole_persons(self):
-        self.log_in_manager()
-        task = self.get(self.path)
-        self.assertIn("email", task["assigner"])
-        self.assertEqual(
-            sorted(person["id"] for person in task["persons"]),
-            self.assignee_ids,
-        )
+    def assert_minimal_with_emails(self, task):
+        """
+        Of the fields that the other studio roles do not get, only the email
+        is there.
+        """
+        fields = set(self.assigner.present_minimal(relations=True))
+        fields.add("email")
+        self.assertEqual(set(task["assigner"]), fields)
+        self.assertEqual(task["assigner"]["email"], "ema.peel@example.com")
         for person in task["persons"]:
-            self.assertIn("email", person)
+            self.assertEqual(set(person), fields)
+        self.assertEqual(
+            {person["id"]: person["email"] for person in task["persons"]},
+            {
+                str(self.person.id): self.person.email,
+                self.user_vendor["id"]: self.user_vendor["email"],
+            },
+        )
+
+    def test_managers_get_the_minimal_persons_with_emails(self):
+        self.log_in_manager()
+        self.assert_minimal_with_emails(self.get(self.path))
 
     def test_other_roles_get_the_minimal_persons(self):
         minimal_fields = set(self.assigner.present_minimal(relations=True))
@@ -281,9 +294,11 @@ class TaskFullPersonsTestCase(ApiDBTestCase):
 
     def test_admins_get_the_whole_persons(self):
         task = self.get(self.path)
-        self.assertIn("email", task["assigner"])
-        for person in task["persons"]:
+        for person in [task["assigner"], *task["persons"]]:
             self.assertIn("email", person)
+            self.assertIn("phone", person)
+            self.assertIn("contract_type", person)
+            self.assertIn("daily_salary", person)
 
     def test_the_role_on_the_project_shapes_the_persons(self):
         task = self.get_as(self.user_manager, "user")
@@ -291,11 +306,9 @@ class TaskFullPersonsTestCase(ApiDBTestCase):
         for person in task["persons"]:
             self.assertNotIn("email", person)
 
-    def test_a_manager_on_the_project_gets_the_whole_persons(self):
-        task = self.get_as(self.user_supervisor, "manager")
-        self.assertIn("email", task["assigner"])
-        for person in task["persons"]:
-            self.assertIn("email", person)
+    def test_a_project_manager_gets_the_minimal_persons_with_emails(self):
+        task = self.get_as(self.user_cg_artist, "manager")
+        self.assert_minimal_with_emails(task)
 
     def test_a_client_on_the_project_gets_no_persons(self):
         task = self.get_as(self.user_manager, "client")
