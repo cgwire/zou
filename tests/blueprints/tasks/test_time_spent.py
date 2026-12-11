@@ -56,6 +56,9 @@ class RouteTimeSpentTestCase(ApiDBTestCase):
         self.assertEqual(time_spents[user_id][0]["duration"], 7200)
         self.assertEqual(time_spents[person_id][0]["duration"], 3600)
 
+    def test_get_time_spent_wrong_date(self):
+        self.get(f"/actions/tasks/{self.task.id}/time-spents/2017-02-30", 400)
+
     def test_add_time_spent(self):
         person_id = str(self.person.id)
         task_id = str(self.task.id)

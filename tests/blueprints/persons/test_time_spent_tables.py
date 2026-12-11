@@ -49,6 +49,17 @@ class PersonTimeSpentTablesTestCase(ApiDBTestCase):
         self.assertEqual(month_table["6"][self.user_id], 600)
         self.assertNotIn("1", month_table)
 
+    def test_a_year_goes_from_january_first_to_december_31st(self):
+        task_id, person_id = str(self.task.id), str(self.person.id)
+        for date in ("2017-12-31", "2018-01-01", "2018-12-31", "2019-01-01"):
+            time_spents_service.create_or_update_time_spent(
+                task_id, person_id, date, 60
+            )
+        month_table = self.get("/data/persons/time-spents/month-table/2018")
+        self.assertEqual(
+            month_table, {"1": {person_id: 60}, "12": {person_id: 60}}
+        )
+
     def test_get_day_table(self):
         self.create_time_spents()
         day_table = self.get("/data/persons/time-spents/day-table/2018/06")
@@ -65,6 +76,22 @@ class PersonTimeSpentTablesTestCase(ApiDBTestCase):
         self.assertEqual(week_table["22"][self.user_id], 600)
         self.assertEqual(week_table["23"][self.person_id], 800)
         self.assertNotIn("1", week_table)
+
+    def test_a_bad_year_or_month_is_refused(self):
+        month_path = f"{self.person.id}/time-spents/month/all"
+        for path in (
+            "time-spents/month-table/0",
+            "time-spents/month-table/nope",
+            "time-spents/week-table/0",
+            "time-spents/week-table/nope",
+            "time-spents/day-table/0/6",
+            "time-spents/day-table/2018/13",
+            "time-spents/day-table/2018/nope",
+            f"{month_path}/0/6",
+            f"{month_path}/2018/nope",
+        ):
+            with self.subTest(path=path):
+                self.get(f"/data/persons/{path}", 400)
 
     def test_get_time_spents_by_granularity(self):
         """
