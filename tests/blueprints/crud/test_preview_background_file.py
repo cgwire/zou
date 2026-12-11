@@ -1,6 +1,14 @@
 import os
+import shutil
+import tempfile
+from unittest import mock
+
+import cv2
+import numpy
 
 from tests.base import ApiDBTestCase
+from zou.app.services import files_service
+from zou.app.stores import file_store
 from zou.app.utils import fields
 
 
@@ -109,6 +117,53 @@ class PreviewBackgroundFileTestCase(ApiDBTestCase):
             f"data/preview-background-files/{self.current_default.id}"
         )["is_default"]
 
+    def create_default_background_with_its_file(self):
+        self.current_default = self.generate_fixture_preview_background_file(
+            "current default", is_default=True
+        )
+        background = self.current_default.serialize()
+        self.upload_background(background, "sample.hdr")
+        return background
+
+    def get_temporary_path(self, file_name):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        return os.path.join(folder, file_name)
+
+    def upload_unreadable_hdr(self, background, code):
+        file_path = self.get_temporary_path("unreadable.hdr")
+        with open(file_path, "w") as file:
+            file.write("not an HDR file")
+        return self.upload_file(
+            f"/pictures/preview-background-files/{background['id']}",
+            file_path,
+            code,
+        )
+
+    def assert_background_keeps_its_file(self, background):
+        self.assertEqual(
+            self.get(f"data/preview-background-files/{background['id']}")[
+                "extension"
+            ],
+            "hdr",
+        )
+        sample_path = self.get_fixture_file_path(
+            os.path.join("thumbnails", "sample.hdr")
+        )
+        with open(sample_path, "rb") as sample:
+            self.assertEqual(
+                self.download_file(
+                    f"/pictures/preview-background-files/{background['id']}.hdr",
+                    self.get_temporary_path("kept.hdr"),
+                ),
+                sample.read(),
+            )
+        self.download_file(
+            "/pictures/thumbnails/preview-background-files/"
+            f"{background['id']}.png",
+            self.get_temporary_path("kept.png"),
+        )
+
     def test_a_new_default_background_takes_the_flag_with_its_file(self):
         background = self.create_default_background()
         self.assertTrue(self.is_current_default())
@@ -163,3 +218,79 @@ class PreviewBackgroundFileTestCase(ApiDBTestCase):
 
         self.get_404(f"data/preview-background-files/{background['id']}")
         self.assertTrue(self.is_current_default())
+
+    def test_an_unreadable_file_deletes_a_new_background(self):
+        background = self.create_default_background()
+
+        self.upload_unreadable_hdr(background, 400)
+
+        self.get_404(f"data/preview-background-files/{background['id']}")
+        self.assertTrue(self.is_current_default())
+
+    def test_an_unreadable_file_keeps_a_background_that_has_its_file(self):
+        background = self.create_default_background_with_its_file()
+
+        self.upload_unreadable_hdr(background, 400)
+
+        self.assert_background_keeps_its_file(background)
+        self.assertTrue(self.is_current_default())
+
+    def upload_while_the_storage_refuses(self, background, refused_prefix):
+        file_path = self.get_temporary_path("other.hdr")
+        cv2.imwrite(file_path, numpy.ones((8, 8, 3), dtype=numpy.float32))
+        add_picture = file_store.add_picture
+
+        def refuse(prefix, *args, **kwargs):
+            if prefix == refused_prefix:
+                raise OSError("The storage is full.")
+            return add_picture(prefix, *args, **kwargs)
+
+        with mock.patch.object(file_store, "add_picture", side_effect=refuse):
+            self.upload_file(
+                f"/pictures/preview-background-files/{background['id']}",
+                file_path,
+                400,
+            )
+
+    # The download route refuses a file whose size is not the one of the row.
+    def test_a_storage_failure_keeps_the_stored_file_of_a_background(self):
+        background = self.create_default_background_with_its_file()
+
+        self.upload_while_the_storage_refuses(background, "thumbnails")
+
+        self.assert_background_keeps_its_file(background)
+
+    def test_a_storage_failure_of_the_file_keeps_the_stored_one(self):
+        background = self.create_default_background_with_its_file()
+
+        self.upload_while_the_storage_refuses(
+            background, "preview-backgrounds"
+        )
+
+        self.assert_background_keeps_its_file(background)
+
+    def test_a_storage_failure_deletes_a_new_background(self):
+        background = self.create_default_background()
+
+        self.upload_while_the_storage_refuses(
+            background, "preview-backgrounds"
+        )
+
+        self.get_404(f"data/preview-background-files/{background['id']}")
+        self.assertFalse(
+            file_store.exists_picture("thumbnails", background["id"])
+        )
+        self.assertTrue(self.is_current_default())
+
+    def test_a_refused_file_ignores_a_stale_cached_copy(self):
+        background = self.post(
+            "data/preview-background-files", {"name": "other"}
+        )
+        files_service.get_preview_background_file(background["id"])
+        files_service.get_preview_background_file_raw(background["id"]).update(
+            {"extension": "hdr"}
+        )
+
+        self.upload_background(background, "th01.png", 400)
+
+        self.get(f"data/preview-background-files/{background['id']}")
