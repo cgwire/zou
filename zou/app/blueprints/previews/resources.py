@@ -924,8 +924,45 @@ class BaseBatchComment(BaseNewPreviewFilePicture, ArgsMixin):
                     }
                 ],
             )
-            args["comments"] = json.loads(args["comments"])
+            try:
+                args["comments"] = json.loads(args["comments"])
+            except ValueError:
+                raise WrongParameterException("comments is not valid JSON.")
             return args
+
+    def check_comments(self, comments, required_fields):
+        """
+        Make sure that each comment has the required fields, and that its
+        created_at, checklist and links have the type that the creation
+        reads. Thus, a comment of a bad shape refuses the request before the
+        first comment is created.
+        """
+        if not isinstance(comments, list):
+            raise WrongParameterException("comments must be a list.")
+        for i, comment in enumerate(comments):
+            for field in required_fields:
+                if not isinstance(comment, dict) or not isinstance(
+                    comment.get(field), str
+                ):
+                    raise WrongParameterException(
+                        f"Comment {i} must be an object with a {field}."
+                    )
+            for field, expected_type, expected in (
+                ("created_at", str, "a date"),
+                ("checklist", list, "a list"),
+                ("links", list, "a list of texts"),
+            ):
+                value = comment.get(field)
+                if value is not None and not isinstance(value, expected_type):
+                    raise WrongParameterException(
+                        f"The {field} of comment {i} must be {expected}."
+                    )
+            if not all(
+                isinstance(link, str) for link in comment.get("links") or []
+            ):
+                raise WrongParameterException(
+                    f"The links of comment {i} must be a list of texts."
+                )
 
     def process_comments(self, task_id=None):
         """
@@ -934,9 +971,13 @@ class BaseBatchComment(BaseNewPreviewFilePicture, ArgsMixin):
         status.
         """
         args = self.get_comments_args()
+        required_fields = ["task_status_id", "text"]
 
-        if task_id is not None:
+        if task_id is None:
+            required_fields.append("task_id")
+        else:
             permissions_service.check_task_action_access(task_id)
+        self.check_comments(args["comments"], required_fields)
 
         new_comments = []
         for i, comment in enumerate(args["comments"]):

@@ -1,3 +1,5 @@
+import itertools
+
 from tests.blueprints.comments.base import CommentTestCase, MentionTestCase
 from zou.app.services import comments_service
 
@@ -51,6 +53,86 @@ class BatchCommentTestCase(CommentTestCase):
         ]
         self.assertIn("asset note", asset_texts)
         self.assertIn("shot note", shot_texts)
+
+    def test_an_incomplete_comment_refuses_the_whole_batch(self):
+        """
+        The comments before the incomplete one used to stay posted behind a
+        500 or a 404, so a second try posted them twice.
+        """
+        self.spare_fixtures_from_rollbacks()
+        complete = {
+            "task_id": str(self.task.id),
+            "task_status_id": str(self.task_status.id),
+            "text": "note 1",
+        }
+        nb_comments = len(comments_service.get_comments(self.task.id))
+        for field, paths in {
+            "task_id": ["batch-comment"],
+            "task_status_id": [
+                "batch-comment",
+                f"{self.task.id}/batch-comment",
+            ],
+            "text": ["batch-comment", f"{self.task.id}/batch-comment"],
+        }.items():
+            incomplete = {
+                key: value for key, value in complete.items() if key != field
+            }
+            empty = {**complete, field: None}
+            for path, comment in itertools.product(paths, (incomplete, empty)):
+                with self.subTest(path=path, comment=comment):
+                    result = self.post(
+                        f"/actions/tasks/{path}",
+                        {"comments": [complete, comment]},
+                        400,
+                    )
+                    self.assertIn(field, result["message"])
+                    self.assertEqual(
+                        len(comments_service.get_comments(self.task.id)),
+                        nb_comments,
+                    )
+
+    def test_a_field_of_a_bad_type_refuses_the_whole_batch(self):
+        """
+        Links given as a number, or the created_at of a manager given as a
+        number or a list that is not empty, failed in the middle of the
+        batch, after the comments before it were posted. A checklist that is
+        not a list, or links that hold a number, were stored as is.
+        """
+        self.spare_fixtures_from_rollbacks()
+        complete = {
+            "task_id": str(self.task.id),
+            "task_status_id": str(self.task_status.id),
+            "text": "note 1",
+        }
+        nb_comments = len(comments_service.get_comments(self.task.id))
+        for field, value in (
+            ("created_at", 5),
+            ("created_at", ["2026-12-11"]),
+            ("links", 5),
+            ("links", [5]),
+            ("checklist", 5),
+        ):
+            with self.subTest(field=field, value=value):
+                result = self.post(
+                    "/actions/tasks/batch-comment",
+                    {"comments": [complete, {**complete, field: value}]},
+                    400,
+                )
+                self.assertIn(field, result["message"])
+                self.assertEqual(
+                    len(comments_service.get_comments(self.task.id)),
+                    nb_comments,
+                )
+
+    def test_a_form_with_bad_comments_is_refused(self):
+        for comments in ("[{", '"text"', "12", '["text"]', "null"):
+            with self.subTest(comments=comments):
+                response = self.app.post(
+                    f"/actions/tasks/{self.task.id}/batch-comment",
+                    data={"comments": comments},
+                    headers=self.base_headers,
+                )
+                self.assertEqual(response.status_code, 400)
 
 
 class TaskCommentRouteTestCase(CommentTestCase):
