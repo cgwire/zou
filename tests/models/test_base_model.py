@@ -120,6 +120,21 @@ class BaseModelTestCase(ApiDBTestCase):
         project.update({"task_types": None})
         self.assertEqual(linked_task_type_ids(), set())
 
+    def test_update_resolves_a_dict_that_holds_a_uuid(self):
+        self.generate_fixture_project_status()
+        project = self.generate_fixture_project()
+        self.generate_fixture_task_type()
+        project.update({"task_types": [{"id": self.task_type.id}]})
+        self.assertEqual(
+            [
+                link.task_type_id
+                for link in ProjectTaskTypeLink.get_all_by(
+                    project_id=project.id
+                )
+            ],
+            [self.task_type.id],
+        )
+
     def test_create_from_import_list_reads_a_data_payload(self):
         department_id = str(fields.gen_uuid())
         Department.create_from_import_list(

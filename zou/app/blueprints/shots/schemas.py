@@ -57,7 +57,7 @@ class UpdateShotSchema(BaseSchema):
     """
     Body of the route that updates a shot. The schema checks the typed columns,
     and the other columns of the entity pass through. The route removes the
-    read-only fields and the relation fields.
+    read-only fields and the relation fields, except the concept links.
     """
 
     model_config = ConfigDict(extra="allow")

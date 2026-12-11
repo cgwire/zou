@@ -194,6 +194,32 @@ class TaskTestCase(ApiDBTestCase):
         self.assertEqual(data["name"], task_again["name"])
         self.put_404(f"data/tasks/{fields.gen_uuid()}", data)
 
+    def test_update_task_refuses_an_assignee_without_id(self):
+        task_id = str(self.tasks[0].id)
+        tasks_service.assign_task(task_id, str(self.person.id))
+        self.spare_fixtures_from_rollbacks()
+        for assignee in ({}, {"id": None}, {"id": {}}, 5, True, ["x"]):
+            with self.subTest(assignee=assignee):
+                result = self.put(
+                    f"data/tasks/{task_id}", {"assignees": [assignee]}, 400
+                )
+                self.assertIn("assignees", result["message"])
+                task = self.get(f"data/tasks/{task_id}?relations=true")
+                self.assertEqual(task["assignees"], [str(self.person.id)])
+
+    def test_update_task_refuses_assignees_that_are_not_a_list(self):
+        task_id = str(self.tasks[0].id)
+        tasks_service.assign_task(task_id, str(self.person.id))
+        self.spare_fixtures_from_rollbacks()
+        for assignees in ({}, "", {"id": str(self.person.id)}):
+            with self.subTest(assignees=assignees):
+                result = self.put(
+                    f"data/tasks/{task_id}", {"assignees": assignees}, 400
+                )
+                self.assertIn("assignees", result["message"])
+                task = self.get(f"data/tasks/{task_id}?relations=true")
+                self.assertEqual(task["assignees"], [str(self.person.id)])
+
     def test_delete_task(self):
         tasks = self.get("data/tasks")
         self.assertEqual(len(tasks), 3)

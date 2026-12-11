@@ -460,6 +460,19 @@ class PersonTestCase(PersonFixtureTestCase):
             set(departments),
         )
 
+    def test_update_person_refuses_a_department_that_is_not_an_id(self):
+        department_id = str(self.generate_fixture_department().id)
+        person = self.get_first("data/persons")
+        path = f"data/persons/{person['id']}"
+        self.put(path, {"departments": [department_id]})
+        self.spare_fixtures_from_rollbacks()
+        for department in ({}, {"id": None}, 5):
+            with self.subTest(department=department):
+                self.put(path, {"departments": [department]}, 400)
+                self.assertEqual(
+                    self.get(path)["departments"], [department_id]
+                )
+
     def test_set_active_when_too_much_person(self):
         from zou.app import config
 

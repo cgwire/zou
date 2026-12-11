@@ -23,6 +23,18 @@ from zou.app.utils.openapi import load_specs, swag_from
 SPECS = load_specs(__file__, "openapi/project.yml")
 
 
+def _check_preview_background_files(value):
+    """
+    Refuse a value of preview_background_files that is not a list: the hooks
+    below would read a text or an object as the list of its characters or
+    keys.
+    """
+    if not isinstance(value, list):
+        raise WrongParameterException(
+            "preview_background_files must be a list."
+        )
+
+
 class ProjectsResource(BaseModelsResource):
     def __init__(self):
         BaseModelsResource.__init__(self, Project)
@@ -102,6 +114,7 @@ class ProjectsResource(BaseModelsResource):
             )
 
         if "preview_background_files" in data:
+            _check_preview_background_files(data["preview_background_files"])
             data["preview_background_files"] = [
                 files_service.get_preview_background_file_raw(
                     preview_background_file_id
@@ -212,6 +225,7 @@ class ProjectResource(BaseModelResource, ArgsMixin):
         projects_service.validate_movie_bitrates(data, current=project_dict)
 
         if "preview_background_files" in data:
+            _check_preview_background_files(data["preview_background_files"])
             data["preview_background_files"] = [
                 files_service.get_preview_background_file_raw(
                     preview_background_file_id

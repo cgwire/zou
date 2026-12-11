@@ -1,4 +1,4 @@
-from flask import request
+from flask import current_app, request
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import IntegrityError
@@ -101,6 +101,11 @@ class BaseImportKitsuResource(MethodView, ArgsMixin):
                         self.emit_event("new", entry)
             except IntegrityError as exc:
                 raise WrongParameterException(build_db_error_message(exc))
+            except TypeError as exc:
+                # A relation that is not a list of IDs, or another value of a
+                # bad type. The log keeps the error, in case Zou is the cause.
+                current_app.logger.warning(str(exc), exc_info=1)
+                raise WrongParameterException(str(exc))
             instances.append(instance)
         return fields.serialize_models(instances)
 

@@ -1,7 +1,13 @@
 from freezegun import freeze_time
 
 from tests.base import ApiDBTestCase
-from zou.app.services import projects_service, shots_service, tasks_service
+from zou.app.models.entity import Entity
+from zou.app.services import (
+    concepts_service,
+    projects_service,
+    shots_service,
+    tasks_service,
+)
 from zou.app.utils import date_helpers
 
 
@@ -266,6 +272,29 @@ class ShotTestCase(ApiDBTestCase):
         self.assertEqual(shot["nb_frames"], 12)
         self.assertEqual(shot["description"], "A shot")
         self.assertEqual(shot["id"], self.shot_id)
+
+    def test_update_shot_refuses_concept_links_of_a_bad_shape(self):
+        # The route lets the other columns of the entity through, so a bad
+        # value reached the model: it emptied the links, or answered a 500.
+        concept = concepts_service.create_concept(self.project_id, "Concept")
+        self.put(
+            f"data/shots/{self.shot_id}",
+            {"entity_concept_links": [concept["id"]]},
+        )
+        self.spare_fixtures_from_rollbacks()
+        for value in ("", {}, {concept["id"]: 1}, [{"id": None}], [5]):
+            with self.subTest(value=value):
+                result = self.put(
+                    f"data/shots/{self.shot_id}",
+                    {"entity_concept_links": value},
+                    400,
+                )
+                self.assertIn("entity_concept_links", result["message"])
+                shot = Entity.get(self.shot_id)
+                self.assertEqual(
+                    [str(link.id) for link in shot.entity_concept_links],
+                    [concept["id"]],
+                )
 
     def test_update_shot_frame_out_saves_a_version(self):
         self._set_frame_out(120)

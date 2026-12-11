@@ -165,6 +165,39 @@ class ProjectTestCase(ApiDBTestCase):
         del data["preview_background_files"]
         self.post("data/projects", data, 400)
 
+    def test_project_refuses_background_files_that_are_not_a_list(self):
+        # The route read a text or an object as the list of its characters
+        # or keys: "" or {} removed every background without a word.
+        background = self.generate_fixture_preview_background_file()
+        background_id = str(background.id)
+        project = self.get_first("data/projects")
+        self.put(
+            f"data/projects/{project['id']}",
+            {"preview_background_files": [background_id]},
+        )
+        self.spare_fixtures_from_rollbacks()
+        for value in ("", {}, {background_id: 1}):
+            with self.subTest(value=value):
+                result = self.put(
+                    f"data/projects/{project['id']}",
+                    {"preview_background_files": value},
+                    400,
+                )
+                self.assertIn("preview_background_files", result["message"])
+                project_again = self.get(
+                    f"data/projects/{project['id']}?relations=true"
+                )
+                self.assertEqual(
+                    project_again["preview_background_files"],
+                    [background_id],
+                )
+                self.post(
+                    "data/projects",
+                    {"name": "New", "preview_background_files": value},
+                    400,
+                )
+                self.assertIsNone(Project.get_by(name="New"))
+
     def test_update_project(self):
         project = self.get_first("data/projects")
         data = {"name": "Cosmos Landromat 3"}

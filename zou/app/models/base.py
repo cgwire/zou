@@ -1,4 +1,5 @@
 import logging
+import uuid
 
 from sqlalchemy import func, orm
 from sqlalchemy.exc import IntegrityError
@@ -22,10 +23,15 @@ class BaseMixin(object):
       and roll back if an error occurs. Their ``*_no_commit`` counterparts
       only add the change to the session. Thus a caller can put many writes
       in one transaction and commit one time.
-    - ``update`` and ``create`` accept relationship fields as lists of IDs,
-      of dicts that hold an ID, or of loaded instances.
-      ``_resolve_relations`` changes them into active records. It ignores,
-      without an error, the IDs that match no row.
+    - ``update`` and ``create`` accept a to-many relationship field as null,
+      which empties it, or as a list of text IDs, of dicts that hold an ID,
+      or of loaded instances of the related model. ``_resolve_relations``
+      changes them into active records. It ignores, without an error, the
+      null items and the IDs that match no row. It raises a TypeError for a
+      value that is a text, a dict or a number, or for an item of any other
+      kind. An ID that is not a UUID makes the query raise a StatementError.
+      A to-one relationship, such as the source file of an output file, is
+      not handled: the method maps it to a list too, and the write fails.
 
     ``db.Model`` comes before this class in the MRO, thus its definitions have
     priority. For this reason, this mixin does not define ``query`` or
@@ -260,10 +266,15 @@ class BaseMixin(object):
     @classmethod
     def _resolve_relations(cls, data):
         """
-        Map each relationship field of the data to a list of active records. A
-        value can be an ID, a dict that holds an ID, or a loaded instance.
-        Ignore the IDs that match no row. Leave out the fields that are not
-        relationships.
+        Map each relationship field of the data to a list of active records.
+        The value of a to-many field is null, which empties it, or a list.
+        Each item of the list is a text ID, a dict whose "id" is a text ID or
+        a UUID, a loaded instance of the related model, or null. Skip the null
+        items and the IDs that match no row. Leave out the fields that are not
+        relationships. Raise TypeError if a value is a text, a dict or a
+        number, or if an item is of any other kind. An ID that is not a UUID
+        makes the query raise a StatementError. A to-one relationship is
+        mapped to a list too, so the write that follows fails.
         """
         resolved = {}
         for key, value in data.items():
@@ -274,14 +285,20 @@ class BaseMixin(object):
                 continue
             class_ = field_key.property.entity.class_
             values = []
+            if isinstance(value, (str, dict)):
+                raise TypeError(f"{key} must be a list.")
             if value is not None:
                 for id in value:
                     if isinstance(id, str):
                         v = class_.get(id)
                     elif isinstance(id, dict):
+                        if not isinstance(id.get("id"), (str, uuid.UUID)):
+                            raise TypeError(f"An item of {key} has no id.")
                         v = class_.get(id["id"])
-                    else:
+                    elif id is None or isinstance(id, class_):
                         v = id
+                    else:
+                        raise TypeError(f"An item of {key} is not an id.")
                     if v is not None:
                         values.append(v)
             resolved[key] = values
