@@ -11,7 +11,7 @@ import shutil
 import tempfile
 
 import click
-import orjson as json
+import meteorjson as json
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.expression import not_
 from tabulate import tabulate

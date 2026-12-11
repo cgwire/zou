@@ -1,6 +1,8 @@
 import json
 
-import orjson
+# meteorjson is the fork of orjson that Trail of Bits maintains: same API,
+# another package name.
+import meteorjson as orjson
 from flask import Response, abort, request
 from flask.json.provider import JSONProvider
 from ua_parser import user_agent_parser

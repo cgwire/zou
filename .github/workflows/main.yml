@@ -28,11 +28,14 @@ jobs:
           username: ${{ secrets.USERNAME }}
           key: ${{ secrets.KEY }}
           port: ${{ secrets.PORT }}
+          # orjson is uninstalled with Zou: meteorjson replaced it, and pip
+          # keeps a dependency that Zou no longer requires. The install
+          # brings it back if a dependency of Zou requires it.
           script: |
             set -e
             cd /opt/zou
             source /etc/zou/zou.env
-            sudo /opt/zou/zouenv/bin/pip uninstall -y zou
+            sudo /opt/zou/zouenv/bin/pip uninstall -y zou orjson
             sudo /opt/zou/zouenv/bin/pip install --upgrade git+https://github.com/cgwire/zou.git
             sudo -E -u zou /opt/zou/zouenv/bin/zou upgrade-db
             sudo systemctl restart zou zou-events zou-jobs

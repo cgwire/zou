@@ -8,7 +8,7 @@ challenge with a software key.
 import hashlib
 from unittest import mock
 
-import orjson as json
+import meteorjson as json
 import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec

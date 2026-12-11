@@ -2,7 +2,7 @@ import re
 from datetime import timedelta
 from unittest import mock
 
-import orjson as json
+import meteorjson as json
 import pyotp
 import pytest
 from ldap3.core.exceptions import (

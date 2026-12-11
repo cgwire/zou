@@ -9,7 +9,7 @@ from pathlib import Path
 from shutil import copyfile
 from zipfile import ZipFile
 
-import orjson as json
+import meteorjson as json
 from flask import current_app
 from slugify import slugify
 

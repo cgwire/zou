@@ -27,7 +27,7 @@ build_db_error_message).
 import datetime
 import math
 
-import orjson as json
+import meteorjson as json
 import sqlalchemy.orm as orm
 from flask import current_app, request
 from flask.views import MethodView
