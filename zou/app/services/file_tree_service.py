@@ -2,7 +2,7 @@ import os
 import re
 from collections import OrderedDict
 
-import orjson as json
+import meteorjson as json
 from slugify import slugify
 
 from zou.app.exceptions import (

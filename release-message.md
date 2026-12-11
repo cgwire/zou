@@ -1,4 +1,27 @@
 =====================================================================================================================================
+New release information (1.1.10) - <day> (today), <month>, <date> night around 8:00 PM (GMT)
+
+Hello @everyone,
+
+Tonight, we will proceed with the release of a new version of Zou. It will be shipped with the following changes:
+
+Fixes
+Zou replaces the orjson library with meteorjson, the fork that Trail of
+Bits maintains: orjson has security advisories that no release fixes.
+
+Updating Zou installs meteorjson and leaves orjson in the virtual
+environment, where the Discord notifications keep using it. After the
+update of the zou package and before the restart of the services,
+uninstall it:
+
+    sudo /opt/zou/zouenv/bin/python -m pip uninstall -y orjson
+
+A new installation has no orjson to remove.
+
+A plugin that imports orjson stops working once orjson is gone: import
+meteorjson instead, which has the same API.
+
+=====================================================================================================================================
 New release information (1.0.92) - <day> (today), <month>, <date> night around 8:00 PM (GMT)
 
 Hello @everyone,

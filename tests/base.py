@@ -2,7 +2,7 @@ import ntpath
 import os
 import unittest
 
-import orjson as json
+import meteorjson as json
 from mixer.backend.flask import mixer
 
 from tests.fake_stores import seed_fake_stores

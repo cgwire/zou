@@ -6,7 +6,7 @@ import sys
 import tempfile
 import zlib
 
-import orjson as json
+import meteorjson as json
 
 from zou.remote.config_payload import (
     check_config_version,

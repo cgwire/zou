@@ -1,6 +1,6 @@
 import unittest
 
-import orjson as json
+import meteorjson as json
 
 from tests.base import ApiDBTestCase
 from zou.app.exceptions import WrongParameterException

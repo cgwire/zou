@@ -1,7 +1,7 @@
 import math
 import uuid
 
-import orjson as json
+import meteorjson as json
 import sqlalchemy.orm as orm
 from sqlalchemy import func, or_, tuple_, types as sa_types
 from sqlalchemy.inspection import inspect

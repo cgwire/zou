@@ -2,7 +2,7 @@ import os
 import unicodedata
 from urllib.parse import quote
 
-import orjson as json
+import meteorjson as json
 from flask import (
     Response,
     current_app,

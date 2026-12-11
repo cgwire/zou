@@ -3,8 +3,8 @@ import signal
 import textwrap
 import time
 
+import meteorjson as json
 import nomad
-import orjson as json
 from nomad.api.exceptions import URLNotFoundNomadException
 from rq import get_current_job
 

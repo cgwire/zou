@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-import orjson as json
+import meteorjson as json
 from sqlalchemy.exc import ProgrammingError
 
 from tests.base import ApiDBTestCase
