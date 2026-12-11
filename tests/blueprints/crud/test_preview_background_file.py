@@ -117,6 +117,21 @@ class PreviewBackgroundFileTestCase(ApiDBTestCase):
             f"data/preview-background-files/{self.current_default.id}"
         )["is_default"]
 
+    def is_default(self, background):
+        return self.get(f"data/preview-background-files/{background['id']}")[
+            "is_default"
+        ]
+
+    def get_defaults(self):
+        return {
+            preview_background_file["name"]: preview_background_file[
+                "is_default"
+            ]
+            for preview_background_file in self.get(
+                "data/preview-background-files"
+            )
+        }
+
     def create_default_background_with_its_file(self):
         self.current_default = self.generate_fixture_preview_background_file(
             "current default", is_default=True
@@ -227,6 +242,144 @@ class PreviewBackgroundFileTestCase(ApiDBTestCase):
         self.get_404(f"data/preview-background-files/{background['id']}")
         self.assertTrue(self.is_current_default())
 
+    # A default without its file leaves the player nothing to show.
+    def test_a_background_takes_the_default_flag_with_its_file(self):
+        self.create_default_background_with_its_file()
+        background = self.post(
+            "data/preview-background-files", {"name": "other"}
+        )
+
+        self.put(
+            f"data/preview-background-files/{background['id']}",
+            {"is_default": True},
+        )
+
+        self.assertTrue(self.is_current_default())
+        self.upload_background(background, "sample.hdr")
+        self.assertEqual(
+            self.get_defaults(),
+            {
+                "test": False,
+                "test1": False,
+                "current default": False,
+                "other": True,
+            },
+        )
+
+    def test_a_background_that_has_its_file_takes_the_default_flag(self):
+        self.create_default_background_with_its_file()
+        waiting_default = self.post(
+            "data/preview-background-files",
+            {"name": "new default", "is_default": True},
+        )
+        background = self.post(
+            "data/preview-background-files", {"name": "other"}
+        )
+        self.upload_background(background, "sample.hdr")
+
+        self.put(
+            f"data/preview-background-files/{background['id']}",
+            {"is_default": True},
+        )
+
+        self.assertFalse(self.is_current_default())
+        self.assertFalse(self.is_default(waiting_default))
+        self.assertTrue(self.is_default(background))
+
+    # Kitsu sends is_default with every save of its form.
+    def test_a_save_of_the_default_leaves_a_new_default_its_flag(self):
+        current_default = self.create_default_background_with_its_file()
+        background = self.post(
+            "data/preview-background-files",
+            {"name": "new default", "is_default": True},
+        )
+
+        self.put(
+            f"data/preview-background-files/{current_default['id']}",
+            {"name": "renamed", "is_default": True},
+        )
+
+        self.assertTrue(self.is_default(background))
+        self.upload_background(background, "sample.hdr")
+        self.assertFalse(self.is_current_default())
+        self.assertTrue(self.is_default(background))
+
+    def test_a_rename_of_the_default_leaves_a_new_default_its_flag(self):
+        current_default = self.create_default_background_with_its_file()
+        background = self.post(
+            "data/preview-background-files",
+            {"name": "new default", "is_default": True},
+        )
+
+        self.put(
+            f"data/preview-background-files/{current_default['id']}",
+            {"name": "renamed"},
+        )
+
+        self.assertTrue(self.is_current_default())
+        self.assertTrue(self.is_default(background))
+
+    def test_a_new_file_of_the_default_leaves_a_new_default_its_flag(self):
+        current_default = self.create_default_background_with_its_file()
+        background = self.post(
+            "data/preview-background-files",
+            {"name": "new default", "is_default": True},
+        )
+
+        self.upload_background(current_default, "sample.hdr")
+
+        self.assertTrue(self.is_default(background))
+        self.upload_background(background, "sample.hdr")
+        self.assertFalse(self.is_current_default())
+        self.assertTrue(self.is_default(background))
+
+    def test_a_first_file_takes_the_flag_from_a_waiting_default(self):
+        self.create_default_background_with_its_file()
+        waiting_default = self.post(
+            "data/preview-background-files",
+            {"name": "waiting default", "is_default": True},
+        )
+        background = self.post(
+            "data/preview-background-files",
+            {"name": "new default", "is_default": True},
+        )
+
+        self.upload_background(background, "sample.hdr")
+
+        self.assertFalse(self.is_current_default())
+        self.assertFalse(self.is_default(waiting_default))
+        self.assertTrue(self.is_default(background))
+
+    def create_second_default_background(self):
+        background = self.generate_fixture_preview_background_file(
+            "second default", is_default=True
+        )
+        background.update({"extension": "hdr"})
+        return background.serialize()
+
+    # Two defaults that both have their file, as left by a reset that failed
+    # after the save: a save of the default takes the flag from the other one.
+    def test_a_save_of_the_default_leaves_no_other_default(self):
+        current_default = self.create_default_background_with_its_file()
+        background = self.create_second_default_background()
+
+        self.put(
+            f"data/preview-background-files/{current_default['id']}",
+            {"is_default": True},
+        )
+
+        self.assertTrue(self.is_current_default())
+        self.assertFalse(self.is_default(background))
+
+    def test_a_new_file_of_the_default_leaves_no_other_default(self):
+        current_default = self.create_default_background_with_its_file()
+        background = self.create_second_default_background()
+
+        self.upload_background(current_default, "sample.hdr")
+
+        self.assertTrue(self.is_current_default())
+        self.assertFalse(self.is_default(background))
+
     def test_an_unreadable_file_keeps_a_background_that_has_its_file(self):
         background = self.create_default_background_with_its_file()
 
@@ -294,3 +447,17 @@ class PreviewBackgroundFileTestCase(ApiDBTestCase):
         self.upload_background(background, "th01.png", 400)
 
         self.get(f"data/preview-background-files/{background['id']}")
+
+    def test_a_save_of_the_default_leaves_an_empty_extension_its_flag(self):
+        current_default = self.create_default_background_with_its_file()
+        background = self.post(
+            "data/preview-background-files",
+            {"name": "new default", "is_default": True, "extension": ""},
+        )
+
+        self.put(
+            f"data/preview-background-files/{current_default['id']}",
+            {"name": "renamed", "is_default": True},
+        )
+
+        self.assertTrue(self.is_default(background))
