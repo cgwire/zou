@@ -2092,7 +2092,7 @@ class PreviewBackgroundFileThumbnailResource(BaseThumbnailResource):
         return True
 
     @jwt_required()
-    def post(self, preview_background_file_id):
+    def post(self, instance_id):
         """
         Uploads are not allowed on the display url.
         """

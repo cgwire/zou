@@ -176,6 +176,16 @@ class RouteThumbnailTestCase(ApiDBTestCase):
         result_image = Image.open(result_file_path)
         self.assertEqual(result_image.size, (300, 200))
 
+    def test_preview_background_thumbnail_png_is_read_only(self):
+        self.generate_fixture_preview_background_file()
+        result = self.upload_file(
+            "/pictures/thumbnails/preview-background-files"
+            f"/{self.preview_background_file.id}.png",
+            self.get_fixture_file_path(os.path.join("thumbnails", "th01.png")),
+            code=405,
+        )
+        self.assertIn("/pictures/preview-background-files/", result["message"])
+
     def _upload_thumbnail(self, path):
         self.upload_file(
             path,
