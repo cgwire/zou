@@ -13,8 +13,8 @@ hooks. They do not write the HTTP methods again:
 - add_project_permission_filter(query): limit a list query to the
   projects that the caller can see.
 - update_data(data[, instance_id]): clean or complete the payload before
-  the model gets it. The base method removes the protected fields. On
-  update, it also validates the dates. Overrides call it first.
+  the model gets it. The base method removes the protected fields and
+  validates the dates. Overrides call it first.
 - pre/post_create, pre/post_update, pre/post_delete: side effects before
   and after the mutation. The emit_*_event methods emit the events.
 
@@ -80,6 +80,33 @@ def get_json_object():
     if not isinstance(data, dict):
         raise WrongParameterException("A JSON object is expected.")
     return data
+
+
+def check_date_fields(model, data):
+    """
+    Make sure that the parser can read each incoming string for a Date or
+    DateTime column of the model. If it cannot, raise
+    WrongParameterException with a clear message. PostgreSQL refuses a
+    malformed value like ``"2026-04-"``, but it stores ``"infinity"``. The
+    driver cannot read that value back, so each later read of the row fails.
+    """
+    columns = {
+        col.name
+        for col in model.__table__.columns
+        if isinstance(col.type, (sa_types.DateTime, sa_types.Date))
+    }
+    for key, value in data.items():
+        if key in columns and isinstance(value, str) and value != "":
+            try:
+                # fromisoformat accepts the ISO 8601 values that PostgreSQL
+                # accepts (date only, time offsets...), but not a Z after a
+                # date only (2026-04-01Z). Thus, change Z to +00:00.
+                datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                raise WrongParameterException(
+                    f"Invalid date format for '{key}': '{value}'. "
+                    "Expected an ISO 8601 date or datetime."
+                )
 
 
 class BaseModelsResource(MethodView, ArgsMixin):
@@ -261,6 +288,7 @@ class BaseModelsResource(MethodView, ArgsMixin):
         for field in self.protected_fields:
             if (data is not None) and field in data:
                 data.pop(field, None)
+        check_date_fields(self.model, data)
         return data
 
     def post_creation(self, instance):
@@ -406,36 +434,8 @@ class BaseModelResource(MethodView, ArgsMixin):
         for field in self.protected_fields:
             if (data is not None) and field in data:
                 data.pop(field, None)
-        self._validate_date_fields(data)
+        check_date_fields(self.model, data)
         return data
-
-    def _validate_date_fields(self, data):
-        """
-        Make sure that the parser can read each incoming string for a Date
-        or DateTime column. If it cannot, raise WrongParameterException
-        with a clear message. Thus a malformed value like ``"2026-04-"``
-        does not cause a crash in PostgreSQL.
-        """
-        columns = {
-            col.name: col
-            for col in self.model.__table__.columns
-            if isinstance(col.type, (sa_types.DateTime, sa_types.Date))
-        }
-        for key, value in data.items():
-            if key in columns and isinstance(value, str) and value != "":
-                try:
-                    # fromisoformat accepts the ISO 8601 values that
-                    # PostgreSQL accepts (date only, time offsets...), but
-                    # not a Z after a date only (2026-04-01Z). Thus, change
-                    # Z to +00:00.
-                    datetime.datetime.fromisoformat(
-                        value.replace("Z", "+00:00")
-                    )
-                except ValueError:
-                    raise WrongParameterException(
-                        f"Invalid date format for '{key}': '{value}'. "
-                        "Expected an ISO 8601 date or datetime."
-                    )
 
     def serialize_instance(self, data, relations=True):
         return data.serialize(relations=relations)

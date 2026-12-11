@@ -41,6 +41,24 @@ class MilestoneTestCase(ApiDBTestCase):
         milestones = self.get("data/milestones")
         self.assertEqual(len(milestones), 4)
 
+    def test_create_milestone_refuses_a_bad_date(self):
+        """
+        PostgreSQL stores infinity, but the driver cannot read it back. The
+        route answered a 400 with the milestone already written, and each
+        listing of the milestones of the production then failed.
+        """
+        path = f"data/projects/{self.project_id}/milestones"
+        for date in ("infinity", "-infinity", "2024-12-"):
+            with self.subTest(date=date):
+                data = {
+                    "name": "MS4",
+                    "date": date,
+                    "project_id": self.project_id,
+                }
+                result = self.post("data/milestones", data, 400)
+                self.assertIn("Invalid date format", result["message"])
+                self.assertEqual(len(self.get(path)), 3)
+
     def test_update_milestone(self):
         milestone = self.get_first("data/milestones")
         data = {"name": "Updated Milestone"}
@@ -56,6 +74,14 @@ class MilestoneTestCase(ApiDBTestCase):
         self.put(f"data/milestones/{milestone['id']}", {"date": "2024-12-31Z"})
         milestone_again = self.get(f"data/milestones/{milestone['id']}")
         self.assertEqual(milestone_again["date"], "2024-12-31")
+
+    def test_update_milestone_refuses_a_bad_date(self):
+        milestone = self.get_first("data/milestones")
+        path = f"data/milestones/{milestone['id']}"
+        for date in ("infinity", "2024-12-"):
+            with self.subTest(date=date):
+                self.put(path, {"date": date}, 400)
+                self.assertEqual(self.get(path)["date"], milestone["date"])
 
     def test_update_milestone_cannot_move_it_to_another_project(self):
         # The permission hook checks the project stored on the milestone, so

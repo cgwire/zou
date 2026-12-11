@@ -7,6 +7,7 @@ from zou.app.blueprints.crud.base import (
     BaseModelResource,
     BaseModelsResource,
     build_db_error_message,
+    check_date_fields,
     get_json_object,
 )
 from zou.app.exceptions import (
@@ -125,6 +126,7 @@ class TasksResource(BaseModelsResource, ArgsMixin):
                     raise WrongParameterException(
                         f"A valid {key} is required."
                     )
+            check_date_fields(Task, data)
             # task.name is NOT NULL. Give it a default value, as create_task()
             # does. Thus, if a client does not send it, the client gets a task,
             # not an IntegrityError.

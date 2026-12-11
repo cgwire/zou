@@ -123,6 +123,21 @@ class ProjectTestCase(ApiDBTestCase):
         projects = self.get("data/projects")
         self.assertEqual(len(projects), 4)
 
+    def test_create_project_takes_the_dates_that_kitsu_sends(self):
+        """
+        The date picker of Kitsu sends a date as a UTC time with
+        milliseconds. The creation routes check the dates, and must take it.
+        """
+        data = {
+            "name": "Cosmos Landromat 2",
+            "start_date": "2024-01-04T23:00:00.000Z",
+            "end_date": "2024-06-30T22:00:00.000Z",
+        }
+        project = self.post("data/projects", data)
+        project = self.get(f"data/projects/{project['id']}")
+        self.assertEqual(project["start_date"], "2024-01-04")
+        self.assertEqual(project["end_date"], "2024-06-30")
+
     def test_create_project_with_a_default_preview_background(self):
         background = self.generate_fixture_preview_background_file()
         background_id = str(background.id)
