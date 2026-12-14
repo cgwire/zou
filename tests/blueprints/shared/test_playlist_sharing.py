@@ -797,6 +797,57 @@ class GuestCommentTestCase(PlaylistSharingTestCase):
         )
         self.post_guest_comment(link, guest, task_status=studio_forbidden)
 
+    def test_guest_comment_follows_the_statuses_of_the_task_type(self):
+        """
+        A guest sets only the statuses of the task type, and the context
+        sends them. Editing the text of a comment keeps its status.
+        """
+        retake, approved = [
+            TaskStatus.create(
+                name=name,
+                short_name=short_name,
+                color="#000000",
+                is_client_allowed=True,
+            )
+            for name, short_name in [("Retake", "rtk"), ("Approved", "apr")]
+        ]
+        projects_service.add_task_type_setting(
+            self.project.id, self.task_type.id
+        )
+        projects_service.set_task_type_task_statuses(
+            str(self.project.id), str(self.task_type.id), [str(retake.id)]
+        )
+        link, guest = self.guest_on_a_share_link()
+        context = self.get(self.shared_path(link["token"], "/context"))
+        task_type = next(
+            task_type
+            for task_type in context["task_types"]
+            if task_type["id"] == str(self.task_type.id)
+        )
+        self.assertEqual(task_type["task_status_ids"], [str(retake.id)])
+
+        self.post_guest_comment(link, guest, code=400, task_status=approved)
+        comment = self.post_guest_comment(link, guest, task_status=retake)
+
+        path = self.shared_path(link["token"], f"/comments/{comment['id']}")
+        Comment.get(comment["id"]).update({"task_status_id": approved.id})
+        self.put(
+            path,
+            {
+                "guest_id": guest["id"],
+                "text": "Second thought",
+                "task_status_id": str(approved.id),
+            },
+        )
+        self.put(
+            path,
+            {
+                "guest_id": guest["id"],
+                "task_status_id": str(self.task_status.id),
+            },
+            400,
+        )
+
     def test_guest_comment_disabled(self):
         link, guest = self.guest_on_a_share_link(can_comment=False)
         self.post_guest_comment(link, guest, code=403, text="Should fail")

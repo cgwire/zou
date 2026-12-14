@@ -42,6 +42,7 @@ from zou.app.blueprints.projects.resources import (
     ProductionTaskTypeSoftwareRemoveResource,
     ProductionTaskTypeSoftwareResource,
     ProductionTaskTypeSoftwaresResource,
+    ProductionTaskTypeTaskStatusesResource,
     ProductionTaskTypesResource,
     ProductionTaskTypesTimeSpentsResource,
     ProductionTeamMemberResource,
@@ -102,6 +103,10 @@ routes = [
     (
         "/data/projects/<project_id>/settings/task-types/<task_type_id>",
         ProductionTaskTypeRemoveResource,
+    ),
+    (
+        "/data/projects/<project_id>/settings/task-types/<task_type_id>/task-statuses",
+        ProductionTaskTypeTaskStatusesResource,
     ),
     (
         "/data/projects/<project_id>/settings/task-status",

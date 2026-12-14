@@ -26,6 +26,7 @@ from zou.app.models.project import (
     ProjectTaskStatusLink,
     ProjectTaskTypeLink,
     ProjectTaskTypeSoftwareLink,
+    ProjectTaskTypeTaskStatusLink,
 )
 from zou.app.models.project_status import ProjectStatus
 from zou.app.models.software import Software
@@ -198,6 +199,14 @@ def _fetch_task_type_links_by_project(project_ids):
     task_type_links = ProjectTaskTypeLink.query.filter(
         ProjectTaskTypeLink.project_id.in_(project_ids)
     ).all()
+    status_links = ProjectTaskTypeTaskStatusLink.query.filter(
+        ProjectTaskTypeTaskStatusLink.project_id.in_(project_ids)
+    ).all()
+    task_status_ids = defaultdict(list)
+    for link in status_links:
+        task_status_ids[(link.project_id, link.task_type_id)].append(
+            str(link.task_status_id)
+        )
     task_types_by_project = defaultdict(dict)
     for link in task_type_links:
         task_types_by_project[link.project_id][str(link.task_type_id)] = {
@@ -205,6 +214,9 @@ def _fetch_task_type_links_by_project(project_ids):
             "hd_bitrate_compression": link.hd_bitrate_compression,
             "ld_bitrate_compression": link.ld_bitrate_compression,
             "is_client_visible": link.is_client_visible,
+            "task_status_ids": task_status_ids.get(
+                (link.project_id, link.task_type_id), []
+            ),
         }
     return task_types_by_project
 
@@ -743,6 +755,85 @@ def set_asset_type_workflow(project_id, asset_type_id, task_type_ids):
     return _save_project(project)
 
 
+def get_task_type_task_statuses(project_id, task_type_id):
+    """
+    Return the IDs of the task statuses available for a task type in the
+    given project. An empty list means that all the task statuses of the
+    project are available.
+    """
+    return [
+        str(link.task_status_id)
+        for link in ProjectTaskTypeTaskStatusLink.query.filter_by(
+            project_id=project_id, task_type_id=task_type_id
+        ).all()
+    ]
+
+
+def get_task_statuses_by_task_type(project_id):
+    """
+    Return a dict that maps each task type of the given project that has
+    task statuses set to the IDs of these task statuses.
+    """
+    result = defaultdict(list)
+    for link in ProjectTaskTypeTaskStatusLink.query.filter_by(
+        project_id=project_id
+    ).all():
+        result[str(link.task_type_id)].append(str(link.task_status_id))
+    return dict(result)
+
+
+def set_task_type_task_statuses(project_id, task_type_id, task_status_ids):
+    """
+    Replace the task statuses available for a task type in the given
+    project. An empty list removes the restriction: all the task statuses
+    of the project are then available for this task type.
+    """
+    project = get_project_raw(project_id)
+    if task_type_id not in {str(tt.id) for tt in project.task_types}:
+        raise WrongParameterException(
+            f"Task type {task_type_id} is not in project {project_id}."
+        )
+    wanted_ids = set(task_status_ids)
+    # A project that lists no task status uses all the studio ones.
+    available_statuses = project.task_statuses or TaskStatus.query.all()
+    invalid_ids = wanted_ids - {str(ts.id) for ts in available_statuses}
+    if invalid_ids:
+        raise WrongParameterException(
+            f"Not task statuses of project {project_id}: "
+            f"{', '.join(sorted(invalid_ids))}."
+        )
+    ProjectTaskTypeTaskStatusLink.query.filter_by(
+        project_id=project_id, task_type_id=task_type_id
+    ).delete()
+    db.session.add_all(
+        ProjectTaskTypeTaskStatusLink(
+            project_id=project_id,
+            task_type_id=task_type_id,
+            task_status_id=task_status_id,
+        )
+        for task_status_id in wanted_ids
+    )
+    return _save_project(project)
+
+
+def check_task_status_allowed_for_task_type(task, task_status_id):
+    """
+    Raise WrongParameterException if the task status is not available for
+    the task type of the given task in its project. A task can always keep
+    its current task status, even if this status is not available anymore.
+    """
+    if str(task_status_id) == str(task["task_status_id"]):
+        return
+    allowed_ids = get_task_type_task_statuses(
+        task["project_id"], task["task_type_id"]
+    )
+    if allowed_ids and str(task_status_id) not in allowed_ids:
+        raise WrongParameterException(
+            f"Task status {task_status_id} is not available for the task "
+            "type of this task."
+        )
+
+
 def add_task_type_setting(
     project_id,
     task_type_id,
@@ -796,6 +887,9 @@ def remove_task_type_setting(project_id, task_type_id):
     ProjectAssetTypeTaskTypeLink.query.filter_by(
         project_id=project_id, task_type_id=task_type_id
     ).delete()
+    ProjectTaskTypeTaskStatusLink.query.filter_by(
+        project_id=project_id, task_type_id=task_type_id
+    ).delete()
     return _remove_from_list_attr(
         project_id, TaskType, task_type_id, "task_types"
     )
@@ -813,8 +907,14 @@ def add_task_status_setting(project_id, task_status_id):
 def remove_task_status_setting(project_id, task_status_id):
     """
     Remove a task status of the database from the task statuses of the
-    project.
+    project and from the task statuses of its task types. If a task type
+    has no task status left, all the task statuses of the project are
+    available for it again.
     """
+    _check_setting_id(task_status_id)
+    ProjectTaskTypeTaskStatusLink.query.filter_by(
+        project_id=project_id, task_status_id=task_status_id
+    ).delete()
     return _remove_from_list_attr(
         project_id, TaskStatus, task_status_id, "task_statuses"
     )
@@ -874,6 +974,9 @@ def update_project_settings(
                 if task_type is not None:
                     project.task_types.remove(task_type)
                 ProjectAssetTypeTaskTypeLink.query.filter_by(
+                    project_id=project_id, task_type_id=task_type_id
+                ).delete()
+                ProjectTaskTypeTaskStatusLink.query.filter_by(
                     project_id=project_id, task_type_id=task_type_id
                 ).delete()
 
@@ -1010,11 +1113,36 @@ def _remove_from_list_attr(project_id, model_class, model_id, list_attr):
         return get_project_raw(project_id).serialize()
 
 
+def remove_unlisted_task_type_task_statuses(project):
+    """
+    Delete the task statuses of task types that the settings of the project
+    do not list anymore. A project that lists no task status uses all the
+    studio ones, so a status there stays valid until the project lists its
+    own statuses.
+    """
+    query = ProjectTaskTypeTaskStatusLink.query.filter(
+        ProjectTaskTypeTaskStatusLink.project_id == project.id
+    )
+    stale = ProjectTaskTypeTaskStatusLink.task_type_id.notin_(
+        [task_type.id for task_type in project.task_types]
+    )
+    if project.task_statuses:
+        stale = db.or_(
+            stale,
+            ProjectTaskTypeTaskStatusLink.task_status_id.notin_(
+                [status.id for status in project.task_statuses]
+            ),
+        )
+    query.filter(stale).delete(synchronize_session=False)
+    db.session.commit()
+
+
 def _save_project(project):
     """
     Save the project, drop its cache and notify the clients.
     """
     project.save()
+    remove_unlisted_task_type_task_statuses(project)
     clear_project_cache(str(project.id))
     events.emit("project:update", {}, project_id=str(project.id))
     return project.serialize()

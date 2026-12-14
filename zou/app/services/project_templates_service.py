@@ -19,6 +19,7 @@ from zou.app.models.project_template import (
     ProjectTemplateStatusAutomationLink,
     ProjectTemplateTaskStatusLink,
     ProjectTemplateTaskTypeLink,
+    ProjectTemplateTaskTypeTaskStatusLink,
 )
 from zou.app.models.status_automation import StatusAutomation
 from zou.app.models.task_status import TaskStatus
@@ -213,6 +214,13 @@ def get_template_task_types(template_id):
         project_template_id=template_id
     )
     link_map = {str(link.task_type_id): link for link in links}
+    task_status_ids = defaultdict(list)
+    for status_link in ProjectTemplateTaskTypeTaskStatusLink.query.filter_by(
+        project_template_id=template.id
+    ).all():
+        task_status_ids[str(status_link.task_type_id)].append(
+            str(status_link.task_status_id)
+        )
     result = []
     for task_type in template.task_types:
         data = task_type.serialize()
@@ -222,6 +230,7 @@ def get_template_task_types(template_id):
             data["hd_bitrate_compression"] = link.hd_bitrate_compression
             data["ld_bitrate_compression"] = link.ld_bitrate_compression
             data["is_client_visible"] = link.is_client_visible
+        data["task_status_ids"] = task_status_ids.get(str(task_type.id), [])
         result.append(data)
     result.sort(key=lambda t: (t.get("priority") or 0, t.get("name", "")))
     return result
@@ -278,14 +287,17 @@ def add_task_type_to_template(
 
 def remove_task_type_from_template(template_id, task_type_id):
     """
-    Unlink a task type from the given template and from its workflows. If the
-    task type is not linked, do nothing.
+    Unlink a task type from the given template, from its workflows and from
+    its task status restrictions. If the task type is not linked, do nothing.
     """
     link = ProjectTemplateTaskTypeLink.get_by(
         project_template_id=template_id, task_type_id=task_type_id
     )
     if link is not None:
         ProjectTemplateAssetTypeTaskTypeLink.query.filter_by(
+            project_template_id=template_id, task_type_id=task_type_id
+        ).delete()
+        ProjectTemplateTaskTypeTaskStatusLink.query.filter_by(
             project_template_id=template_id, task_type_id=task_type_id
         ).delete()
         link.delete()
@@ -367,15 +379,53 @@ def add_task_status_to_template(
 
 def remove_task_status_from_template(template_id, task_status_id):
     """
-    Unlink a task status from the given template. If the task status is not
-    linked, do nothing.
+    Unlink a task status from the given template and from the task statuses of
+    its task types. If the task status is not linked, do nothing.
     """
     link = ProjectTemplateTaskStatusLink.get_by(
         project_template_id=template_id, task_status_id=task_status_id
     )
     if link is not None:
+        ProjectTemplateTaskTypeTaskStatusLink.query.filter_by(
+            project_template_id=template_id, task_status_id=task_status_id
+        ).delete()
         link.delete()
     _notify_template_change(template_id)
+
+
+def set_template_task_type_task_statuses(
+    template_id, task_type_id, task_status_ids
+):
+    """
+    Replace the task statuses available for a task type of the given template.
+    An empty list makes all the task statuses of the template available.
+    """
+    template = _ensure_template_exists(template_id)
+    if task_type_id not in {str(tt.id) for tt in template.task_types}:
+        raise WrongParameterException(
+            f"Task type {task_type_id} is not in template {template_id}."
+        )
+    wanted_ids = set(task_status_ids)
+    invalid_ids = wanted_ids - {str(ts.id) for ts in template.task_statuses}
+    if invalid_ids:
+        raise WrongParameterException(
+            f"Not task statuses of template {template_id}: "
+            f"{', '.join(sorted(invalid_ids))}."
+        )
+    ProjectTemplateTaskTypeTaskStatusLink.query.filter_by(
+        project_template_id=template_id, task_type_id=task_type_id
+    ).delete()
+    db.session.add_all(
+        ProjectTemplateTaskTypeTaskStatusLink(
+            project_template_id=template_id,
+            task_type_id=task_type_id,
+            task_status_id=task_status_id,
+        )
+        for task_status_id in wanted_ids
+    )
+    db.session.commit()
+    _notify_template_change(template_id)
+    return {"id": task_type_id, "task_status_ids": sorted(wanted_ids)}
 
 
 def set_template_task_type_priorities(template_id, task_type_ids):
@@ -476,6 +526,22 @@ def _links_in_settings(workflow_links, settings):
         for link in workflow_links
         if link.asset_type_id in asset_type_ids
         and link.task_type_id in task_type_ids
+    ]
+
+
+def _status_links_in_settings(status_links, settings):
+    """
+    Return the task status links of task types whose task type and task
+    status are both in the settings of the given project or template. Do not
+    copy a stale link.
+    """
+    task_type_ids = {task_type.id for task_type in settings.task_types}
+    task_status_ids = {status.id for status in settings.task_statuses}
+    return [
+        link
+        for link in status_links
+        if link.task_type_id in task_type_ids
+        and link.task_status_id in task_status_ids
     ]
 
 
@@ -707,6 +773,7 @@ def create_template_from_project(project_id, name, description=None):
     - the task status links, with priorities, roles_for_board and client
       permission,
     - the asset type links and their workflows,
+    - the task statuses available for each task type,
     - the status automation links,
     - the preview background links and the default background,
     - the metadata descriptors, serialized to JSONB,
@@ -738,6 +805,7 @@ def create_template_from_project(project_id, name, description=None):
         ProjectAssetTypeTaskTypeLink,
         ProjectTaskStatusLink,
         ProjectTaskTypeLink,
+        ProjectTaskTypeTaskStatusLink,
     )
 
     task_type_links = ProjectTaskTypeLink.get_all_by(project_id=project_id)
@@ -778,6 +846,18 @@ def create_template_from_project(project_id, name, description=None):
                 project_template_id=template.id,
                 asset_type_id=link.asset_type_id,
                 task_type_id=link.task_type_id,
+            )
+        )
+
+    for link in _status_links_in_settings(
+        ProjectTaskTypeTaskStatusLink.query.filter_by(project_id=project_id),
+        project,
+    ):
+        db.session.add(
+            ProjectTemplateTaskTypeTaskStatusLink(
+                project_template_id=template.id,
+                task_type_id=link.task_type_id,
+                task_status_id=link.task_status_id,
             )
         )
 
@@ -851,6 +931,7 @@ def apply_template_to_project(project_id, template_id, override_settings=None):
     and skip the duplicates (additive strategy). Write the production settings
     to the project. If `override_settings` gives an explicit value for a field,
     write that value instead. The template also adds its asset type workflows,
+    the task statuses available for its task types,
     preview backgrounds, default background and metadata descriptors. Clear the
     project cache, emit project:update and return the project as a dict.
     """
@@ -888,6 +969,7 @@ def apply_template_to_project(project_id, template_id, override_settings=None):
         ProjectStatusAutomationLink,
         ProjectTaskStatusLink,
         ProjectTaskTypeLink,
+        ProjectTaskTypeTaskStatusLink,
     )
 
     for link in ProjectTemplateTaskTypeLink.get_all_by(
@@ -956,6 +1038,29 @@ def apply_template_to_project(project_id, template_id, override_settings=None):
                 )
             )
 
+    # Additive too: a task type that already has its task statuses in the
+    # project keeps them.
+    task_types_with_statuses = {
+        link.task_type_id
+        for link in ProjectTaskTypeTaskStatusLink.query.filter_by(
+            project_id=project.id
+        ).all()
+    }
+    for link in _status_links_in_settings(
+        ProjectTemplateTaskTypeTaskStatusLink.query.filter_by(
+            project_template_id=template.id
+        ),
+        template,
+    ):
+        if link.task_type_id not in task_types_with_statuses:
+            db.session.add(
+                ProjectTaskTypeTaskStatusLink(
+                    project_id=project.id,
+                    task_type_id=link.task_type_id,
+                    task_status_id=link.task_status_id,
+                )
+            )
+
     for link in ProjectTemplateStatusAutomationLink.query.filter_by(
         project_template_id=template.id
     ).all():
@@ -1007,6 +1112,7 @@ def apply_template_to_project(project_id, template_id, override_settings=None):
     for descriptor in descriptors_snapshot:
         _create_descriptor_from_snapshot(project.id, descriptor)
 
+    projects_service.remove_unlisted_task_type_task_statuses(project)
     projects_service.clear_project_cache(str(project.id))
     events.emit("project:update", {}, project_id=str(project.id))
     return project.serialize()

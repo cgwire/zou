@@ -10,6 +10,7 @@ from zou.app.services import (
     notifications_service,
     permissions_service,
     persons_service,
+    projects_service,
     task_types_service,
     tasks_service,
 )
@@ -135,6 +136,11 @@ class CommentResource(BaseModelResource):
         ] != data.get("task_status_id", None):
             self.task_status_change = True
             self.previous_task_status_id = instance_dict["task_status_id"]
+            # Here and not in the permission check: it applies to all roles.
+            projects_service.check_task_status_allowed_for_task_type(
+                tasks_service.get_task(instance_dict["object_id"]),
+                new_task_status_id,
+            )
         # Compare by value: the edit form of Kitsu always sends the text again.
         self.text_changed = (
             data.get("text", instance_dict["text"]) != instance_dict["text"]

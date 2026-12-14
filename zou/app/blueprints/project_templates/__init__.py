@@ -16,6 +16,7 @@ from zou.app.blueprints.project_templates.resources import (
     ProjectTemplateTaskStatusesResource,
     ProjectTemplateTaskStatusResource,
     ProjectTemplateTaskTypeResource,
+    ProjectTemplateTaskTypeTaskStatusesResource,
     ProjectTemplateTaskTypesReorderResource,
     ProjectTemplateTaskTypesResource,
 )
@@ -33,6 +34,10 @@ routes = [
     (
         "/data/project-templates/<project_template_id>/task-types/<task_type_id>",
         ProjectTemplateTaskTypeResource,
+    ),
+    (
+        "/data/project-templates/<project_template_id>/task-types/<task_type_id>/task-statuses",
+        ProjectTemplateTaskTypeTaskStatusesResource,
     ),
     (
         "/data/project-templates/<project_template_id>/task-statuses",
