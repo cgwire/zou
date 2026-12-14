@@ -2,7 +2,6 @@ import collections
 import datetime
 from collections import defaultdict
 
-from dateutil import relativedelta
 from sqlalchemy import func
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import aliased
@@ -277,7 +276,7 @@ def get_time_spents_for_year(
 ):
     """
     Return all time spents for the given year, or for all years if year is
-    None.
+    None. If the year is not valid, raise WrongDateFormatException.
     """
     query = TimeSpent.query
 
@@ -285,12 +284,8 @@ def get_time_spents_for_year(
         query = query.filter(TimeSpent.person_id == person_id)
 
     if year is not None:
-        query = query.filter(
-            TimeSpent.date.between(
-                datetime.datetime(int(year), 1, 1),
-                datetime.datetime(int(year), 12, 31),
-            )
-        )
+        start, end = date_helpers.get_year_interval(year)
+        query = query.filter(TimeSpent.date >= start, TimeSpent.date < end)
 
     query = _apply_time_spent_filters(
         query,
@@ -312,16 +307,12 @@ def get_time_spents_for_month(
     studio_id=None,
 ):
     """
-    Return all time spents for the given month. If the month is not between
-    1 and 12, raise WrongDateFormatException.
+    Return all time spents for the given month. If the year or the month is
+    not valid, raise WrongDateFormatException.
     """
-    month_int = int(month)
-    if month_int < 1 or month_int > 12:
-        raise WrongDateFormatException
-    date = datetime.datetime(int(year), month_int, 1)
-    next_month = date + relativedelta.relativedelta(months=1)
-    query = TimeSpent.query.filter(TimeSpent.date >= date).filter(
-        TimeSpent.date < next_month
+    start, end = date_helpers.get_month_interval(year, month)
+    query = TimeSpent.query.filter(
+        TimeSpent.date >= start, TimeSpent.date < end
     )
 
     query = _apply_time_spent_filters(
@@ -969,7 +960,7 @@ def get_time_spents_for_task(task_id, date=None):
     """
     Return the time spents for the given task and date, or for all dates if
     no date is given, grouped by person ID. The sum of their durations is
-    under "total".
+    under "total". If the date is not valid, raise WrongDateFormatException.
     """
     result = collections.defaultdict(list)
     result["total"] = 0
@@ -978,7 +969,11 @@ def get_time_spents_for_task(task_id, date=None):
         time_spents = time_spents.filter_by(
             date=func.cast(date, TimeSpent.date.type)
         )
-    for time_spent in time_spents.all():
+    try:
+        time_spents = time_spents.all()
+    except DataError:
+        raise WrongDateFormatException
+    for time_spent in time_spents:
         result[str(time_spent.person_id)].append(time_spent.serialize())
         result["total"] += time_spent.duration
     return result

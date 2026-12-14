@@ -180,6 +180,10 @@ class ChatNotFoundException(NotFound):
     pass
 
 
+class ChatMessageNotFoundException(NotFound):
+    pass
+
+
 class OrganisationNotFoundException(NotFound):
     pass
 

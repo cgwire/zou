@@ -45,6 +45,40 @@ class ProjectTemplateTestCase(ApiDBTestCase):
         templates = self.get("data/project-templates")
         self.assertEqual(len(templates), 4)
 
+    def test_create_project_template_without_name(self):
+        result = self.post("data/project-templates", {}, 400)
+        self.assertEqual(result["message"], "name is required")
+
+    def test_create_project_template_with_a_column_of_a_bad_type(self):
+        # The creation let the database error through as a 500, where the
+        # update answers a 400.
+        self.spare_fixtures_from_rollbacks()
+        nb_templates = len(self.get("data/project-templates"))
+        result = self.post(
+            "data/project-templates",
+            {"name": "Series", "is_clients_isolated": "abc"},
+            400,
+        )
+        self.assertEqual(
+            result["message"],
+            "One of the provided values has an invalid format.",
+        )
+        self.assertEqual(len(self.get("data/project-templates")), nb_templates)
+
+    def test_update_project_template_relation_that_is_not_an_id(self):
+        template = self.get_first("data/project-templates")
+        path = f"data/project-templates/{template['id']}"
+        background_id = str(self.generate_fixture_preview_background_file().id)
+        self.put(path, {"preview_background_files": [background_id]})
+        self.spare_fixtures_from_rollbacks()
+        for value in ({"id": None}, {}, 5, "x", {"id": "x"}):
+            with self.subTest(value=value):
+                self.put(path, {"preview_background_files": [value]}, 400)
+                self.assertEqual(
+                    self.get(path)["preview_background_files"],
+                    [background_id],
+                )
+
     def test_create_and_update_project_template_fps(self):
         self.post(
             "data/project-templates", {"name": "Feature", "fps": "0"}, 400

@@ -80,7 +80,12 @@ class ShotResource(MethodView, ArgsMixin):
         ]:
             data.pop(field, None)
 
-        return shots_service.update_shot(shot_id, data)
+        try:
+            return shots_service.update_shot(shot_id, data)
+        except TypeError as exception:
+            # The schema lets the other columns of the entity through, so a
+            # relation of a bad shape reaches the model.
+            raise WrongParameterException(str(exception))
 
     @jwt_required()
     @swag_from(SPECS["ShotResource_delete"])

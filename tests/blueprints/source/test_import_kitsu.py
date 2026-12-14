@@ -477,5 +477,25 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
         self.assertEqual(Task.get(new_id).name, "imported")
         self._post_kitsu("/import/kitsu/tasks", payload)
 
+    def test_import_refuses_a_relation_that_is_not_a_list_of_ids(self):
+        new_id = str(fields.gen_uuid())
+        self.spare_fixtures_from_rollbacks()
+        for value in ("", {}, [5]):
+            with self.subTest(value=value):
+                payload = [
+                    {
+                        "id": new_id,
+                        "name": "Imported Asset",
+                        "project_id": self.project_id,
+                        "entity_type_id": str(self.asset_type.id),
+                        "entity_concept_links": value,
+                    }
+                ]
+                result = self._post_kitsu(
+                    "/import/kitsu/entities", payload, code=400
+                )
+                self.assertIn("entity_concept_links", result["message"])
+                self.assertIsNone(Entity.get(new_id))
+
     def test_import_rejects_a_body_that_is_not_a_list(self):
         self._post_kitsu("/import/kitsu/entities", {"id": "nope"}, code=400)

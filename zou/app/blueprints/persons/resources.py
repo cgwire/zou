@@ -573,9 +573,12 @@ class TimeSpentMonthsResource(TimeSpentDurationResource):
         """
         Get time spent months table
         """
-        return time_spents_service.get_month_table(
-            year, **self.get_person_project_department_arguments()
-        )
+        try:
+            return time_spents_service.get_month_table(
+                year, **self.get_person_project_department_arguments()
+            )
+        except WrongDateFormatException:
+            raise WrongParameterException("Invalid year.")
 
 
 class TimeSpentWeekResource(TimeSpentDurationResource):
@@ -586,9 +589,12 @@ class TimeSpentWeekResource(TimeSpentDurationResource):
         """
         Get time spent weeks table
         """
-        return time_spents_service.get_week_table(
-            year, **self.get_person_project_department_arguments()
-        )
+        try:
+            return time_spents_service.get_week_table(
+                year, **self.get_person_project_department_arguments()
+            )
+        except WrongDateFormatException:
+            raise WrongParameterException("Invalid year.")
 
 
 class InvitePersonResource(MethodView):

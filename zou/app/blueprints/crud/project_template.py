@@ -1,9 +1,12 @@
-from flask import request
+from flask import current_app
 from flask_jwt_extended import jwt_required
+from sqlalchemy.exc import StatementError
 
 from zou.app.blueprints.crud.base import (
     BaseModelResource,
     BaseModelsResource,
+    build_db_error_message,
+    get_json_object,
 )
 from zou.app.exceptions import (
     ProjectTemplateNotFoundException,
@@ -50,7 +53,7 @@ class ProjectTemplatesResource(BaseModelsResource):
         """
         Create project template
         """
-        data = request.json or {}
+        data = get_json_object()
         self.check_create_permissions(data)
         try:
             template = project_templates_service.create_project_template(
@@ -58,6 +61,10 @@ class ProjectTemplatesResource(BaseModelsResource):
             )
         except WrongParameterException as exception:
             return {"message": str(exception)}, 400
+        except StatementError as exception:
+            # The client gets a short message, and the log keeps the error.
+            current_app.logger.warning(str(exception), exc_info=1)
+            return {"message": build_db_error_message(exception)}, 400
         return template, 201
 
 
@@ -88,7 +95,7 @@ class ProjectTemplateResource(BaseModelResource):
         """
         Update project template
         """
-        data = request.json or {}
+        data = get_json_object()
         self.check_update_permissions(None, data)
         try:
             template = project_templates_service.update_project_template(
@@ -96,8 +103,12 @@ class ProjectTemplateResource(BaseModelResource):
             )
         except ProjectTemplateNotFoundException:
             return {"message": "Project template not found"}, 404
-        except WrongParameterException as exception:
+        except (TypeError, WrongParameterException) as exception:
             return {"message": str(exception)}, 400
+        except StatementError as exception:
+            # The client gets a short message, and the log keeps the error.
+            current_app.logger.warning(str(exception), exc_info=1)
+            return {"message": build_db_error_message(exception)}, 400
         return template, 200
 
     @jwt_required()

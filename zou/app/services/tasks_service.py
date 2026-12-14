@@ -1009,7 +1009,7 @@ def check_no_preview_assignee(assignees):
     IDs or dicts with an id, as the task update payload accepts them.
     """
     person_ids = [
-        str(assignee["id"] if isinstance(assignee, dict) else assignee)
+        str(assignee.get("id") if isinstance(assignee, dict) else assignee)
         for assignee in assignees or []
     ]
     person_ids = [

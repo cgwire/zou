@@ -123,6 +123,21 @@ class ProjectTestCase(ApiDBTestCase):
         projects = self.get("data/projects")
         self.assertEqual(len(projects), 4)
 
+    def test_create_project_takes_the_dates_that_kitsu_sends(self):
+        """
+        The date picker of Kitsu sends a date as a UTC time with
+        milliseconds. The creation routes check the dates, and must take it.
+        """
+        data = {
+            "name": "Cosmos Landromat 2",
+            "start_date": "2024-01-04T23:00:00.000Z",
+            "end_date": "2024-06-30T22:00:00.000Z",
+        }
+        project = self.post("data/projects", data)
+        project = self.get(f"data/projects/{project['id']}")
+        self.assertEqual(project["start_date"], "2024-01-04")
+        self.assertEqual(project["end_date"], "2024-06-30")
+
     def test_create_project_with_a_default_preview_background(self):
         background = self.generate_fixture_preview_background_file()
         background_id = str(background.id)
@@ -149,6 +164,39 @@ class ProjectTestCase(ApiDBTestCase):
         self.post("data/projects", data, 400)
         del data["preview_background_files"]
         self.post("data/projects", data, 400)
+
+    def test_project_refuses_background_files_that_are_not_a_list(self):
+        # The route read a text or an object as the list of its characters
+        # or keys: "" or {} removed every background without a word.
+        background = self.generate_fixture_preview_background_file()
+        background_id = str(background.id)
+        project = self.get_first("data/projects")
+        self.put(
+            f"data/projects/{project['id']}",
+            {"preview_background_files": [background_id]},
+        )
+        self.spare_fixtures_from_rollbacks()
+        for value in ("", {}, {background_id: 1}):
+            with self.subTest(value=value):
+                result = self.put(
+                    f"data/projects/{project['id']}",
+                    {"preview_background_files": value},
+                    400,
+                )
+                self.assertIn("preview_background_files", result["message"])
+                project_again = self.get(
+                    f"data/projects/{project['id']}?relations=true"
+                )
+                self.assertEqual(
+                    project_again["preview_background_files"],
+                    [background_id],
+                )
+                self.post(
+                    "data/projects",
+                    {"name": "New", "preview_background_files": value},
+                    400,
+                )
+                self.assertIsNone(Project.get_by(name="New"))
 
     def test_update_project(self):
         project = self.get_first("data/projects")

@@ -182,7 +182,7 @@ ProjectTemplatesResource_post:
     201:
       description: The new project template
     400:
-      description: The name is missing, a bitrate is not valid, or the name is
-        already used
+      description: The name is missing or already used, or a value is not
+        valid
     403:
       description: You are not an administrator

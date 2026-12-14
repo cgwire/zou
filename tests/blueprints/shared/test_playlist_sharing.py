@@ -440,6 +440,86 @@ class SharedRevisionTestCase(BaseSharedRevisionTestCase):
         self.assertIn("task_types", context)
         self.assertIn("task_statuses", context)
 
+    def test_a_guest_annotation_change_of_a_bad_shape_is_refused(self):
+        """
+        The changes of a guest go through the annotation code of the team,
+        which answered a 500 to an entry without a time or with a drawing
+        of a bad shape.
+        """
+        link = self.post(self.share_path(), {}, 201)
+        self.log_out()
+        guest = self.post(
+            self.shared_path(link["token"], "/guest"),
+            {"first_name": "Reviewer"},
+            201,
+        )
+        path = self.shared_path(link["token"], "/annotations")
+        body = {
+            "guest_id": guest["id"],
+            "preview_file_id": str(self.pinned.id),
+        }
+        stroke = {"time": 1, "drawing": {"objects": [{"id": "guest-stroke"}]}}
+        self.put(path, {**body, "additions": [stroke]})
+        annotations = PreviewFile.get(self.pinned.id).annotations
+        for field, entry in (
+            ("additions", {"drawing": {"objects": []}}),
+            ("additions", {"time": 1, "drawing": None}),
+            ("updates", {"time": 1, "drawing": {"objects": [5]}}),
+            ("updates", {"time": 1, "drawing": {"objects": [{"id": ["x"]}]}}),
+            ("deletions", {"time": 1, "objects": 5}),
+        ):
+            with self.subTest(field=field, entry=entry):
+                self.put(path, {**body, field: [entry]}, 400)
+                self.assertEqual(
+                    PreviewFile.get(self.pinned.id).annotations, annotations
+                )
+        deletion = {"time": 1, "objects": [["x"], {"id": "guest-stroke"}]}
+        self.put(path, {**body, "deletions": [deletion]})
+        self.assertEqual(
+            PreviewFile.get(self.pinned.id).annotations, annotations
+        )
+
+    def test_a_guest_object_stored_with_a_list_as_id_is_skipped(self):
+        """
+        An object of the guest stored with a list as ID made each later
+        change of the guest on the preview answer a 500.
+        """
+        link = self.post(self.share_path(), {}, 201)
+        self.log_out()
+        guest = self.post(
+            self.shared_path(link["token"], "/guest"),
+            {"first_name": "Reviewer"},
+            201,
+        )
+        PreviewFile.get(self.pinned.id).update(
+            {
+                "annotations": [
+                    *self.pinned_annotations,
+                    {
+                        "time": 1,
+                        "drawing": {
+                            "objects": [
+                                {"id": ["x"], "person_id": guest["id"]}
+                            ]
+                        },
+                    },
+                ]
+            }
+        )
+        stroke = {"time": 3, "drawing": {"objects": [{"id": "guest-stroke"}]}}
+        self.put(
+            self.shared_path(link["token"], "/annotations"),
+            {
+                "guest_id": guest["id"],
+                "preview_file_id": str(self.pinned.id),
+                "additions": [stroke],
+            },
+        )
+        annotations = PreviewFile.get(self.pinned.id).annotations
+        self.assertEqual(
+            annotations[-1]["drawing"]["objects"][0]["id"], "guest-stroke"
+        )
+
 
 class GuestTestCase(PlaylistSharingTestCase):
     """
