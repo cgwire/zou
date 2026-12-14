@@ -1,7 +1,12 @@
 import itertools
 
 from tests.blueprints.comments.base import CommentTestCase, MentionTestCase
-from zou.app.services import comments_service
+from zou.app.services import (
+    comments_service,
+    projects_service,
+    tasks_service,
+)
+from zou.app.utils import fields
 
 
 class BatchCommentTestCase(CommentTestCase):
@@ -119,6 +124,41 @@ class BatchCommentTestCase(CommentTestCase):
                     400,
                 )
                 self.assertIn(field, result["message"])
+                self.assertEqual(
+                    len(comments_service.get_comments(self.task.id)),
+                    nb_comments,
+                )
+
+    def test_a_refused_comment_refuses_the_whole_batch(self):
+        """
+        An unknown ID or a retake above the cap used to fail in the middle of
+        the batch, after the comments before it were posted.
+        """
+        retake_status = self.generate_fixture_task_status_retake()
+        self.project.update({"max_retakes": 1})
+        projects_service.clear_project_cache(str(self.project.id))
+        self.task.update({"retake_count": 1})
+        tasks_service.clear_task_cache(str(self.task.id))
+        self.spare_fixtures_from_rollbacks()
+        unknown_id = str(fields.gen_uuid())
+        complete = {
+            "task_id": str(self.task.id),
+            "task_status_id": str(self.task_status.id),
+            "text": "note 1",
+        }
+        nb_comments = len(comments_service.get_comments(self.task.id))
+        for change, code in (
+            ({"task_id": unknown_id}, 404),
+            ({"task_status_id": unknown_id}, 404),
+            ({"person_id": unknown_id}, 404),
+            ({"task_status_id": str(retake_status.id)}, 400),
+        ):
+            with self.subTest(change=change):
+                self.post(
+                    "/actions/tasks/batch-comment",
+                    {"comments": [complete, {**complete, **change}]},
+                    code,
+                )
                 self.assertEqual(
                     len(comments_service.get_comments(self.task.id)),
                     nb_comments,
