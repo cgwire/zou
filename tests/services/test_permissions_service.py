@@ -71,19 +71,11 @@ class PermissionsTestCase(ApiDBTestCase):
     def as_role(self, role):
         """
         Run the body as the fixture user of given role, inside a request
-        carrying their token.
-
-        flask.g lives on the application context, which the test case
-        pushed once and test_request_context reuses: the project role
-        resolved for an earlier caller has to go, the way it does between
-        two real requests. Pushing a fresh application context instead
-        would hand out a new database session and detach everything the
-        fixtures hold.
+        carrying their token. The log in leaves no project role behind.
         """
         user = self.a_user(role)
         self.log_in(user["email"])
         with app.test_request_context(headers=self.auth_headers):
-            g.pop("project_role", None)
             verify_jwt_in_request()
             yield user
 
@@ -207,6 +199,20 @@ class ProjectAccessTestCase(PermissionsTestCase):
             permissions_service.check_belong_to_project(elsewhere)
 
             self.assertFalse(permissions.has_manager_permissions())
+
+    def test_an_admin_check_clears_the_resolved_role(self):
+        """
+        An admin keeps the global role: a project role resolved before does
+        not apply to what follows.
+        """
+        with self.as_role("admin"):
+            g.project_role = "client"
+
+            self.assertTrue(
+                permissions_service.has_project_access(self.project_id)
+            )
+
+            self.assertIsNone(g.project_role)
 
     def test_resolve_project_role_only_resolves(self):
         # Same side effect, no access guarantee: it is for call sites that

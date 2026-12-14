@@ -6,7 +6,6 @@ fixtures its tests need and holds no test of its own.
 import io
 from contextlib import contextmanager
 
-from flask import g
 from flask_jwt_extended import verify_jwt_in_request
 from sqlalchemy import event
 from werkzeug.datastructures import FileStorage
@@ -237,13 +236,6 @@ class UserContextTestCase(ApiDBTestCase):
         user = user or self.user
         self.log_in(user["email"])
         with app.test_request_context(headers=self.auth_headers):
-            # flask.g lives on the application context, which the test case
-            # pushed once and test_request_context reuses: the project role
-            # resolved for an earlier caller has to go, the way it does
-            # between two real requests. Pushing a fresh application
-            # context instead would hand out a new database session and
-            # detach everything the fixtures hold.
-            g.pop("project_role", None)
             verify_jwt_in_request()
             yield user
 

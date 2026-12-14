@@ -12,7 +12,7 @@ from tests.fake_stores import seed_fake_stores
 # never be real clients, since setUp flushes them between tests.
 seed_fake_stores()
 
-from flask import current_app
+from flask import current_app, g, request_started
 from sqlalchemy.orm import scoped_session, sessionmaker
 
 from tests.factories.contexts import ContextFactories
@@ -100,6 +100,19 @@ def rebuild_from_compact(entity_fields, task_fields, rows):
     return entities
 
 
+@request_started.connect_via(app)
+def start_with_an_empty_g(sender, **extra):
+    """
+    Give each request an empty flask.g, as in production. g lives on the
+    application context that ApiTestCase pushes for the whole test, and the
+    requests of that test reuse it. Without this, a request gets the project
+    role that the previous one resolved, and a check that reads the role
+    before it resolves the project goes unseen.
+    """
+    for name in list(g):
+        g.pop(name)
+
+
 class ApiTestCase(unittest.TestCase):
     """
     Set of helpers to make test development easier.
@@ -163,6 +176,9 @@ class ApiTestCase(unittest.TestCase):
         }
         self.base_headers.update(self.auth_headers)
         self.post_headers.update(self.auth_headers)
+        # The login itself reads no token: this request leaves the person in
+        # flask.g, for the services that a test calls directly.
+        self.get("auth/authenticated")
 
     def log_in_admin(self):
         self.log_in(self.user["email"])
@@ -395,16 +411,22 @@ class ApiDBTestCase(
     - Caching is on during tests (conftest sets CACHE_TYPE), so changing a
       model the service also writes leaves the route reading a stale value.
       project.team.append() is the common one: use
-      projects_service.add_team_member().
+      projects_service.add_team_member(). log_in caches the person too:
+      after a direct update of their row, call
+      persons_service.clear_person_cache().
 
     Three more, about the request rather than the fixtures:
 
-    - Driving a service directly as a given role means opening a request
-      context with that person's token, since the permission helpers read
-      the token rather than get_current_user. flask.g lives on the
-      application context, which setUp pushes once and test_request_context
-      reuses, so g.project_role survives from one such block to the next:
-      pop it on the way in, the way a real request would start clean.
+    - A service called directly has no current person until the test logs
+      someone in or makes an authenticated request, then it runs as that
+      person. A request that reads no token leaves nobody. To give the
+      service a request to read, open a request context with their token
+      and call verify_jwt_in_request() in it.
+      flask.g lives on the application context, which setUp pushes once and
+      test_request_context reuses. Each request of a test client starts
+      with an empty g, but such a block does not: g.project_role survives
+      from one to the next. Log in right before the block, or pop it on
+      the way in.
       Pushing a fresh application context instead looks tidier and is
       wrong, since the session is scoped to it and every row the fixtures
       hold comes back detached.
@@ -460,6 +482,9 @@ class ApiDBTestCase(
 
         self.generate_fixture_user()
         self.log_in_admin()
+        # The requests run as the admin, but a service called before any of
+        # them has no current person, as in a job or a command.
+        start_with_an_empty_g(app)
 
     def release_db_transaction(self):
         """

@@ -1,7 +1,5 @@
 from unittest.mock import patch
 
-from flask import g
-
 from tests.base import ApiDBTestCase
 from zou.app import config
 from zou.app.models.build_job import BuildJob
@@ -214,8 +212,6 @@ class PlaylistRoutesTestCase(ApiDBTestCase):
                 self.project.id, user["id"], role=role
             )
             self.log_in(user["email"])
-            # flask.g outlives the requests of a test.
-            g.pop("project_role", None)
             return self.post(path, data, 200)[0]
 
         others = {
@@ -281,8 +277,6 @@ class PlaylistRoutesTestCase(ApiDBTestCase):
         projects_service.add_team_member(self.project_standard.id, user["id"])
         tasks_service.assign_task(layout_task.id, user["id"])
         self.log_in(user["email"])
-        # flask.g outlives the requests of a test.
-        g.pop("project_role", None)
 
         entries = self.post(
             f"/data/projects/{self.project_id}/playlists/temp",
@@ -657,7 +651,6 @@ class PlaylistRoutesTestCase(ApiDBTestCase):
             self.project_id, self.user_vendor["id"], role="supervisor"
         )
         self.log_in_vendor()
-        g.pop("project_role", None)
 
         # The 400 of the unfinished build comes after the access check.
         self.get(
@@ -725,24 +718,13 @@ class ProjectPlaylistReadTestCase(ApiDBTestCase):
     def read_as(self, user, role=None):
         """
         Join the production, with a role of one's own on it if given, and
-        log in. flask.g outlives the requests of a test: the role resolved
-        for the previous caller goes, as between two real requests.
+        log in.
         """
         projects_service.add_team_member(
             self.project_id, user["id"], role=role
         )
         self.log_in(user["email"])
-        g.pop("project_role", None)
         return user
-
-    def get_afresh(self, path, code=200):
-        """
-        Get given path as a request of its own: flask.g outlives the
-        requests of a test, so a gate run before the production is resolved
-        would read the role the previous request left there.
-        """
-        g.pop("project_role", None)
-        return self.get(path, code)
 
     def test_a_playlist_of_another_production_is_not_found_here(self):
         """
@@ -825,16 +807,14 @@ class ProjectPlaylistReadTestCase(ApiDBTestCase):
             with self.subTest(reason=reason):
                 self.read_as(fixture(), role="vendor")
 
-                self.get_afresh(
-                    f"/data/projects/{self.project_id}/playlists", 403
-                )
-                self.get_afresh(
+                self.get(f"/data/projects/{self.project_id}/playlists", 403)
+                self.get(
                     f"/data/projects/{self.project_id}/episodes/main"
                     "/playlists",
                     403,
                 )
                 for playlist in (self.internal, self.for_client):
-                    self.get_afresh(self.playlist_path(playlist), 403)
+                    self.get(self.playlist_path(playlist), 403)
 
     def test_a_vendor_made_artist_reads_the_playlists_here(self):
         """
@@ -845,12 +825,12 @@ class ProjectPlaylistReadTestCase(ApiDBTestCase):
 
         names = {
             playlist["name"]
-            for playlist in self.get_afresh(
+            for playlist in self.get(
                 f"/data/projects/{self.project_id}/playlists"
             )
         }
         self.assertEqual(names, {"Internal", "For client"})
         self.assertEqual(
-            self.get_afresh(self.playlist_path(self.internal))["id"],
+            self.get(self.playlist_path(self.internal))["id"],
             self.internal["id"],
         )

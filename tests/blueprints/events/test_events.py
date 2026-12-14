@@ -220,9 +220,6 @@ class EventsRoutesTestCase(ApiDBTestCase):
 
         self.log_in_cg_artist()
 
-        # The denials come first on purpose: tests share a single application
-        # context, so a project role resolved by an earlier call would still
-        # sit in flask.g for the next one. In production g is per request.
         # The per-project role opens neither the cross-production log nor a
         # production he is not a member of.
         self.get("/data/events/last", 403)
