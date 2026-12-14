@@ -183,6 +183,15 @@ class PreviewFileServiceTestCase(PreviewFileTestCase):
         self.assertEqual(fps, "25.000")
         fps = get_preview_file_fps({"fps": "24,00"})
         self.assertEqual(fps, "24.000")
+        for value in ("", "abc", "0", "nan"):
+            with self.subTest(value=value):
+                entity = {"data": {"fps": value}}
+                self.assertEqual(
+                    get_preview_file_fps({"fps": "24"}, entity), "24.000"
+                )
+                self.assertEqual(
+                    get_preview_file_fps({"fps": value}), "25.000"
+                )
 
     def test_the_fps_of_the_entity_overrides_the_project_one(self):
         project = {"fps": "24"}
