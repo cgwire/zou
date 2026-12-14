@@ -1070,10 +1070,11 @@ UpdateAnnotationsResource_put:
   description: Change the annotations of a preview. Give the annotations to
     add in additions, the annotations to change in updates, and the
     annotations to delete in deletions. Each entry needs the time of its
-    annotation, in seconds. Managers and clients of the project can use this
-    route. A supervisor can use it for the tasks of their departments, or for
-    all the tasks if the supervisor has no department. Other users cannot use
-    this route.
+    annotation, in seconds. Zou moves this time to the nearest frame, and a
+    frame has only one annotation. Each addition needs a drawing. Managers
+    and clients of the project can use this route. A supervisor can use it
+    for the tasks of their departments, or for all the tasks if the
+    supervisor has no department. Other users cannot use this route.
   tags:
     - Previews
   parameters:
@@ -1130,7 +1131,7 @@ UpdateAnnotationsResource_put:
                   type: object
     400:
       description: additions, updates or deletions is not a list, or an entry
-        has no time or has a bad shape
+        has no time, an addition has no drawing, or an entry has a bad shape
     403:
       description: You cannot change the annotations of this preview
     404:

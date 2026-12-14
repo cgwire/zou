@@ -46,7 +46,11 @@ class PlaylistTestCase(ApiDBTestCase):
         for field in ("additions", "updates", "deletions"):
             for entry in (
                 {"x": 100, "y": 200, "type": "drawing"},
-                {"time": [1], "objects": []},
+                {"frame": 1, "drawing": {"objects": []}},
+                *(
+                    {"time": time, "drawing": {"objects": []}}
+                    for time in ([1], None, True, "", "abc", "nan", 1e308)
+                ),
                 "obj-1",
             ):
                 with self.subTest(field=field, entry=entry):
@@ -60,6 +64,7 @@ class PlaylistTestCase(ApiDBTestCase):
         path = f"actions/preview-files/{preview_file['id']}/update-annotations"
         self.put(path, {"additions": self.annotations})
         for field, entry in (
+            ("additions", {"time": 1}),
             ("additions", {"time": 0, "drawing": None}),
             ("additions", {"time": 1, "drawing": "x"}),
             ("additions", {"time": 1, "drawing": {"objects": None}}),
