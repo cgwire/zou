@@ -410,6 +410,15 @@ class Person(db.Model, BaseMixin, SerializerMixin):
             ),
         }
 
+    def present_minimal_with_email(self, relations=False):
+        """
+        Return the minimal dict of the person and the email: what a manager
+        reads of the other persons of a project.
+        """
+        data = self.present_minimal(relations=relations)
+        data["email"] = self.email
+        return data
+
     def present_client(self):
         """
         Return the dict of the person that a client reads: a name and an avatar

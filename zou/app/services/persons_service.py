@@ -176,30 +176,41 @@ def get_person_raw(person_id):
 
 
 @cache.memoize_function(120)
-def get_person(person_id, unsafe=False, relations=True, minimal=False):
+def get_person(
+    person_id, unsafe=False, relations=True, minimal=False, with_email=False
+):
     """
-    Return the given person as a dict.
+    Return the given person as a dict. A minimal dict gets the email only if
+    with_email is True.
     """
     person = get_person_raw(person_id)
     if unsafe:
         return person.serialize(relations=relations)
+    elif minimal and with_email:
+        return person.present_minimal_with_email(relations=relations)
     elif minimal:
         return person.present_minimal(relations=relations)
     else:
         return person.serialize_safe(relations=relations)
 
 
-def get_persons_by_ids(person_ids, minimal=False):
+def get_persons_by_ids(person_ids, minimal=False, with_email=False):
     """
     Return the persons that have the given IDs, as a list of safe dicts or
-    of minimal dicts. Use one query for the persons and one for the
-    departments of the minimal dicts, not one query per person.
+    of minimal dicts, with the email if with_email is True. Use one query
+    for the persons and one for the departments of the minimal dicts, not
+    one query per person.
     """
     if not person_ids:
         return []
     query = Person.query.filter(Person.id.in_(person_ids))
     if minimal:
         query = query.options(selectinload(Person.departments))
+        if with_email:
+            return [
+                person.present_minimal_with_email(relations=True)
+                for person in query.all()
+            ]
         return [
             person.present_minimal(relations=True) for person in query.all()
         ]

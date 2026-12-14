@@ -3,6 +3,7 @@ from zou.app.services import (
     news_service,
     notifications_service,
     persons_service,
+    projects_service,
 )
 from zou.app.utils import fields
 
@@ -73,6 +74,32 @@ class TaskCommentTestCase(TaskTestCase):
             news_service.NewsFilters(project_id=self.project_id)
         )
         self.assertEqual(len(news_list["data"]), 2)
+
+    def test_a_comment_posted_for_another_person_shows_a_short_author(self):
+        """
+        A manager can post a comment in the name of another person. The
+        answer gives that author as the comment list does, without the
+        contract, the phone, or the salary.
+        """
+        self.generate_fixture_task()
+        artist = self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project_id, artist["id"], role="manager"
+        )
+        self.log_in_cg_artist()
+
+        comment = self.post(
+            f"/actions/tasks/{self.task.id}/comment/",
+            {
+                "task_status_id": self.wip_status_id,
+                "comment": "Posted for John",
+                "person_id": str(self.person.id),
+            },
+        )
+
+        self.assertEqual(comment["person_id"], str(self.person.id))
+        listed = self.get(f"/data/tasks/{self.task.id}/comments")
+        self.assertEqual(comment["person"], listed[0]["person"])
 
     def test_edit_comment(self):
         self.generate_fixture_user_manager()

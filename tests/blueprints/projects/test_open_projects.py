@@ -144,7 +144,7 @@ class OpenProjectRouteTestCase(ApiDBTestCase):
 
     def test_get_team(self):
         """
-        A manager reads the team with each member's departments and
+        An admin reads the team with each member's departments and
         per-project role embedded.
         """
         person = self.generate_fixture_person()
@@ -161,6 +161,76 @@ class OpenProjectRouteTestCase(ApiDBTestCase):
         self.assertEqual(member["departments"], [str(self.department.id)])
         self.assertIsNone(member["project_role"])
         self.assertNotIn("password", member)
+
+    def add_member_with_private_fields(self):
+        person = self.generate_fixture_person()
+        person.update({"daily_salary": 320, "phone": "0600000000"})
+        projects_service.add_team_member(self.project_id, str(person.id))
+        return person
+
+    def get_member(self, person):
+        team = self.get(f"data/projects/{self.project_id}/team")
+        return next(m for m in team if m["id"] == str(person.id))
+
+    def assert_reads_emails_only(self, person):
+        """
+        Of the fields that an artist does not get, only the email is there.
+        """
+        member = self.get_member(person)
+        self.assertEqual(
+            set(member),
+            set(person.present_minimal()) | {"email", "project_role"},
+        )
+        self.assertEqual(member["email"], person.email)
+        self.assertEqual(member["departments"], [str(self.department.id)])
+
+    def test_an_admin_reads_the_team_with_the_private_fields(self):
+        person = self.add_member_with_private_fields()
+
+        member = self.get_member(person)
+
+        self.assertEqual(member["email"], person.email)
+        self.assertEqual(member["phone"], "0600000000")
+        self.assertEqual(member["daily_salary"], 320)
+        self.assertEqual(member["contract_type"], "open-ended")
+
+    def test_a_manager_reads_only_the_emails_of_the_team(self):
+        person = self.add_member_with_private_fields()
+        self.generate_fixture_department()
+        person.set_departments([self.department.id])
+        self.generate_fixture_user_manager()
+        projects_service.add_team_member(
+            self.project_id, self.user_manager["id"]
+        )
+        self.log_in_manager()
+
+        self.assert_reads_emails_only(person)
+
+    def test_a_production_manager_reads_only_the_emails_of_the_team(self):
+        person = self.add_member_with_private_fields()
+        self.generate_fixture_department()
+        person.set_departments([self.department.id])
+        artist = self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project_id, artist["id"], role="manager"
+        )
+        self.log_in_cg_artist()
+
+        self.assert_reads_emails_only(person)
+
+    def test_a_manager_supervising_the_project_reads_no_email(self):
+        person = self.add_member_with_private_fields()
+        self.generate_fixture_user_manager()
+        projects_service.add_team_member(
+            self.project_id, self.user_manager["id"], role="supervisor"
+        )
+        self.log_in_manager()
+
+        member = self.get_member(person)
+
+        self.assertEqual(
+            set(member), set(person.present_minimal()) | {"project_role"}
+        )
 
     def test_an_artist_reads_the_team_without_the_private_fields(self):
         person = self.generate_fixture_person()

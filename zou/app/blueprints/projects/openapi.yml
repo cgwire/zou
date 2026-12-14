@@ -2877,8 +2877,9 @@ ProductionTeamMemberResource_put:
 ProductionTeamResource_get:
   summary: Get the team of a project
   description: Get the persons of the team of a project, with their role in
-    the project. A manager gets all the fields of each person. A client gets
-    the fields for clients. Other users get the minimal fields.
+    the project. An admin gets all the fields of each person. A manager gets
+    the minimal fields and the email. A client gets the fields for clients.
+    Other users get the minimal fields.
   tags:
     - Projects
   parameters:
@@ -2915,7 +2916,8 @@ ProductionTeamResource_get:
                   example: Doe
                 email:
                   type: string
-                  description: Person email address
+                  description: Person email address, for admins and
+                    managers only
                   example: john.doe@example.com
                 project_role:
                   type: string

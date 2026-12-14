@@ -120,8 +120,13 @@ class ProductionTeamResource(MethodView, ArgsMixin):
         role_map = projects_service.get_team_roles(str(project_id))
         persons = []
         for person in projects_service.get_team_raw(project_id):
-            if permissions.has_manager_permissions():
+            if permissions.has_admin_permissions():
                 data = person.serialize_safe(relations=True)
+            elif permissions.has_manager_permissions():
+                # A manager here can also be an artist who manages this
+                # project only. The contract, the phone, and the salary stay
+                # with the admins.
+                data = person.present_minimal_with_email(relations=True)
             elif permissions.has_client_permissions():
                 data = person.present_client()
             else:

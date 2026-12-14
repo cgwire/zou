@@ -152,7 +152,9 @@ def create_comment(
     task, status_changed = _manage_status_change(task_status, task, comment)
     _manage_subscriptions(task, comment, status_changed)
     comment["task_status"] = task_status
-    comment["person"] = author
+    # The author as the comment list gives it. A manager can post in the name
+    # of another person and must not read their contract, phone, or salary.
+    comment["person"] = persons_service.get_short_person(author["id"])
 
     _run_status_automations(
         task,
