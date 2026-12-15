@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -439,8 +440,7 @@ class MovieTestCase(unittest.TestCase):
     def test_concat_demuxer_ignores_timecode_stream(self):
         # Previews exported from DaVinci Resolve carry a tmcd data stream
         # next to video and audio. The demuxer path must ignore it instead
-        # of silently falling back to the re-encoding concat filter, which
-        # drifts (cgwire/kitsu#2184).
+        # of rejecting the movie (cgwire/kitsu#2184).
         videos = []
         for i in range(0, 2):
             video = str(Path(self.tmpdir) / f"{i}-tmcd.mp4")
@@ -477,9 +477,7 @@ class MovieTestCase(unittest.TestCase):
 
     def test_concat_demuxer_accepts_audio_first_files(self):
         # Stream order inside a container is free: some muxers write the
-        # audio track first. The output maps streams by type and the
-        # layout check keeps the set homogeneous, so an audio-first set
-        # takes the exact demuxer path too.
+        # audio track first.
         videos = []
         for i in range(0, 2):
             video = str(Path(self.tmpdir) / f"{i}-audio-first.mp4")
@@ -512,46 +510,6 @@ class MovieTestCase(unittest.TestCase):
         self.assertTrue(result.get("success"))
         self.assertFalse(result.get("message"))
         self.assertEqual(movie.get_movie_size(out), (320, 240))
-
-    def test_concat_demuxer_rejects_mixed_stream_layouts(self):
-        # The concat demuxer matches streams across files by index, so
-        # tolerating extra data streams is only safe when every file has
-        # the same layout. A mixed set must be rejected up front.
-        with_tmcd = str(Path(self.tmpdir) / "with-tmcd.mp4")
-        without_tmcd = str(Path(self.tmpdir) / "without-tmcd.mp4")
-        for video, timecode in (
-            (with_tmcd, "01:00:00:00"),
-            (without_tmcd, None),
-        ):
-            video_in = ffmpeg.input(
-                "testsrc=size=320x240:rate=25:duration=1", f="lavfi"
-            )
-            audio_in = ffmpeg.input(
-                "anullsrc=r=48000:cl=stereo:d=1", f="lavfi"
-            )
-            kwargs = {"timecode": timecode} if timecode else {}
-            ffmpeg.output(
-                video_in,
-                audio_in,
-                video,
-                vcodec="libx264",
-                pix_fmt="yuv420p",
-                acodec="aac",
-                shortest=None,
-                **kwargs,
-            ).overwrite_output().run(quiet=True)
-
-        out = str(Path(self.tmpdir) / "out-mixed.mp4")
-        result = movie.build_playlist_movie(
-            movie.concat_demuxer,
-            [(with_tmcd, None), (without_tmcd, None)],
-            out,
-            320,
-            240,
-            fps=25,
-        )
-        self.assertFalse(result.get("success"))
-        self.assertIn("layout", result.get("message"))
 
     def test_concat_demuxer_keeps_frame_count(self):
         # AAC audio never ends exactly on a video frame boundary. The
@@ -596,6 +554,114 @@ class MovieTestCase(unittest.TestCase):
         self.assertEqual(
             int(probe["streams"][0]["nb_read_frames"]), sum(lengths)
         )
+
+    def make_shot(self, name, size="320x240", fps=25, rate=48000, **kwargs):
+        """
+        Write a movie of 3 seconds that is black and silent, then white with
+        a tone for the last second. Return its path.
+        """
+        path = str(Path(self.tmpdir) / name)
+        ffmpeg.output(
+            ffmpeg.input(
+                f"color=black:size={size}:rate={fps}:duration=3", f="lavfi"
+            ).filter("drawbox", color="white", t="fill", enable="gte(t,2)"),
+            ffmpeg.input(
+                f"aevalsrc='if(gte(t,2),sin(2*PI*440*t),0)':s={rate}:d=3",
+                f="lavfi",
+            ),
+            path,
+            vcodec="libx264",
+            pix_fmt="yuv420p",
+            acodec="aac",
+            **kwargs,
+        ).overwrite_output().run(quiet=True)
+        return path
+
+    def assert_flashes_in_sync(self, path, expected):
+        """
+        Check that the image turns white and the tone starts at each of the
+        expected times, in seconds.
+        """
+        _, log = (
+            ffmpeg.input(path)
+            .output(
+                "-",
+                format="null",
+                vf="blackdetect=d=0.5:pix_th=0.5",
+                af="silencedetect=n=-30dB:d=0.5",
+            )
+            .run(capture_stdout=True, capture_stderr=True)
+        )
+        for marker in (r"black_end:([\d.]+)", r"silence_end: ([\d.]+)"):
+            times = [float(t) for t in re.findall(marker, log.decode())]
+            self.assertEqual(len(times), len(expected), marker)
+            for time, expected_time in zip(times, expected):
+                self.assertAlmostEqual(time, expected_time, delta=0.1)
+
+    def test_concat_demuxer_keeps_mixed_shots_in_sync(self):
+        # The demuxer reads all the files with the stream order and the time
+        # bases of the first one.
+        shots = {
+            "timecode": {"timecode": "01:00:00:00"},
+            "sample rate": {"rate": 44100},
+            "frame rate": {"fps": 30},
+            "resolution": {"size": "160x90"},
+        }
+        for name, kwargs in shots.items():
+            for is_first in (True, False):
+                with self.subTest(name=name, is_first=is_first):
+                    paths = [
+                        self.make_shot("a.mp4"),
+                        self.make_shot("b.mp4"),
+                    ]
+                    paths.insert(
+                        0 if is_first else 1,
+                        self.make_shot("other.mp4", **kwargs),
+                    )
+                    out = str(Path(self.tmpdir) / "out-mixed.mp4")
+                    result = movie.build_playlist_movie(
+                        movie.concat_demuxer,
+                        [(path, None) for path in paths],
+                        out,
+                        320,
+                        240,
+                        fps=25,
+                    )
+                    self.assertTrue(result["success"])
+                    self.assertFalse(result["message"])
+                    self.assertEqual(movie.get_movie_size(out), (320, 240))
+                    self.assertAlmostEqual(
+                        movie.get_movie_duration(out), 9, delta=0.1
+                    )
+                    self.assert_flashes_in_sync(out, [2, 5, 8])
+
+    def test_concat_demuxer_keeps_sync_after_a_silent_shot(self):
+        # add_empty_soundtrack writes the audio first, at 44100 Hz.
+        out = str(Path(self.tmpdir) / "out-silent.mp4")
+        silent = str(Path(self.tmpdir) / "silent.mp4")
+        ffmpeg.input(
+            "color=black:size=320x240:rate=25:duration=1", f="lavfi"
+        ).output(silent, pix_fmt="yuv420p").run(quiet=True)
+
+        result = movie.build_playlist_movie(
+            movie.concat_demuxer,
+            [(silent, None), (self.make_shot("a.mp4"), None)],
+            out,
+            320,
+            240,
+            fps=25,
+        )
+
+        self.assertTrue(result["success"])
+        self.assert_flashes_in_sync(out, [3])
+
+    def test_concat_demuxer_reports_a_failed_ffmpeg_run(self):
+        # libx264 refuses an odd width.
+        out = str(Path(self.tmpdir) / "odd.mp4")
+        source = "./tests/fixtures/videos/test_preview_small.mp4"
+        result = movie.concat_demuxer([source], out, 321, 241)
+        self.assertFalse(result["success"])
+        self.assertTrue(result["message"])
 
     def test_concat_filter_reports_a_failed_ffmpeg_run(self):
         # libx264 refuses an odd width.
