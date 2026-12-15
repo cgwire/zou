@@ -56,6 +56,10 @@ def update_preview_file_annotations(
     that have this stamp from before. Thus, a guest never changes a drawing
     of the team or of a different guest.
 
+    The frame is the key of an annotation: first, the function moves the
+    stored times and the times of the changes to the frame grid, and merges
+    the stored entries of the same frame.
+
     If a change has another shape than the one that
     _check_annotation_changes describes, raise WrongParameterException.
     """
@@ -74,12 +78,20 @@ def update_preview_file_annotations(
                 "Could not acquire annotation lock for preview file"
             )
         preview_file = files_service.get_preview_file_raw(preview_file_id)
-        previous_annotations = copy.deepcopy(preview_file.annotations or [])
+        fps = _get_annotation_fps(preview_file)
+        additions = _move_to_frame_grid(additions, fps)
+        updates = _move_to_frame_grid(updates, fps)
+        deletions = _move_to_frame_grid(deletions, fps)
+        # The merge removes the duplicate objects by ID, so each object needs
+        # an ID before it.
+        previous_annotations, _ = normalize_annotation_times(
+            _clean_annotations(copy.deepcopy(preview_file.annotations or [])),
+            fps,
+        )
         if only_own_objects:
             _keep_own_objects(
                 previous_annotations, person_id, additions, updates, deletions
             )
-        annotations = _clean_annotations(previous_annotations)
         annotations = _apply_annotation_additions(
             previous_annotations, additions
         )
@@ -108,25 +120,34 @@ def _is_key(value):
     return not isinstance(value, (dict, list))
 
 
+def _is_time(value):
+    """
+    Tell whether a value of a JSON body can be a time: a number, or a text,
+    as old Kitsu versions stored it. _move_to_frame_grid reads the text.
+    """
+    return (
+        isinstance(value, (int, float, str))
+        and not isinstance(value, bool)
+        and value != ""
+    )
+
+
 def _check_annotation_changes(additions, updates, deletions):
     """
     Make sure that the changes have the shape that the code below reads.
-    The time is a key, so it cannot be a list or an object. An addition or
-    an update can have a drawing, an object whose objects are a list of
-    objects, and the ID of such an object is a key too. A deletion can have
-    the list of the IDs of the objects to remove, whatever they are: Kitsu
-    sends a null as the ID of an old object that has none, and an object
-    stored with a list as ID must stay removable. Thus, a change of a bad
-    shape refuses the request before the annotations are read. If a change
-    has another shape, raise WrongParameterException.
+    The time gives the frame, so it must be a number or a text. An addition
+    must have a drawing, and an update can have one: an object whose objects
+    are a list of objects. The ID of such an object is a key, so it cannot be
+    a list or an object. A deletion can have the list of the IDs of the
+    objects to remove, whatever they are: Kitsu sends a null as the ID of an
+    old object that has none, and an object stored with a list as ID must
+    stay removable. Thus, a change of a bad shape refuses the request before
+    the annotations are read. If a change has another shape, raise
+    WrongParameterException.
     """
 
     def has_time(change):
-        return (
-            isinstance(change, dict)
-            and "time" in change
-            and _is_key(change["time"])
-        )
+        return isinstance(change, dict) and _is_time(change.get("time"))
 
     def is_drawing(drawing):
         objects = (
@@ -139,21 +160,41 @@ def _check_annotation_changes(additions, updates, deletions):
         )
 
     if not all(
-        has_time(change) and is_drawing(change.get("drawing", {}))
-        for change in [*additions, *updates]
+        has_time(addition) and is_drawing(addition.get("drawing"))
+        for addition in additions
+    ) or not all(
+        has_time(update) and is_drawing(update.get("drawing", {}))
+        for update in updates
     ):
         raise WrongParameterException(
-            "Each addition and update must be an object with a time, and its"
-            " drawing an object with a list of objects. Neither the time nor"
-            " an ID can be a list or an object."
+            "Each addition and update must be an object with a time in"
+            " seconds, and its drawing an object with a list of objects. An"
+            " addition must have a drawing. An ID cannot be a list or an"
+            " object."
         )
     if not all(
         has_time(change) and isinstance(change.get("objects", []), list)
         for change in deletions
     ):
         raise WrongParameterException(
-            "Each deletion must be an object with a time and a list of object"
-            " IDs. The time cannot be a list or an object."
+            "Each deletion must be an object with a time in seconds and a"
+            " list of object IDs."
+        )
+
+
+def _move_to_frame_grid(changes, fps):
+    """
+    Return the changes with their times on the frame grid. If a time is not a
+    finite number, raise WrongParameterException.
+    """
+    try:
+        return [
+            {**change, "time": _get_frame_time(change["time"], fps)}
+            for change in changes
+        ]
+    except (ValueError, OverflowError):
+        raise WrongParameterException(
+            "The time of an annotation must be a number of seconds."
         )
 
 
@@ -220,8 +261,8 @@ def _clean_annotations(annotations):
 
 def _apply_annotation_additions(previous_annotations, new_annotations):
     """
-    Add the annotations of the times that have no annotation yet. Merge the
-    new drawing objects into the times that already have annotations.
+    Add the annotations of the frames that have no annotation yet. Merge the
+    new drawing objects into the frames that already have annotations.
     """
     annotations = list(previous_annotations)
     annotation_map = _get_annotation_time_map(annotations)
@@ -233,6 +274,7 @@ def _apply_annotation_additions(previous_annotations, new_annotations):
             for new_object in new_objects:
                 _ensure_object_id(new_object)
             annotations.append(new_annotation)
+            annotation_map[new_annotation["time"]] = new_annotation
         else:
             previous_objects = previous_annotation.get("drawing", {}).get(
                 "objects", []
@@ -331,8 +373,8 @@ def _get_new_annotations(previous_objects, new_objects):
 
 def _get_annotation_time_map(annotations):
     """
-    Index the annotations by their time. A revision uses the time as the
-    key of its annotations.
+    Index the annotations by their time. The times are on the frame grid, so
+    a time identifies a frame.
     """
     annotation_map = {}
     for annotation in annotations:
@@ -368,6 +410,14 @@ def _round_time_to_frame(time_value, fps):
     )
 
 
+def _get_frame_time(time, fps):
+    """
+    Return the time of the frame that shows at the given time, a number or a
+    text. No time, or a time before the start, gives the first frame.
+    """
+    return _round_time_to_frame(max(float(time or 0), 0.0), fps)
+
+
 def normalize_annotation_times(annotations, fps):
     """
     Merge the annotation entries of the same frame into one entry. Snap the
@@ -377,8 +427,7 @@ def normalize_annotation_times(annotations, fps):
     strings. The current versions snap them to the frame grid. Thus, the
     same logical frame can occur many times in the annotation list of a
     preview file. The player shows only the first entry of a frame. Thus,
-    the drawings of the other entries are not visible. Also, the deletions
-    and updates on the grid times never match the old entries.
+    the drawings of the other entries are not visible.
 
     Remove the duplicate objects by id. Do not change the input list.
     Return an (annotations, changed) tuple. Keep the entries whose times
@@ -389,11 +438,10 @@ def normalize_annotation_times(annotations, fps):
     changed = False
     for annotation in annotations or []:
         try:
-            time_value = max(float(annotation.get("time") or 0), 0.0)
-        except (TypeError, ValueError):
+            frame_time = _get_frame_time(annotation.get("time"), fps)
+        except (TypeError, ValueError, OverflowError):
             result.append(copy.deepcopy(annotation))
             continue
-        frame_time = _round_time_to_frame(time_value, fps)
         existing = by_frame_time.get(frame_time)
         objects = (annotation.get("drawing") or {}).get("objects", [])
         if existing is None:
@@ -409,16 +457,32 @@ def normalize_annotation_times(annotations, fps):
             result.append(entry)
         else:
             changed = True
-            seen_ids = {
+            # A list, not a set: an old object can have a list as ID.
+            seen_ids = [
                 existing_object.get("id")
                 for existing_object in existing["drawing"]["objects"]
-            }
+            ]
             existing["drawing"]["objects"].extend(
                 copy.deepcopy(new_object)
                 for new_object in objects
                 if new_object.get("id") not in seen_ids
             )
     return result, changed
+
+
+def _get_annotation_fps(preview_file):
+    """
+    Return the fps of the frame grid of the given preview file (active
+    record).
+    """
+    task = Task.get(preview_file.task_id)
+    project = Project.get(task.project_id).serialize()
+    entity = Entity.get(task.entity_id)
+    return float(
+        preview_files_service.get_preview_file_fps(
+            project, entity.serialize() if entity is not None else None
+        )
+    )
 
 
 def normalize_preview_file_annotation_times(preview_file):
@@ -429,16 +493,8 @@ def normalize_preview_file_annotation_times(preview_file):
     """
     if not preview_file.annotations:
         return False
-    task = Task.get(preview_file.task_id)
-    project = Project.get(task.project_id).serialize()
-    entity = Entity.get(task.entity_id)
-    fps = float(
-        preview_files_service.get_preview_file_fps(
-            project, entity.serialize() if entity is not None else None
-        )
-    )
     annotations, changed = normalize_annotation_times(
-        preview_file.annotations, fps
+        preview_file.annotations, _get_annotation_fps(preview_file)
     )
     if changed:
         preview_file.update({"annotations": annotations})

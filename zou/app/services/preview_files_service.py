@@ -107,18 +107,18 @@ def get_preview_file_dimensions(project, entity=None):
 def get_preview_file_fps(project, entity=None):
     """
     Return the fps set at entity level, else at project level, else 25, as a
-    string with three decimals.
+    string with three decimals. Skip a value that is not a number above 0: the
+    data of an entity can hold any text.
     """
-    fps = "25.00"
-    if project.get("fps", None) is not None:
-        fps = project["fps"].replace(",", ".")
-
-    if entity is not None:
-        entity_data = entity.get("data", {}) or {}
-        if entity_data.get("fps", None):
-            fps = str(entity_data["fps"]).replace(",", ".")
-
-    return f"{float(fps):.3f}"
+    entity_data = (entity or {}).get("data") or {}
+    for value in (entity_data.get("fps"), project.get("fps")):
+        try:
+            fps = float(str(value).replace(",", "."))
+        except ValueError:
+            continue
+        if 0 < fps < float("inf"):
+            return f"{fps:.3f}"
+    return "25.000"
 
 
 def get_project_from_preview_file(preview_file_id):

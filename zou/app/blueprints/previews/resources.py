@@ -979,8 +979,9 @@ class BaseBatchComment(BaseNewPreviewFilePicture, ArgsMixin):
             permissions_service.check_task_action_access(task_id)
         self.check_comments(args["comments"], required_fields)
 
-        new_comments = []
-        for i, comment in enumerate(args["comments"]):
+        # Check all the comments before the first write. Then, if the route
+        # refuses one comment, it posts no part of the batch.
+        for comment in args["comments"]:
             if task_id is None:
                 permissions_service.check_task_action_access(
                     comment["task_id"]
@@ -998,6 +999,15 @@ class BaseBatchComment(BaseNewPreviewFilePicture, ArgsMixin):
                 comment["person_id"] = None
                 comment["created_at"] = None
 
+            comments_service.check_comment(
+                comment.get("person_id"),
+                task_id or comment["task_id"],
+                comment["task_status_id"],
+                comment.get("created_at"),
+            )
+
+        new_comments = []
+        for i, comment in enumerate(args["comments"]):
             new_comment = comments_service.create_comment(
                 comment.get("person_id", None),
                 task_id or comment["task_id"],

@@ -91,6 +91,21 @@ def is_inline_safe_mimetype(mimetype):
     return mimetype.split(";")[0].strip().lower() in INLINE_SAFE_MIMETYPES
 
 
+def check_comment(person_id, task_id, task_status_id, created_at=""):
+    """
+    Make the checks of create_comment, without a write. Thus a batch can
+    check all its comments before it posts the first one. If the person, the
+    task or the status does not exist, raise the not found exception of it.
+    If the comment adds a retake above the cap, raise WrongParameterException.
+    """
+    _get_comment_author(person_id)
+    _check_retake_capping(
+        task_types_service.get_task_status(task_status_id),
+        tasks_service.get_task(task_id, relations=True),
+        created_at,
+    )
+
+
 def create_comment(
     person_id,
     task_id,

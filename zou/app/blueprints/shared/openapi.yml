@@ -58,8 +58,8 @@ SharedPlaylistAnnotationsResource_put:
           schema:
             type: object
     400:
-      description: A required body field is missing, or an annotation entry
-        has no time or has a bad shape
+      description: A required body field is missing, an annotation entry
+        has no time or has a bad shape, or an addition has no drawing
     403:
       description: Annotations are disabled for this link, the guest is not a
         guest of this link, or the preview is not in the shared playlist

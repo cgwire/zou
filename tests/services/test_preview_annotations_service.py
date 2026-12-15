@@ -28,9 +28,9 @@ class PreviewFileAnnotationsTestCase(PreviewFileTestCase):
     def setUp(self):
         super().setUp()
         self.preview_file_id = str(self.generate_fixture_preview_file().id)
-        self.at_zero = [self.annotation("0", "obj1")]
-        self.at_two = [self.annotation("2", "obj2")]
-        self.also_at_zero = [self.annotation("0", "obj3")]
+        self.at_zero = [self.annotation(0, "obj1")]
+        self.at_two = [self.annotation(2, "obj2")]
+        self.also_at_zero = [self.annotation(0, "obj3")]
 
     def annotation(self, time, object_id, path=None):
         return {
@@ -69,10 +69,10 @@ class PreviewFileAnnotationsTestCase(PreviewFileTestCase):
                 **changes,
             )
 
-        guest_annotates(additions=[self.annotation("0", "mine")])
+        guest_annotates(additions=[self.annotation(0, "mine")])
         guest_annotates(
-            updates=[self.annotation("0", "obj1", path=["Q", 5, 5])],
-            deletions=[{"time": "0", "objects": ["obj1", "mine"]}],
+            updates=[self.annotation(0, "obj1", path=["Q", 5, 5])],
+            deletions=[{"time": 0, "objects": ["obj1", "mine"]}],
         )
 
         (annotation,) = files_service.get_preview_file(self.preview_file_id)[
@@ -96,7 +96,7 @@ class PreviewFileAnnotationsTestCase(PreviewFileTestCase):
     def test_an_addition_at_the_same_time_joins_the_objects(self):
         merged = [
             {
-                "time": "0",
+                "time": 0,
                 "drawing": {
                     "objects": [
                         self.at_zero[0]["drawing"]["objects"][0],
@@ -116,24 +116,95 @@ class PreviewFileAnnotationsTestCase(PreviewFileTestCase):
 
         # Neither an unannotated time nor an unknown object drops anything.
         self.assertEqual(
-            self.annotate(deletions=[{"time": "2", "objects": ["obj1"]}]),
+            self.annotate(deletions=[{"time": 2, "objects": ["obj1"]}]),
             self.at_zero,
         )
         self.assertEqual(
-            self.annotate(deletions=[{"time": "0", "objects": ["obj4"]}]),
+            self.annotate(deletions=[{"time": 0, "objects": ["obj4"]}]),
             self.at_zero,
         )
         # A time left without a single object goes away with them.
         self.assertEqual(
-            self.annotate(deletions=[{"time": "0", "objects": ["obj1"]}]), []
+            self.annotate(deletions=[{"time": 0, "objects": ["obj1"]}]), []
         )
 
     def test_an_update_replaces_the_object_it_names(self):
-        modified = [self.annotation("0", "obj1", path=["Q", 2, 14])]
+        modified = [self.annotation(0, "obj1", path=["Q", 2, 14])]
         self.annotate(additions=self.at_zero + self.at_two)
 
         self.assertEqual(
             self.annotate(updates=modified), modified + self.at_two
+        )
+
+    def test_the_changes_of_one_frame_reach_the_same_entry(self):
+        """
+        The frame is the key: at 25 fps, 0.6, 0.616 and "0.6" are one frame.
+        """
+        (entry,) = self.annotate(
+            additions=[
+                self.annotation(0.6, "obj1"),
+                self.annotation(0.616, "obj2"),
+                self.annotation("0.6", "obj3"),
+            ]
+        )
+        self.assertEqual(entry["time"], 0.6)
+        (entry,) = self.annotate(
+            updates=[self.annotation(0.616, "obj1", path=["Q", 5, 5])],
+            deletions=[{"time": 0.59, "objects": ["obj2"]}],
+        )
+        self.assertEqual(
+            {
+                drawing_object["id"]: drawing_object["path"]
+                for drawing_object in entry["drawing"]["objects"]
+            },
+            {"obj1": ["Q", 5, 5], "obj3": ["Q", 0, 10]},
+        )
+        # The next frame is another entry.
+        self.assertEqual(
+            len(self.annotate(additions=[self.annotation(0.64, "obj4")])), 2
+        )
+
+    def test_a_change_merges_the_stored_entries_of_one_frame(self):
+        """
+        Old entries off the grid join the entry of their frame, and keep
+        their objects, even the ones with no ID or with a list as ID.
+        """
+        files_service.get_preview_file_raw(self.preview_file_id).update(
+            {
+                "annotations": [
+                    {"time": 0.6, "drawing": {"objects": [{"type": "a"}]}},
+                    {
+                        "time": 0.616,
+                        "drawing": {
+                            "objects": [
+                                {"type": "b"},
+                                {"type": "c", "id": ["x"]},
+                                {"type": "d", "id": "old"},
+                            ]
+                        },
+                    },
+                ]
+            }
+        )
+        (entry,) = self.annotate(
+            deletions=[{"time": 0.616, "objects": ["old"]}]
+        )
+        self.assertEqual(
+            [
+                drawing_object["type"]
+                for drawing_object in entry["drawing"]["objects"]
+            ],
+            ["a", "b", "c"],
+        )
+
+    def test_a_guest_reaches_its_object_by_frame(self):
+        def guest_annotates(**changes):
+            return self.annotate(only_own_objects=True, **changes)
+
+        guest_annotates(additions=[self.annotation(0.616, "mine")])
+        self.assertEqual(
+            guest_annotates(deletions=[{"time": 0.6, "objects": ["mine"]}]),
+            [],
         )
 
     def test_an_update_needs_the_lock(self):
