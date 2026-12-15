@@ -36,7 +36,7 @@ tests/
 ├── stores/              # Redis and file store tests
 ├── cli/                 # CLI command tests
 ├── remote/              # Nomad runner tests
-├── misc/                # Static guards (service calls, imports, permission symmetry)
+├── misc/                # Cross-cutting checks (service calls, imports, OpenAPI, test harness)
 └── fixtures/            # CSV, EDL, Shotgun, picture and video fixtures
 ```
 
