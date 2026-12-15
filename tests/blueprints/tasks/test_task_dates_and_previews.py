@@ -156,6 +156,84 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
         self.log_in_cg_artist()
         self.get("/data/persons/task-dates", 403)
 
+    def assert_project_role_opens_the_schedule(self, role):
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"], role=role
+        )
+        self.log_in_cg_artist()
+        result = self.get("/data/persons/task-dates")
+        entries = {entry["person_id"]: entry for entry in result}
+        self.assertIsNotNone(entries[str(self.person.id)]["min_date"])
+        self.assertEqual(entries[str(self.person.id)]["busy_periods"], [])
+
+    def test_get_persons_task_dates_as_an_artist_supervisor_of_a_project(self):
+        # Kitsu offers the team schedule to an artist who supervises a
+        # production.
+        self.assert_project_role_opens_the_schedule("supervisor")
+
+    def test_get_persons_task_dates_as_an_artist_manager_of_a_project(self):
+        self.assert_project_role_opens_the_schedule("manager")
+
+    def test_get_persons_task_dates_artist_supervisor_sees_all_team_projects(
+        self,
+    ):
+        # Like a supervisor, the artist sees the open projects of their teams
+        # in detail, also the ones where they are an artist only.
+        self.generate_fixture_user_cg_artist()
+        self.generate_fixture_project_standard()
+        projects_service.add_team_member(
+            str(self.project_standard.id),
+            self.user_cg_artist["id"],
+            role="supervisor",
+        )
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+        result = self.get("/data/persons/task-dates")
+        entries = {entry["person_id"]: entry for entry in result}
+        self.assertIsNotNone(entries[str(self.person.id)]["min_date"])
+        self.assertEqual(entries[str(self.person.id)]["busy_periods"], [])
+
+    def test_get_persons_task_dates_refused_to_artists_of_a_team(self):
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+        self.get("/data/persons/task-dates", 403)
+
+    def test_get_persons_task_dates_refused_to_a_closed_project_supervisor(
+        self,
+    ):
+        # The schedule shows the open projects only.
+        self.generate_fixture_user_cg_artist()
+        self.generate_fixture_project_closed()
+        projects_service.add_team_member(
+            str(self.project_closed.id),
+            self.user_cg_artist["id"],
+            role="supervisor",
+        )
+        self.log_in_cg_artist()
+        self.get("/data/persons/task-dates", 403)
+
+    def test_get_persons_task_dates_refused_to_supervising_clients_vendors(
+        self,
+    ):
+        self.generate_fixture_user_client()
+        self.generate_fixture_user_vendor()
+        for name, user, log_in in (
+            ("client", self.user_client, self.log_in_client),
+            ("vendor", self.user_vendor, self.log_in_vendor),
+        ):
+            with self.subTest(role=name):
+                projects_service.add_team_member(
+                    self.project_id, user["id"], role="supervisor"
+                )
+                log_in()
+                self.get("/data/persons/task-dates", 403)
+
     def test_get_persons_task_dates_admin_project_id(self):
         # Admin can scope the studio-wide view to a single project.
         result = self.get(
