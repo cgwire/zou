@@ -23,6 +23,7 @@ from zou.app.services import (
     notifications_service,
     permissions_service,
     persons_service,
+    projects_service,
     task_types_service,
     tasks_service,
     user_service,
@@ -229,6 +230,10 @@ class TaskResource(BaseModelResource, ArgsMixin):
         permissions_service.check_manager_project_access(task["project_id"])
 
     def pre_update(self, instance_dict, data):
+        if data.get("task_status_id"):
+            projects_service.check_task_status_allowed_for_task_type(
+                instance_dict, data["task_status_id"]
+            )
         if "assignees" in data:
             tasks_service.check_no_preview_assignee(data["assignees"])
             self._previous_assignees = {

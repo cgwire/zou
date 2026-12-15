@@ -179,6 +179,34 @@ class ProjectAssetTypeTaskTypeLink(db.Model):
     )
 
 
+class ProjectTaskTypeTaskStatusLink(db.Model):
+    """
+    The task statuses available for a task type, specific to a project. If no
+    rows exist for the pair of a project and a task type, all the task
+    statuses of the project are available.
+    """
+
+    __tablename__ = "project_task_type_task_status_link"
+    project_id = db.Column(
+        UUIDType(binary=False),
+        db.ForeignKey("project.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    task_type_id = db.Column(
+        UUIDType(binary=False),
+        db.ForeignKey("task_type.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    task_status_id = db.Column(
+        UUIDType(binary=False),
+        db.ForeignKey("task_status.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+
+
 class ProjectStatusAutomationLink(db.Model):
     __tablename__ = "project_status_automation_link"
     project_id = db.Column(

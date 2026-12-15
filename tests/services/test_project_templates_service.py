@@ -12,12 +12,14 @@ from zou.app.models.project import (
     ProjectStatusAutomationLink,
     ProjectTaskStatusLink,
     ProjectTaskTypeLink,
+    ProjectTaskTypeTaskStatusLink,
 )
 from zou.app.models.project_template import (
     ProjectTemplate,
     ProjectTemplateAssetTypeLink,
     ProjectTemplateTaskStatusLink,
     ProjectTemplateTaskTypeLink,
+    ProjectTemplateTaskTypeTaskStatusLink,
 )
 from zou.app.services import (
     metadata_descriptors_service,
@@ -1120,3 +1122,102 @@ class ProjectTemplateServiceTestCase(ApiDBTestCase):
             MetadataDescriptor.query.filter_by(project_id=target.id).count(),
             0,
         )
+
+    # ----- Task statuses of the task types ----------------------------------
+
+    def _template_with_task_status_subset(self):
+        template = project_templates_service.create_project_template(
+            name="Subset"
+        )
+        task_type_id = str(self.task_type.id)
+        task_status_id = str(self.task_status.id)
+        project_templates_service.add_task_type_to_template(
+            template["id"], task_type_id
+        )
+        project_templates_service.add_task_status_to_template(
+            template["id"], task_status_id
+        )
+        project_templates_service.set_template_task_type_task_statuses(
+            template["id"], task_type_id, [task_status_id]
+        )
+        return template
+
+    def test_set_template_task_type_task_statuses(self):
+        template = self._template_with_task_status_subset()
+        task_types = project_templates_service.get_template_task_types(
+            template["id"]
+        )
+        self.assertEqual(
+            task_types[0]["task_status_ids"], [str(self.task_status.id)]
+        )
+        self.assertRaises(
+            WrongParameterException,
+            project_templates_service.set_template_task_type_task_statuses,
+            template["id"],
+            str(self.task_type.id),
+            [str(fields.gen_uuid())],
+        )
+        project_templates_service.remove_task_status_from_template(
+            template["id"], str(self.task_status.id)
+        )
+        self.assertEqual(
+            ProjectTemplateTaskTypeTaskStatusLink.query.count(), 0
+        )
+
+    def test_apply_template_adds_task_statuses_of_task_types(self):
+        template = self._template_with_task_status_subset()
+        project_templates_service.apply_template_to_project(
+            str(self.project.id), template["id"]
+        )
+        self.assertEqual(
+            projects_service.get_task_type_task_statuses(
+                str(self.project.id), str(self.task_type.id)
+            ),
+            [str(self.task_status.id)],
+        )
+
+    def test_apply_template_keeps_task_statuses_set_by_the_project(self):
+        template = self._template_with_task_status_subset()
+        self.generate_fixture_task_status_wip()
+        project_id = str(self.project.id)
+        projects_service.add_task_type_setting(
+            project_id, str(self.task_type.id)
+        )
+        projects_service.add_task_status_setting(
+            project_id, str(self.task_status_wip.id)
+        )
+        projects_service.set_task_type_task_statuses(
+            project_id, str(self.task_type.id), [str(self.task_status_wip.id)]
+        )
+        project_templates_service.apply_template_to_project(
+            project_id, template["id"]
+        )
+        self.assertEqual(
+            projects_service.get_task_type_task_statuses(
+                project_id, str(self.task_type.id)
+            ),
+            [str(self.task_status_wip.id)],
+        )
+
+    def test_create_template_from_project_copies_task_statuses(self):
+        project_id = str(self.project.id)
+        projects_service.add_task_type_setting(
+            project_id, str(self.task_type.id)
+        )
+        projects_service.add_task_status_setting(
+            project_id, str(self.task_status.id)
+        )
+        projects_service.set_task_type_task_statuses(
+            project_id, str(self.task_type.id), [str(self.task_status.id)]
+        )
+        template = project_templates_service.create_template_from_project(
+            project_id, "From project"
+        )
+        links = ProjectTemplateTaskTypeTaskStatusLink.query.filter_by(
+            project_template_id=template["id"]
+        ).all()
+        self.assertEqual(
+            [str(link.task_status_id) for link in links],
+            [str(self.task_status.id)],
+        )
+        self.assertEqual(ProjectTaskTypeTaskStatusLink.query.count(), 1)

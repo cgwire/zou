@@ -127,6 +127,11 @@ def create_comment(
     task_status = task_types_service.get_task_status(task_status_id)
     task_type = task_types_service.get_task_type(task["task_type_id"])
     _check_retake_capping(task_status, task, created_at)
+    # The manager sets up the automations, so they can use any status.
+    if _automation_depth == 0:
+        projects_service.check_task_status_allowed_for_task_type(
+            task, task_status_id
+        )
 
     comment = new_comment(
         task_id=task_id,
@@ -894,6 +899,9 @@ def move_comment_to_task(comment_id, target_task_id):
         raise WrongParameterException(
             "A comment attached to a preview revision cannot be moved."
         )
+    projects_service.check_task_status_allowed_for_task_type(
+        target_task, comment.task_status_id
+    )
 
     Notification.delete_all_by(comment_id=comment.id)
     news_service.delete_news_for_comment(comment.id)

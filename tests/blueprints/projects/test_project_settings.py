@@ -4,6 +4,7 @@ from zou.app.models.milestone import Milestone
 from zou.app.models.project import ProjectTaskTypeLink
 from zou.app.models.task_type import TaskType
 from zou.app.services import (
+    comments_service,
     projects_service,
     tasks_service,
     time_spents_service,
@@ -83,6 +84,7 @@ class ProjectSettingsRoutesTestCase(ApiDBTestCase):
                 "hd_bitrate_compression": 20,
                 "ld_bitrate_compression": 4,
                 "is_client_visible": True,
+                "task_status_ids": [],
             },
         )
         self.assertEqual(project["task_types_priority"][task_type_id], 3)
@@ -1138,3 +1140,207 @@ class ProjectAssetTypeWorkflowTestCase(ApiDBTestCase):
         self.generate_fixture_user_cg_artist()
         self.log_in_cg_artist()
         self.put(self.route, {"task_type_ids": [self.shaders_id]}, 403)
+
+
+class ProjectTaskTypeTaskStatusesTestCase(ApiDBTestCase):
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_project_status()
+        self.generate_fixture_project()
+        self.generate_fixture_asset_type()
+        self.generate_fixture_asset()
+        self.generate_fixture_department()
+        self.generate_fixture_task_type()
+        self.generate_fixture_task_status()
+        self.generate_fixture_task_status_wip()
+        self.generate_fixture_task_status_done()
+        self.generate_fixture_task()
+        self.project_id = str(self.project.id)
+        self.task_type_id = str(self.task_type.id)
+        self.open_id = str(self.task_status.id)
+        self.wip_id = str(self.task_status_wip.id)
+        self.done_id = str(self.task_status_done.id)
+        projects_service.add_task_type_setting(
+            self.project_id, self.task_type_id
+        )
+        for task_status_id in [self.open_id, self.wip_id, self.done_id]:
+            projects_service.add_task_status_setting(
+                self.project_id, task_status_id
+            )
+        self.route = (
+            f"/data/projects/{self.project_id}/settings/task-types"
+            f"/{self.task_type_id}/task-statuses"
+        )
+
+    def task_status_ids(self):
+        projects = self.get("data/projects/open")
+        project = next(p for p in projects if p["id"] == self.project_id)
+        return project["task_type_links"][self.task_type_id]["task_status_ids"]
+
+    def comment(self, task_status_id, code=201):
+        return self.post(
+            f"/actions/tasks/{self.task.id}/comment",
+            {"task_status_id": task_status_id, "comment": "note"},
+            code,
+        )
+
+    def test_set_and_reset_task_statuses(self):
+        self.assertEqual(self.task_status_ids(), [])
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        self.assertEqual(self.task_status_ids(), [self.wip_id])
+        self.put(self.route, {"task_status_ids": []})
+        self.assertEqual(self.task_status_ids(), [])
+
+    def test_set_task_statuses_refuses_invalid_ids(self):
+        self.put(self.route, {"task_status_ids": ["not-a-status"]}, 400)
+        self.put(self.route, {}, 400)
+        projects_service.remove_task_type_setting(
+            self.project_id, self.task_type_id
+        )
+        self.put(self.route, {"task_status_ids": [self.wip_id]}, 400)
+
+    def test_set_task_statuses_without_project_task_statuses(self):
+        for task_status_id in [self.open_id, self.wip_id, self.done_id]:
+            projects_service.remove_task_status_setting(
+                self.project_id, task_status_id
+            )
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        self.assertEqual(self.task_status_ids(), [self.wip_id])
+
+    def test_set_task_statuses_requires_manager(self):
+        self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        self.put(self.route, {"task_status_ids": [self.wip_id]}, 403)
+
+    def test_comment_follows_the_task_statuses_of_the_task_type(self):
+        self.comment(self.done_id)
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        # The task keeps its current status even if it is not available.
+        self.comment(self.done_id)
+        self.comment(self.open_id, 400)
+        self.comment(self.wip_id)
+        self.assertEqual(
+            str(tasks_service.get_task_raw(self.task.id).task_status_id),
+            self.wip_id,
+        )
+
+    def test_comment_many_refuses_the_whole_batch(self):
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        self.post(
+            f"/actions/projects/{self.project_id}/tasks/comment-many",
+            [
+                {
+                    "object_id": str(self.task.id),
+                    "task_status_id": self.wip_id,
+                    "comment": "ok",
+                },
+                {
+                    "object_id": str(self.task.id),
+                    "task_status_id": self.done_id,
+                    "comment": "refused",
+                },
+            ],
+            400,
+        )
+        self.assertEqual(self.get(f"data/tasks/{self.task.id}/comments"), [])
+
+    def test_task_update_follows_the_task_statuses_of_the_task_type(self):
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        self.put(
+            f"data/tasks/{self.task.id}", {"task_status_id": self.done_id}, 400
+        )
+        self.put(f"data/tasks/{self.task.id}", {"task_status_id": self.wip_id})
+
+    def test_removing_a_task_status_removes_it_from_the_task_types(self):
+        self.put(self.route, {"task_status_ids": [self.wip_id, self.done_id]})
+        self.delete(
+            f"/data/projects/{self.project_id}/settings/task-status"
+            f"/{self.done_id}"
+        )
+        self.assertEqual(self.task_status_ids(), [self.wip_id])
+
+    def test_removing_a_task_type_removes_its_task_statuses(self):
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        self.delete(
+            f"/data/projects/{self.project_id}/settings/task-types"
+            f"/{self.task_type_id}"
+        )
+        projects_service.add_task_type_setting(
+            self.project_id, self.task_type_id
+        )
+        self.assertEqual(self.task_status_ids(), [])
+
+    def test_comment_edit_follows_the_task_statuses_of_the_task_type(self):
+        # The check applies to admins too, and lets a comment keep its own
+        # status when only its text changes.
+        old_comment = self.comment(self.done_id)
+        last_comment = self.comment(self.wip_id)
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        self.put(
+            f"data/comments/{last_comment['id']}",
+            {"task_status_id": self.done_id},
+            400,
+        )
+        self.put(
+            f"data/comments/{old_comment['id']}",
+            {"task_status_id": self.done_id, "text": "new text"},
+        )
+        self.put(
+            f"data/comments/{old_comment['id']}",
+            {"task_status_id": self.open_id},
+            400,
+        )
+        self.assertEqual(
+            str(tasks_service.get_task_raw(self.task.id).task_status_id),
+            self.wip_id,
+        )
+
+    def test_comment_move_follows_the_task_statuses_of_the_task_type(self):
+        modeling_id = str(self.task_type_modeling.id)
+        projects_service.add_task_type_setting(self.project_id, modeling_id)
+        task = self.task
+        target = self.generate_fixture_task(
+            name="Modeling", task_type_id=modeling_id
+        )
+        comment = self.post(
+            f"/actions/tasks/{task.id}/comment",
+            {"task_status_id": self.done_id, "comment": "note"},
+        )
+        self.put(
+            self.route.replace(self.task_type_id, modeling_id),
+            {"task_status_ids": [self.wip_id]},
+        )
+        move = f"/actions/tasks/{task.id}/comments/{comment['id']}/move"
+        self.post(move, {"target_task_id": str(target.id)}, 400)
+        self.put(
+            self.route.replace(self.task_type_id, modeling_id),
+            {"task_status_ids": []},
+        )
+        self.post(move, {"target_task_id": str(target.id)}, 200)
+
+    def test_automations_can_use_any_task_status(self):
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        comment = comments_service.create_comment(
+            None,
+            str(self.task.id),
+            self.done_id,
+            "automation",
+            _automation_depth=1,
+        )
+        self.assertEqual(comment["task_status_id"], self.done_id)
+
+    def test_listing_task_statuses_drops_the_unlisted_ones(self):
+        # A project with no task status uses the studio ones. Once it lists
+        # its own, the task types keep only those.
+        for task_status_id in [self.open_id, self.wip_id, self.done_id]:
+            projects_service.remove_task_status_setting(
+                self.project_id, task_status_id
+            )
+        self.put(self.route, {"task_status_ids": [self.wip_id, self.done_id]})
+        projects_service.add_task_status_setting(self.project_id, self.wip_id)
+        self.assertEqual(self.task_status_ids(), [self.wip_id])
+        self.put(
+            f"data/projects/{self.project_id}",
+            {"task_statuses": [self.open_id]},
+        )
+        self.assertEqual(self.task_status_ids(), [])

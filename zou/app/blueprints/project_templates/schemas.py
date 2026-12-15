@@ -55,6 +55,15 @@ class AssetTypeWorkflowSchema(BaseSchema):
     task_type_ids: List[str]
 
 
+class TaskTypeTaskStatusesSchema(BaseSchema):
+    """
+    Body to set the task statuses available for a task type on a template. An
+    empty list makes all the task statuses of the template available.
+    """
+
+    task_status_ids: List[str]
+
+
 class AddAssetTypeSchema(BaseSchema):
     """
     Body to attach an asset type to a project template.

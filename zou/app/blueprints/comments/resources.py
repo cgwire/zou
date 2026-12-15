@@ -21,6 +21,7 @@ from zou.app.services import (
     comments_service,
     permissions_service,
     persons_service,
+    projects_service,
     task_types_service,
     tasks_service,
 )
@@ -266,6 +267,9 @@ class CommentManyTasksResource(MethodView):
             permissions_service.check_task_action_access(task["id"])
             permissions_service.check_task_status_access(
                 comment["task_status_id"], project_id
+            )
+            projects_service.check_task_status_allowed_for_task_type(
+                task, comment["task_status_id"]
             )
         result = []
         for comment in comments:

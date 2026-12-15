@@ -348,13 +348,14 @@ def update_guest_comment(comment_id, guest_id, data, token):
             new_status = task_types_service.get_task_status(new_status_id)
         except Exception:
             raise GuestCommentForbidden
-        project_id = tasks_service.get_task(instance["object_id"])[
-            "project_id"
-        ]
+        task = tasks_service.get_task(instance["object_id"])
         if not projects_service.is_task_status_client_allowed(
-            project_id, new_status
+            task["project_id"], new_status
         ):
             raise GuestCommentForbidden
+        projects_service.check_task_status_allowed_for_task_type(
+            task, new_status_id
+        )
     previous_status_id = instance.get("task_status_id")
     # Use the value, as the comment route does: the guest panel of Kitsu
     # sends the text again with each tick of the checklist.
@@ -949,6 +950,9 @@ def get_share_link_context(share_link):
     client_allowed_overrides = projects_service.get_client_allowed_overrides(
         project_id
     )
+    task_statuses_by_task_type = (
+        projects_service.get_task_statuses_by_task_type(project_id)
+    )
 
     return {
         "share_link": {
@@ -973,6 +977,9 @@ def get_share_link_context(share_link):
                 "name": tt["name"],
                 "color": tt["color"],
                 "for_entity": tt.get("for_entity"),
+                "task_status_ids": task_statuses_by_task_type.get(
+                    tt["id"], []
+                ),
             }
             for tt in task_types
         ],

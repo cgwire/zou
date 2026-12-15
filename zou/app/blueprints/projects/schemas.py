@@ -48,6 +48,15 @@ class ProjectAssetTypeWorkflowSchema(BaseSchema):
     task_type_ids: List[str]
 
 
+class ProjectTaskTypeTaskStatusesSchema(BaseSchema):
+    """
+    Body to set the task statuses available for a task type on a project. An
+    empty list makes all the task statuses of the project available.
+    """
+
+    task_status_ids: List[str]
+
+
 class ProjectTaskTypeSoftwareSchema(BaseSchema):
     """
     Body to link a software to a task type of a project.

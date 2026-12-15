@@ -613,3 +613,50 @@ class ProjectTemplateWorkflowsTestCase(ApiDBTestCase):
             self.project_workflows(self.project_id),
             {self.asset_type_id: [self.modeling_id]},
         )
+
+
+class ProjectTemplateTaskTypeTaskStatusesTestCase(ApiDBTestCase):
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_department()
+        self.generate_fixture_task_type()
+        self.generate_fixture_task_status()
+        self.generate_fixture_task_status_wip()
+        self.task_type_id = str(self.task_type.id)
+        self.wip_id = str(self.task_status_wip.id)
+        template = self.post("/data/project-templates", {"name": "Statuses"})
+        self.path = f"/data/project-templates/{template['id']}"
+        self.post(
+            f"{self.path}/task-types", {"task_type_id": self.task_type_id}
+        )
+        self.post(
+            f"{self.path}/task-statuses", {"task_status_id": self.wip_id}
+        )
+        self.route = (
+            f"{self.path}/task-types/{self.task_type_id}/task-statuses"
+        )
+
+    def template_task_status_ids(self):
+        task_types = self.get(f"{self.path}/task-types")
+        return task_types[0]["task_status_ids"]
+
+    def test_set_and_reset_task_statuses(self):
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        self.assertEqual(self.template_task_status_ids(), [self.wip_id])
+        self.put(self.route, {"task_status_ids": []})
+        self.assertEqual(self.template_task_status_ids(), [])
+
+    def test_set_task_statuses_refuses_invalid_ids(self):
+        self.put(
+            self.route, {"task_status_ids": [str(self.task_status.id)]}, 400
+        )
+        self.put(self.route, {}, 400)
+        unknown_template = self.route.replace(
+            self.path, f"/data/project-templates/{self.task_type_id}"
+        )
+        self.put(unknown_template, {"task_status_ids": []}, 404)
+
+    def test_set_task_statuses_requires_admin(self):
+        self.generate_fixture_user_manager()
+        self.log_in_manager()
+        self.put(self.route, {"task_status_ids": [self.wip_id]}, 403)

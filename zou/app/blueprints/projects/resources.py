@@ -22,6 +22,7 @@ from zou.app.blueprints.projects.schemas import (
     ProjectTaskStatusSchema,
     ProjectTaskTypeSchema,
     ProjectTaskTypeSoftwareSchema,
+    ProjectTaskTypeTaskStatusesSchema,
     ProjectTeamRoleSchema,
     ProjectTeamSchema,
     ScheduleVersionCopySchema,
@@ -328,6 +329,23 @@ class ProductionTaskTypeRemoveResource(MethodView):
         permissions_service.check_manager_project_access(project_id)
         projects_service.remove_task_type_setting(project_id, task_type_id)
         return "", 204
+
+
+class ProductionTaskTypeTaskStatusesResource(MethodView):
+
+    @jwt_required()
+    @swag_from(SPECS["ProductionTaskTypeTaskStatusesResource_put"])
+    def put(self, project_id, task_type_id):
+        """
+        Set the task statuses available for a task type of a production
+        """
+        body = validation.validate_request_body(
+            ProjectTaskTypeTaskStatusesSchema
+        )
+        permissions_service.check_manager_project_access(project_id)
+        return projects_service.set_task_type_task_statuses(
+            project_id, task_type_id, body.task_status_ids
+        )
 
 
 class ProductionTaskTypeSoftwaresResource(MethodView):

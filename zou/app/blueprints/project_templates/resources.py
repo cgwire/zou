@@ -14,6 +14,7 @@ from zou.app.blueprints.project_templates.schemas import (
     ReorderTaskTypesSchema,
     SetDefaultBackgroundSchema,
     SetMetadataDescriptorsSchema,
+    TaskTypeTaskStatusesSchema,
 )
 from zou.app.exceptions import (
     ProjectNotFoundException,
@@ -84,6 +85,27 @@ class ProjectTemplateTaskTypeResource(MethodView):
         except ProjectTemplateNotFoundException:
             return {"message": "Project template not found"}, 404
         return "", 204
+
+
+class ProjectTemplateTaskTypeTaskStatusesResource(MethodView):
+    @jwt_required()
+    @swag_from(SPECS["ProjectTemplateTaskTypeTaskStatusesResource_put"])
+    def put(self, project_template_id, task_type_id):
+        """
+        Set the task statuses available for a task type of a project template.
+        """
+        permissions.check_admin_permissions()
+        data = validation.validate_request_body(TaskTypeTaskStatusesSchema)
+        try:
+            return (
+                project_templates_service.set_template_task_type_task_statuses(
+                    project_template_id, task_type_id, data.task_status_ids
+                )
+            )
+        except ProjectTemplateNotFoundException:
+            return {"message": "Project template not found"}, 404
+        except WrongParameterException as exception:
+            return {"message": str(exception)}, 400
 
 
 class ProjectTemplateTaskStatusesResource(MethodView):
