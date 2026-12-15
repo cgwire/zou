@@ -264,7 +264,7 @@ class PlaylistDownloadResource(MethodView):
         )
 
 
-class BuildPlaylistMovieResource(MethodView, ArgsMixin):
+class BuildPlaylistMovieResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["BuildPlaylistMovieResource_get"])
@@ -282,7 +282,6 @@ class BuildPlaylistMovieResource(MethodView, ArgsMixin):
             project
         )
         fps = preview_files_service.get_preview_file_fps(project)
-        full = self.get_bool_parameter("full")
         params = EncodingParameters(width=width, height=height, fps=fps)
 
         shots = [
@@ -315,7 +314,7 @@ class BuildPlaylistMovieResource(MethodView, ArgsMixin):
                         shots,
                         params,
                         current_user["id"],
-                        full,
+                        False,
                         remote,
                     ),
                     job_timeout=int(config.JOB_QUEUE_TIMEOUT),
@@ -337,7 +336,7 @@ class BuildPlaylistMovieResource(MethodView, ArgsMixin):
             return job
         else:
             job = playlist_builds_service.build_playlist_movie_file(
-                playlist, job, shots, params, full, remote=False
+                playlist, job, shots, params, remote=False
             )
             return job
 

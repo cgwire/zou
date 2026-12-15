@@ -601,14 +601,12 @@ def has_soundtrack(file_path):
     return len(audio["streams"]) > 0
 
 
-def build_playlist_movie(
-    concat, tmp_file_paths, movie_file_path, width, height, fps
-):
+def build_playlist_movie(tmp_file_paths, movie_file_path, width, height, fps):
     """
     Build a single movie file from a playlist. If a movie has no
-    soundtrack, first add a silent one in place. Then concat joins the
-    movies. The function does not use fps: the movies keep their own frame
-    rate. Returns a dict with a success flag and a message.
+    soundtrack, first add a silent one in place. Then concatenate the
+    movies. The function does not use fps: the output has the frame rate
+    of the first movie. Returns a dict with a success flag and a message.
     """
     in_files = []
     result = {"message": "", "success": False}
@@ -627,7 +625,9 @@ def build_playlist_movie(
                     return result
             in_files.append(tmp_file_path)
 
-        concat_result = concat(in_files, movie_file_path, width, height)
+        concat_result = concat_demuxer(
+            in_files, movie_file_path, width, height
+        )
         if concat_result.get("message"):
             result["message"] += concat_result.get("message")
         result["success"] = concat_result.get("success", True)
@@ -727,27 +727,6 @@ def _align_streams(input_path, time_bases):
         video_track_timescale=Fraction(time_bases["video"]).denominator,
     )
     return run_ffmpeg(stream), aligned_path
-
-
-def concat_filter(in_files, output_path, width, height):
-    """
-    Concatenate media files that have different codecs or different codec
-    properties. Scales each video to width x height, and does not keep its
-    ratio. Returns the run_ffmpeg dict.
-    """
-    streams = []
-    for input_path in in_files:
-        in_file = ffmpeg.input(input_path)
-        streams.append(
-            in_file["v"].filter("setsar", "1/1").filter("scale", width, height)
-        )
-        streams.append(in_file["a"])
-
-    joined = ffmpeg.concat(*streams, v=1, a=1).node
-    video = joined[0]
-    audio = joined[1]
-    stream = ffmpeg.output(audio, video, output_path)
-    return run_ffmpeg(stream)
 
 
 def run_ffmpeg(stream, *args):

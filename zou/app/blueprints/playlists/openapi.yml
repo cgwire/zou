@@ -106,7 +106,8 @@ BuildPlaylistMovieResource_get:
       required: false
       schema:
         type: boolean
-      description: Build the movie in full quality
+      deprecated: true
+      description: Ignored. All builds encode the movie again.
       example: true
   responses:
     200:

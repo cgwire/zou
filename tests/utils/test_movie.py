@@ -468,9 +468,7 @@ class MovieTestCase(unittest.TestCase):
             videos.append((video, None))
 
         out = str(Path(self.tmpdir) / "out-tmcd.mp4")
-        result = movie.build_playlist_movie(
-            movie.concat_demuxer, videos, out, 320, 240, fps=25
-        )
+        result = movie.build_playlist_movie(videos, out, 320, 240, fps=25)
         self.assertTrue(result.get("success"))
         self.assertFalse(result.get("message"))
         self.assertEqual(movie.get_movie_size(out), (320, 240))
@@ -504,9 +502,7 @@ class MovieTestCase(unittest.TestCase):
             videos.append((video, None))
 
         out = str(Path(self.tmpdir) / "out-audio-first.mp4")
-        result = movie.build_playlist_movie(
-            movie.concat_demuxer, videos, out, 320, 240, fps=25
-        )
+        result = movie.build_playlist_movie(videos, out, 320, 240, fps=25)
         self.assertTrue(result.get("success"))
         self.assertFalse(result.get("message"))
         self.assertEqual(movie.get_movie_size(out), (320, 240))
@@ -545,9 +541,7 @@ class MovieTestCase(unittest.TestCase):
             videos.append((normalized, None))
 
         out = str(Path(self.tmpdir) / "out-frame_count.mp4")
-        result = movie.build_playlist_movie(
-            movie.concat_demuxer, videos, out, 320, 240, fps=24
-        )
+        result = movie.build_playlist_movie(videos, out, 320, 240, fps=24)
         self.assertTrue(result.get("success"))
         self.assertFalse(result.get("message"))
         probe = ffmpeg.probe(out, select_streams="v", count_frames=None)
@@ -620,12 +614,7 @@ class MovieTestCase(unittest.TestCase):
                     )
                     out = str(Path(self.tmpdir) / "out-mixed.mp4")
                     result = movie.build_playlist_movie(
-                        movie.concat_demuxer,
-                        [(path, None) for path in paths],
-                        out,
-                        320,
-                        240,
-                        fps=25,
+                        [(path, None) for path in paths], out, 320, 240, fps=25
                     )
                     self.assertTrue(result["success"])
                     self.assertFalse(result["message"])
@@ -644,7 +633,6 @@ class MovieTestCase(unittest.TestCase):
         ).output(silent, pix_fmt="yuv420p").run(quiet=True)
 
         result = movie.build_playlist_movie(
-            movie.concat_demuxer,
             [(silent, None), (self.make_shot("a.mp4"), None)],
             out,
             320,
@@ -662,55 +650,6 @@ class MovieTestCase(unittest.TestCase):
         result = movie.concat_demuxer([source], out, 321, 241)
         self.assertFalse(result["success"])
         self.assertTrue(result["message"])
-
-    def test_concat_filter_reports_a_failed_ffmpeg_run(self):
-        # libx264 refuses an odd width.
-        out = str(Path(self.tmpdir) / "odd.mp4")
-        source = "./tests/fixtures/videos/test_preview_small.mp4"
-        result = movie.concat_filter([source], out, 321, 241)
-        self.assertFalse(result["success"])
-        self.assertTrue(result["message"])
-
-    def test_concat_filter_testing(self):
-        test_name = "test_concate_filter"
-        self.concat_testing(movie.concat_filter, test_name)
-
-    def concat_testing(self, method, test_name):
-        videos = []
-        width, height = movie.get_movie_size(self.video_only_path)
-        for i in range(0, 2):
-            filename = f"{i}-{test_name}.m4v"
-            video = str(Path(self.tmpdir) / filename)
-            shutil.copyfile(self.video_only_path, video)
-            # Encoded like the high def version of normalize_movie, which
-            # would also encode a 1280 wide low def one nothing here reads.
-            movie.add_empty_soundtrack(video)
-            normalized = str(Path(self.tmpdir) / f"{i}-{test_name}.mp4")
-            movie.normalize_encoding(
-                video,
-                "Compute high def version",
-                normalized,
-                5,
-                28,
-                width,
-                height,
-                keyframes=2,
-            )
-            # 2nd item isn't used by build_playlist_movie
-            videos.append((normalized, None))
-
-        out = f"out-{test_name}.mp4"
-        out = str(Path(self.tmpdir) / out)
-
-        result = movie.build_playlist_movie(
-            method, videos, out, width, height, fps=5
-        )
-        self.assertTrue(result.get("success"))
-        self.assertFalse(result.get("message"))
-
-        width_playlist, height_playlist = movie.get_movie_size(out)
-        self.assertEqual(width, width_playlist)
-        self.assertEqual(height, height_playlist)
 
     def test_create_tile(self):
         video_path = "./tests/fixtures/videos/test_preview_tiles.mp4"
