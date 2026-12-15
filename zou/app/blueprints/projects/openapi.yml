@@ -462,8 +462,8 @@ ProductionAssetTypesScheduleItemsResource_get:
 ProductionBudgetEntriesResource_get:
   summary: Get the entries of a budget
   description: Get the entries of a budget of a project. Each entry gives the
-    salary cost of a person or a position for a period. You must be a manager
-    of the project.
+    salary cost of a person or a position for a period. You must be an
+    administrator.
   tags:
     - Projects
   parameters:
@@ -495,14 +495,14 @@ ProductionBudgetEntriesResource_get:
     400:
       description: An identifier is not a valid UUID
     403:
-      description: You are not a manager of the project
+      description: You are not an administrator
     404:
       description: The budget does not exist in this project
 
 ProductionBudgetEntriesResource_post:
   summary: Create a budget entry
-  description: Create an entry in a budget of a project. You must be a manager
-    of the project.
+  description: Create an entry in a budget of a project. You must be an
+    administrator.
   tags:
     - Projects
   parameters:
@@ -584,14 +584,13 @@ ProductionBudgetEntriesResource_post:
     400:
       description: The body is not valid
     403:
-      description: You are not a manager of the project
+      description: You are not an administrator
     404:
       description: The budget does not exist in this project
 
 ProductionBudgetEntryResource_delete:
   summary: Delete a budget entry
-  description: Delete an entry of a budget. You must be a manager of the
-    project.
+  description: Delete an entry of a budget. You must be an administrator.
   tags:
     - Projects
   parameters:
@@ -625,14 +624,14 @@ ProductionBudgetEntryResource_delete:
     400:
       description: An identifier is not a valid UUID
     403:
-      description: You are not a manager of the project
+      description: You are not an administrator
     404:
       description: The budget does not exist in this project, or the entry
         does not exist in this budget
 
 ProductionBudgetEntryResource_get:
   summary: Get a budget entry
-  description: Get an entry of a budget. You must be a manager of the project.
+  description: Get an entry of a budget. You must be an administrator.
   tags:
     - Projects
   parameters:
@@ -670,7 +669,7 @@ ProductionBudgetEntryResource_get:
     400:
       description: An identifier is not a valid UUID
     403:
-      description: You are not a manager of the project
+      description: You are not an administrator
     404:
       description: The budget does not exist in this project, or the entry
         does not exist in this budget
@@ -678,7 +677,7 @@ ProductionBudgetEntryResource_get:
 ProductionBudgetEntryResource_put:
   summary: Update a budget entry
   description: Update the fields of an entry of a budget. Send only the fields
-    to change. You must be a manager of the project.
+    to change. You must be an administrator.
   tags:
     - Projects
   parameters:
@@ -760,15 +759,15 @@ ProductionBudgetEntryResource_put:
     400:
       description: The body is not valid
     403:
-      description: You are not a manager of the project
+      description: You are not an administrator
     404:
       description: The budget does not exist in this project, or the entry
         does not exist in this budget
 
 ProductionBudgetResource_delete:
   summary: Delete a budget
-  description: Delete a budget of a project and its entries. You must be a
-    manager of the project.
+  description: Delete a budget of a project and its entries. You must be an
+    administrator.
   tags:
     - Projects
   parameters:
@@ -794,14 +793,13 @@ ProductionBudgetResource_delete:
     400:
       description: An identifier is not a valid UUID
     403:
-      description: You are not a manager of the project
+      description: You are not an administrator
     404:
       description: The budget does not exist in this project
 
 ProductionBudgetResource_get:
   summary: Get a budget
-  description: Get a budget of a project. You must be a manager of the
-    project.
+  description: Get a budget of a project. You must be an administrator.
   tags:
     - Projects
   parameters:
@@ -831,14 +829,14 @@ ProductionBudgetResource_get:
     400:
       description: An identifier is not a valid UUID
     403:
-      description: You are not a manager of the project
+      description: You are not an administrator
     404:
       description: The budget does not exist in this project
 
 ProductionBudgetResource_put:
   summary: Update a budget
-  description: Change the name or the currency of a budget. You must be a
-    manager of the project.
+  description: Change the name or the currency of a budget. You must be an
+    administrator.
   tags:
     - Projects
   parameters:
@@ -883,14 +881,13 @@ ProductionBudgetResource_put:
     400:
       description: The body is not valid
     403:
-      description: You are not a manager of the project
+      description: You are not an administrator
     404:
       description: The budget does not exist in this project
 
 ProductionBudgetsResource_get:
   summary: Get the budgets of a project
-  description: Get the budgets of a project. You must be a manager of the
-    project.
+  description: Get the budgets of a project. You must be an administrator.
   tags:
     - Projects
   parameters:
@@ -914,12 +911,11 @@ ProductionBudgetsResource_get:
     400:
       description: An identifier is not a valid UUID
     403:
-      description: You are not a manager of the project
+      description: You are not an administrator
 
 ProductionBudgetsResource_post:
   summary: Create a budget
-  description: Create a budget in a project. You must be a manager of the
-    project.
+  description: Create a budget in a project. You must be an administrator.
   tags:
     - Projects
   parameters:
@@ -973,7 +969,7 @@ ProductionBudgetsResource_post:
     400:
       description: The body is not valid
     403:
-      description: You are not a manager of the project
+      description: You are not an administrator
 
 ProductionDayOffsResource_get:
   summary: Get the day offs of a project team

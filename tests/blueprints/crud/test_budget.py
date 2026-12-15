@@ -44,10 +44,9 @@ class BudgetTestCase(ApiDBTestCase):
 
     def test_budget_routes_are_admin_only(self):
         """
-        The generic routes are stricter than the per project ones, which a
-        manager of the project may use. build_filters accepts any column, so
-        a looser guard here would turn ?daily_salary=320 into a salary search
-        over every production.
+        Like the per project routes, the generic routes are for admins.
+        build_filters accepts any column, so a looser guard here would turn
+        ?daily_salary=320 into a salary search over every production.
         """
         budget = self.new_budget()
         self.generate_fixture_user_manager()

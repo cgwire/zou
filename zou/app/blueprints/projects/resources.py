@@ -1050,7 +1050,7 @@ class ProductionBudgetsResource(MethodView, ArgsMixin):
         """
         Get production budgets
         """
-        permissions_service.check_manager_project_access(project_id)
+        permissions.check_admin_permissions()
         self.check_id_parameter(project_id)
         return budget_service.get_budgets(project_id)
 
@@ -1061,7 +1061,7 @@ class ProductionBudgetsResource(MethodView, ArgsMixin):
         Create budget
         """
         self.check_id_parameter(project_id)
-        permissions_service.check_manager_project_access(project_id)
+        permissions.check_admin_permissions()
         body = validation.validate_request_body(BudgetSchema)
         return budget_service.create_budget(
             project_id, body.name, body.currency
@@ -1081,7 +1081,7 @@ class ProductionBudgetResource(MethodView, ArgsMixin):
         """
         self.check_id_parameter(project_id)
         self.check_id_parameter(budget_id)
-        permissions_service.check_manager_project_access(project_id)
+        permissions.check_admin_permissions()
         return budget_service.get_budget(budget_id, project_id)
 
     @jwt_required()
@@ -1092,7 +1092,7 @@ class ProductionBudgetResource(MethodView, ArgsMixin):
         """
         self.check_id_parameter(project_id)
         self.check_id_parameter(budget_id)
-        permissions_service.check_manager_project_access(project_id)
+        permissions.check_admin_permissions()
         budget_service.get_budget(budget_id, project_id)
         body = validation.validate_request_body(BudgetUpdateSchema)
         return budget_service.update_budget(
@@ -1107,7 +1107,7 @@ class ProductionBudgetResource(MethodView, ArgsMixin):
         """
         self.check_id_parameter(project_id)
         self.check_id_parameter(budget_id)
-        permissions_service.check_manager_project_access(project_id)
+        permissions.check_admin_permissions()
         budget_service.get_budget(budget_id, project_id)
         budget_service.delete_budget(budget_id)
         return "", 204
@@ -1123,7 +1123,7 @@ class ProductionBudgetEntriesResource(MethodView, ArgsMixin):
         """
         self.check_id_parameter(project_id)
         self.check_id_parameter(budget_id)
-        permissions_service.check_manager_project_access(project_id)
+        permissions.check_admin_permissions()
         budget_service.get_budget(budget_id, project_id)
         return budget_service.get_budget_entries(budget_id)
 
@@ -1135,7 +1135,7 @@ class ProductionBudgetEntriesResource(MethodView, ArgsMixin):
         """
         self.check_id_parameter(project_id)
         self.check_id_parameter(budget_id)
-        permissions_service.check_manager_project_access(project_id)
+        permissions.check_admin_permissions()
         budget_service.get_budget(budget_id, project_id)
         body = validation.validate_request_body(BudgetEntrySchema)
         return budget_service.create_budget_entry(
@@ -1158,7 +1158,7 @@ class ProductionBudgetEntryResource(MethodView, ArgsMixin):
         """
         Get budget entry
         """
-        permissions_service.check_manager_project_access(project_id)
+        permissions.check_admin_permissions()
         self.check_id_parameter(project_id)
         self.check_id_parameter(budget_id)
         self.check_id_parameter(entry_id)
@@ -1171,7 +1171,7 @@ class ProductionBudgetEntryResource(MethodView, ArgsMixin):
         """
         Update budget entry
         """
-        permissions_service.check_manager_project_access(project_id)
+        permissions.check_admin_permissions()
         self.check_id_parameter(project_id)
         self.check_id_parameter(budget_id)
         self.check_id_parameter(entry_id)
@@ -1191,7 +1191,7 @@ class ProductionBudgetEntryResource(MethodView, ArgsMixin):
         self.check_id_parameter(project_id)
         self.check_id_parameter(budget_id)
         self.check_id_parameter(entry_id)
-        permissions_service.check_manager_project_access(project_id)
+        permissions.check_admin_permissions()
         budget_service.get_budget(budget_id, project_id)
         budget_service.get_budget_entry(entry_id, budget_id)
         budget_service.delete_budget_entry(entry_id)

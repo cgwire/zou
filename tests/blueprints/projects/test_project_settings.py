@@ -918,26 +918,58 @@ class ProjectBudgetRoutesTestCase(ApiDBTestCase):
         self.log_in_manager()
         self.get(f"/data/projects/{self.project_id}/budgets/time-spents", 403)
 
-    def test_budgets_need_a_manager_of_the_production(self):
+    def test_budgets_are_for_admins(self):
+        self.generate_fixture_department()
         budget = self._create_budget()
         path = f"/data/projects/{self.project_id}/budgets"
         budget_path = f"{path}/{budget['id']}"
+        entries_path = f"{budget_path}/entries"
+        entry_data = {
+            "department_id": str(self.department.id),
+            "start_date": "2024-01-01",
+            "months_duration": 6,
+            "daily_salary": 500,
+        }
+        entry = self.post(entries_path, entry_data, 200)
+        entry_path = f"{entries_path}/{entry['id']}"
+        self.generate_fixture_user_manager()
         self.generate_fixture_user_supervisor()
         self.generate_fixture_user_cg_artist()
-        for user in (self.user_supervisor, self.user_cg_artist):
+        for user in (self.user_manager, self.user_supervisor):
             projects_service.add_team_member(self.project_id, user["id"])
+        # An artist who manages this production only.
+        projects_service.add_team_member(
+            self.project_id, self.user_cg_artist["id"], role="manager"
+        )
 
-        for log_in in (self.log_in_supervisor, self.log_in_cg_artist):
+        for log_in in (
+            self.log_in_manager,
+            self.log_in_cg_artist,
+            self.log_in_supervisor,
+        ):
             with self.subTest(user=log_in.__name__):
                 log_in()
                 self.get(path, 403)
+                self.post(path, {"name": "Other"}, 403)
                 self.get(budget_path, 403)
-                self.get(f"{budget_path}/entries", 403)
                 self.put(budget_path, {"name": "Taken"}, 403)
                 self.delete(budget_path, 403)
+                self.get(entries_path, 403)
+                self.post(entries_path, entry_data, 403)
+                self.get(entry_path, 403)
+                self.put(entry_path, {"daily_salary": 1}, 403)
+                self.delete(entry_path, 403)
+                # The answer does not tell whether an id exists.
+                self.get(f"{path}/{fields.gen_uuid()}", 403)
+                self.get(f"{entries_path}/{fields.gen_uuid()}", 403)
 
         self.log_in_admin()
+        self.assertEqual([b["id"] for b in self.get(path)], [budget["id"]])
         self.assertEqual(self.get(budget_path)["name"], "Test Budget")
+        self.assertEqual(
+            [(e["id"], e["daily_salary"]) for e in self.get(entries_path)],
+            [(entry["id"], 500)],
+        )
 
 
 class ProjectSettingsEventsTestCase(ApiDBTestCase):
