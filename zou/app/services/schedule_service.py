@@ -747,8 +747,10 @@ def get_persons_tasks_dates(
     project_id=None, project_ids=None, busy_project_ids=None
 ):
     """
-    For the schedule, return for each active person the first start date
-    of all the tasks assigned to this person, and the last due date.
+    For the schedule, return for each person the first start date of all
+    the tasks assigned to this person, and the last due date. Inactive
+    people are included: the team schedule can show them, and their tasks
+    can still need another assignee.
 
     Scoping (project_id has priority over project_ids):
     - If project_id is set, the lookup uses only that project. The function
@@ -783,7 +785,6 @@ def get_persons_tasks_dates(
         Task.query.with_entities(
             Person.id, func.min(Task.start_date), func.max(Task.due_date)
         )
-        .filter(Person.active)
         .filter(Task.project_id.in_(project_ids))
         .group_by(Person.id)
         .join(Task.assignees)
@@ -801,7 +802,6 @@ def get_persons_tasks_dates(
     if busy_project_ids:
         busy_query = (
             Task.query.with_entities(Person.id, Task.start_date, Task.due_date)
-            .filter(Person.active)
             .filter(Task.project_id.in_(busy_project_ids))
             .filter(Task.start_date != None)
             .filter(Task.due_date != None)

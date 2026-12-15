@@ -217,6 +217,67 @@ class TaskDatesAndPreviewsTestCase(ApiDBTestCase):
             {"person_id", "min_date", "max_date", "busy_periods"},
         )
 
+    def test_get_persons_task_dates_keeps_inactive_people(self):
+        # The team schedule shows inactive people on request: their tasks
+        # may still need another assignee, so their dates come back too.
+        person_id = str(self.person.id)
+        result = self.get("/data/persons/task-dates")
+        active_entry = {entry["person_id"]: entry for entry in result}[
+            person_id
+        ]
+        self.assertIsNotNone(active_entry["min_date"])
+        self.person.update({"active": False})
+
+        result = self.get("/data/persons/task-dates")
+
+        entries = {entry["person_id"]: entry for entry in result}
+        self.assertEqual(entries.get(person_id), active_entry)
+
+    def test_get_persons_task_dates_keeps_the_busy_periods_of_inactive_people(
+        self,
+    ):
+        self.generate_fixture_user_manager()
+        projects_service.add_team_member(
+            self.project_id, self.user_manager["id"]
+        )
+        self.generate_fixture_asset_standard()
+        inactive_person = Person.create(
+            first_name="Former",
+            last_name="Artist",
+            email="former.artist@example.com",
+            active=False,
+        )
+        Task.create(
+            name="Foreign task",
+            project_id=self.project_standard.id,
+            task_type_id=self.task_type.id,
+            task_status_id=self.task_status.id,
+            entity_id=self.asset_standard.id,
+            assignees=[inactive_person],
+            assigner_id=self.assigner.id,
+            start_date=fields.get_date_object("2017-02-20"),
+            due_date=fields.get_date_object("2017-02-28"),
+        )
+        self.log_in_manager()
+
+        result = self.get("/data/persons/task-dates")
+
+        entries = {entry["person_id"]: entry for entry in result}
+        self.assertEqual(
+            entries.get(str(inactive_person.id)),
+            {
+                "person_id": str(inactive_person.id),
+                "min_date": None,
+                "max_date": None,
+                "busy_periods": [
+                    {
+                        "start_date": "2017-02-20 00:00:00",
+                        "end_date": "2017-02-28 00:00:00",
+                    }
+                ],
+            },
+        )
+
     def test_get_persons_task_dates_empty_project_id(self):
         # An empty `?project_id=` filter is treated as absent, not as an
         # invalid UUID (regression: 500 for admins, 404 for managers).
