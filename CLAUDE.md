@@ -44,7 +44,7 @@ tests/
 ├── models/                  # BaseMixin tests
 ├── services/                # Service function tests
 ├── utils/                   # Utility tests
-└── misc/                    # Static contract checks (imports, OpenAPI…)
+└── misc/                    # Cross-cutting checks (imports, OpenAPI, test harness…)
 specs/                       # Detailed architecture specs (for reference)
 ```
 
