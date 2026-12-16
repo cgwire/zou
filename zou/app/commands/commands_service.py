@@ -301,6 +301,7 @@ def _ldap_update_persons(users):
     Return the number of users that Zou cannot update or create.
     """
     failures = 0
+    protected_ids = []
     persons_to_update = []
     persons_to_create = []
     for user in sorted(users, key=lambda k: k["active"]):
@@ -323,6 +324,7 @@ def _ldap_update_persons(users):
         if person is None:
             persons_to_create.append(user)
         elif person["email"] in config.PROTECTED_ACCOUNTS:
+            protected_ids.append(person["id"])
             output.info(
                 f"The user {user['desktop_login']} is skipped: it matches "
                 f"the protected account {person['email']}."
@@ -330,9 +332,10 @@ def _ldap_update_persons(users):
         else:
             persons_to_update.append((person, user))
 
+    found_ids = protected_ids + [p[0]["id"] for p in persons_to_update]
     for person in (
         Person.query.filter_by(is_generated_from_ldap=True, active=True)
-        .filter(not_(Person.id.in_([p[0]["id"] for p in persons_to_update])))
+        .filter(not_(Person.id.in_(found_ids)))
         .all()
     ):
         persons_service.update_person(
