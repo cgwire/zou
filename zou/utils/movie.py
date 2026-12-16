@@ -1,4 +1,5 @@
 import contextlib
+import json
 import logging
 import math
 import os
@@ -28,6 +29,11 @@ DEFAULT_LOWDEF_BITRATE = 6
 DEFAULT_ENCODING_PRESET = "medium"
 DEFAULT_VBV_BUFSIZE_FACTOR = 2
 
+# In seconds. A blocked ffmpeg would else hold its worker forever. The limit of
+# an encoding is the limit of a job, also when there is no job queue.
+ENCODING_TIMEOUT = int(os.getenv("JOB_QUEUE_TIMEOUT", 3600))
+PROBE_TIMEOUT = 120
+
 EncodingParameters = namedtuple(
     "EncodingParameters", ["width", "height", "fps"]
 )
@@ -43,6 +49,51 @@ def log_ffmpeg_error(e, action):
         logger.info(f"stdout:\n{e.stdout.decode(errors='replace')}\n======")
     if e.stderr:
         logger.error(f"stderr:\n{e.stderr.decode(errors='replace')}\n======")
+
+
+def wait_for_process(process, name="ffmpeg", timeout=ENCODING_TIMEOUT):
+    """
+    Wait for the end of the given process and return its stdout and stderr. If
+    the wait stops (timeout, job stopped), kill the process. On a timeout,
+    raise ffmpeg.Error.
+    """
+    try:
+        return process.communicate(timeout=timeout)
+    except BaseException as e:
+        process.kill()
+        process.wait()
+        if isinstance(e, subprocess.TimeoutExpired):
+            message = f"{name} stopped after {timeout} seconds."
+            raise ffmpeg.Error(name, None, message.encode()) from e
+        raise
+
+
+def run_stream(stream, timeout=ENCODING_TIMEOUT, **kwargs):
+    """
+    Run the given ffmpeg stream, as stream.run does, but with a timeout. The
+    run overwrites its output.
+    """
+    process = stream.run_async(overwrite_output=True, **kwargs)
+    out, error = wait_for_process(process, timeout=timeout)
+    if process.returncode != 0:
+        raise ffmpeg.Error("ffmpeg", out, error)
+
+
+def probe(movie_path, select_streams=None):
+    """
+    Return the ffprobe description of a movie, as ffmpeg.probe does, but with
+    a timeout.
+    """
+    args = ["ffprobe", "-show_format", "-show_streams", "-of", "json"]
+    if select_streams is not None:
+        args += ["-select_streams", select_streams]
+    process = subprocess.Popen(
+        args + [movie_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    out, error = wait_for_process(process, "ffprobe", PROBE_TIMEOUT)
+    if process.returncode != 0:
+        raise ffmpeg.Error("ffprobe", out, error)
+    return json.loads(out.decode("utf-8"))
 
 
 def save_file(tmp_folder, instance_id, file_to_save):
@@ -73,9 +124,13 @@ def generate_thumbnail(movie_path):
     file_target_path = os.path.join(tempfile.gettempdir(), file_target_name)
 
     try:
-        ffmpeg.input(movie_path, ss="00:00:00").output(
-            file_target_path, vframes=1, update=1
-        ).overwrite_output().run(quiet=True)
+        run_stream(
+            ffmpeg.input(movie_path, ss="00:00:00").output(
+                file_target_path, vframes=1, update=1
+            ),
+            timeout=PROBE_TIMEOUT,
+            quiet=True,
+        )
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, "an error occurred during generate_thumbnail")
         raise
@@ -110,9 +165,12 @@ def extract_frame_from_movie(movie_path, frame_number, movie_fps):
         # "filename does not contain an image sequence pattern" and does
         # not always write the frame. `update=1` makes the single PNG path
         # explicit. It also works on older ffmpeg versions.
-        ffmpeg.input(movie_path, ss=frame_time).output(
-            file_target_path, vframes=1, update=1
-        ).overwrite_output().run(quiet=False)
+        run_stream(
+            ffmpeg.input(movie_path, ss=frame_time).output(
+                file_target_path, vframes=1, update=1
+            ),
+            timeout=PROBE_TIMEOUT,
+        )
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, "extracting_frame")
         raise
@@ -151,13 +209,16 @@ def generate_tile(movie_path):
         # the probed duration is too low, the filter makes a second,
         # partial sheet. Keep only the first sheet: the muxer refuses to
         # write two frames to a plain filename.
-        ffmpeg.input(movie_path, threads=1).output(
-            file_target_path,
-            vf=f"{select}scale={width}:{height},tile=8x{rows}",
-            vframes=1,
-            update=1,
-            threads=1,
-        ).overwrite_output().run(quiet=True)
+        run_stream(
+            ffmpeg.input(movie_path, threads=1).output(
+                file_target_path,
+                vf=f"{select}scale={width}:{height},tile=8x{rows}",
+                vframes=1,
+                update=1,
+                threads=1,
+            ),
+            quiet=True,
+        )
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, "An error occurred while generating the tile.")
         raise e
@@ -170,14 +231,14 @@ def get_video_track(movie_path, action_name="get_video_track"):
     Returns the video track of a movie.
     """
     try:
-        probe = ffmpeg.probe(movie_path, select_streams="v")
+        description = probe(movie_path, select_streams="v")
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, action_name)
         raise
     video_track = next(
         (
             stream
-            for stream in probe["streams"]
+            for stream in description["streams"]
             if stream["codec_type"] == "video"
         ),
         None,
@@ -317,7 +378,7 @@ def normalize_encoding(
     )
     try:
         logger.info(f"ffmpeg {' '.join(stream.get_args())}")
-        stream.run(quiet=False, capture_stderr=True, overwrite_output=True)
+        run_stream(stream, pipe_stderr=True)
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, task)
         raise
@@ -467,7 +528,7 @@ def add_empty_soundtrack(file_path, try_count=1):
     ]
     logger.info(f"Launch ffmpeg with args: {' '.join(args)}")
     sp = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    out, error = sp.communicate()
+    out, error = wait_for_process(sp)
 
     err = None
     if sp.returncode != 0 and error:
@@ -502,9 +563,7 @@ def add_empty_soundtrack(file_path, try_count=1):
             )
             try:
                 logger.info(f"ffmpeg {' '.join(stream.get_args())}")
-                stream.run(
-                    quiet=False, capture_stderr=True, overwrite_output=True
-                )
+                run_stream(stream, pipe_stderr=True)
             except ffmpeg._run.Error as e:
                 log_ffmpeg_error(
                     e,
@@ -527,7 +586,7 @@ def has_soundtrack(file_path):
     Returns True if the movie has at least one audio stream.
     """
     try:
-        audio = ffmpeg.probe(file_path, select_streams="a")
+        audio = probe(file_path, select_streams="a")
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, "has_soundtrack")
         raise
@@ -581,7 +640,7 @@ def concat_demuxer(in_files, output_path, width, height):
     video_durations = {}
     for input_path in in_files:
         try:
-            info = ffmpeg.probe(input_path)
+            info = probe(input_path)
         except ffmpeg._run.Error as e:
             log_ffmpeg_error(e, "concat_demuxer")
             raise
@@ -681,7 +740,7 @@ def run_ffmpeg(stream, *args):
     """
     result = {}
     try:
-        stream.overwrite_output().run(cmd=("ffmpeg",) + args)
+        run_stream(stream, cmd=("ffmpeg",) + args)
         result["success"] = True
     except ffmpeg._run.Error as e:
         log_ffmpeg_error(e, "run_ffmpeg/ffmpeg._run.Error")

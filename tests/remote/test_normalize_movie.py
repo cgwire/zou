@@ -102,7 +102,7 @@ class NormalizeMovieTestCase(unittest.TestCase):
             if "anullsrc" not in args:
                 return popen(args, **kwargs)
             return SimpleNamespace(
-                returncode=1, communicate=lambda: (b"", b"failure")
+                returncode=1, communicate=lambda timeout: (b"", b"failure")
             )
 
         with patch.object(
