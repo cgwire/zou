@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from urllib.parse import urlsplit
 
 from zou.app import config
@@ -14,6 +15,25 @@ formatter = logging.Formatter(
 )
 loghandler.setFormatter(formatter)
 logger.addHandler(loghandler)
+
+
+# In seconds. The gateway of Discord can stay silent.
+DISCORD_TIMEOUT = 60
+
+
+def escape_slack(text):
+    """
+    Escape the characters that start a link or a mention in a Slack message.
+    """
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def escape_markdown(text):
+    """
+    Escape the characters that start a link or a mention in a Mattermost or a
+    Discord message.
+    """
+    return re.sub(r"([\\\[\]<>])", r"\\\1", text)
 
 
 def send_to_slack(token, userid, message):
@@ -136,7 +156,10 @@ def send_to_discord(token, userid, message):
             try:
                 loop = asyncio.new_event_loop()
                 loop.run_until_complete(
-                    send_to_discord_async(token, userid, message)
+                    asyncio.wait_for(
+                        send_to_discord_async(token, userid, message),
+                        DISCORD_TIMEOUT,
+                    )
                 )
             except Exception:
                 logger.error(

@@ -56,6 +56,20 @@ class SendToDiscordTestCase(unittest.TestCase):
             chats.send_to_discord("token", "john", "hello")
         self.assertEqual(closed, [True])
 
+    def test_a_silent_gateway_does_not_hold_the_job(self):
+        import asyncio
+
+        import discord
+
+        async def start(client, token):
+            await asyncio.sleep(60)
+
+        with mock.patch.object(discord.Client, "start", start), mock.patch(
+            "zou.app.utils.chats.DISCORD_TIMEOUT", 0.01
+        ), mock.patch.object(chats.logger, "error") as error:
+            chats.send_to_discord("token", "john", "hello")
+        error.assert_called_once()
+
     def test_a_loop_that_cannot_start_is_logged(self):
         with mock.patch(
             "zou.app.utils.chats.asyncio.new_event_loop",
