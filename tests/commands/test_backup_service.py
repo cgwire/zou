@@ -219,6 +219,24 @@ class UploadPreviewTestCase(UploadTestCase):
         # The generated poster frames are pictures whatever the preview is.
         self.assertEqual(pushed["add_picture"], ["thumbnails"])
 
+    def test_all_the_versions_of_a_movie_are_pushed(self):
+        preview_id = str(self.a_preview("mp4").id)
+        for prefix in ["previews", "lowdef", "source"]:
+            self.write_local(
+                backup_service.local_movie, f"{prefix}-{preview_id}"
+            )
+        for prefix in backup_service.PICTURE_PREFIXES:
+            self.write_local(
+                backup_service.local_picture, f"{prefix}-{preview_id}"
+            )
+
+        pushed = self.upload_all()
+
+        self.assertEqual(pushed["add_movie"], ["previews", "lowdef", "source"])
+        self.assertEqual(
+            pushed["add_picture"], backup_service.PICTURE_PREFIXES
+        )
+
     def test_anything_else_goes_to_the_file_store(self):
         preview_file = self.a_preview("obj")
         preview_id = str(preview_file.id)
@@ -307,6 +325,14 @@ class UploadEntityThumbnailsTestCase(UploadTestCase):
         self.assertIn(str(self.project.id), uploaded)
         self.assertNotIn(str(self.person.id), uploaded)
 
+    def test_a_missing_avatar_file_does_not_stop_the_upload(self):
+        self.project.update({"has_avatar": True})
+        self.person.update({"has_avatar": True})
+        self.write_local(
+            backup_service.local_picture, f"thumbnails-{self.person.id!s}"
+        )
+        self.assertEqual(self.upload(), [str(self.person.id)])
+
     def test_the_three_models_are_walked(self):
         """
         A production, the studio itself and a person each keep their avatar
@@ -316,6 +342,10 @@ class UploadEntityThumbnailsTestCase(UploadTestCase):
         Organisation.get(organisation["id"]).update({"has_avatar": True})
         self.project.update({"has_avatar": True})
         self.person.update({"has_avatar": True})
+        for row_id in [organisation["id"], self.project.id, self.person.id]:
+            self.write_local(
+                backup_service.local_picture, f"thumbnails-{row_id}"
+            )
 
         uploaded = self.upload()
 
@@ -334,5 +364,9 @@ class UploadEntityThumbnailsTestCase(UploadTestCase):
         self.project.update({"has_avatar": True})
         self.person.update({"has_avatar": True})
         self.days_old(self.person, 10)
+        for row_id in [self.project.id, self.person.id]:
+            self.write_local(
+                backup_service.local_picture, f"thumbnails-{row_id}"
+            )
 
         self.assertEqual(self.upload(days=2), [str(self.project.id)])
