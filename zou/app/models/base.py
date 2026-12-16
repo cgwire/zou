@@ -308,19 +308,19 @@ class BaseMixin(object):
             resolved[key] = values
         return resolved
 
-    def set_links(self, ids, LinkTable, field_left, field_right):
+    def set_links(self, ids, link_model, field_left, field_right):
         """
-        Link this instance to the given IDs through a link table, and add the
-        rows that are missing. Do not change or remove the links that exist.
-        Thus this method adds to the set, it does not replace it. Commit at the
-        end.
+        Link this instance to the given IDs through the link model
+        `link_model`, and add the rows that are missing. Do not change or
+        remove the links that exist. Thus this method adds to the set, it does
+        not replace it. Commit at the end.
         """
         for id in ids:
-            link = LinkTable.query.filter_by(
+            link = link_model.query.filter_by(
                 **{field_left: self.id, field_right: id}
             ).first()
             if link is None:
-                link = LinkTable(**{field_left: self.id, field_right: id})
+                link = link_model(**{field_left: self.id, field_right: id})
                 db.session.add(link)
         self.commit()
 
