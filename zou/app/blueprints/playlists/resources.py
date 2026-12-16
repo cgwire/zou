@@ -317,7 +317,7 @@ class BuildPlaylistMovieResource(MethodView):
                         False,
                         remote,
                     ),
-                    job_timeout=int(config.JOB_QUEUE_TIMEOUT),
+                    job_timeout=config.JOB_QUEUE_TIMEOUT,
                     unique=True,
                     job_id=f"build_playlist_{playlist['id']}",
                     result_ttl=60,

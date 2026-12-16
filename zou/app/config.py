@@ -5,7 +5,7 @@ import tempfile
 
 from sqlalchemy.engine.url import URL
 
-from zou.app.utils.env import env_with_semicolon_to_list, envtobool
+from zou.app.utils.env import env_to_list, envtobool
 
 PROPAGATE_EXCEPTIONS = True
 DEBUG = envtobool("DEBUG", False)
@@ -50,7 +50,7 @@ BCRYPT_LOG_ROUNDS = int(os.getenv("BCRYPT_LOG_ROUNDS", 12))
 
 KEY_VALUE_STORE = {
     "host": os.getenv("KV_HOST", "localhost"),
-    "port": os.getenv("KV_PORT", "6379"),
+    "port": int(os.getenv("KV_PORT", 6379)),
     "password": os.getenv("KV_PASSWORD", None),
 }
 CACHE_TYPE = os.getenv("CACHE_TYPE", None)
@@ -69,7 +69,7 @@ JWT_SESSION_COOKIE = False
 JWT_COOKIE_SAMESITE = "Lax"
 JWT_IDENTITY_CLAIM = "sub"
 
-CORS_ALLOWED_ORIGINS = env_with_semicolon_to_list("CORS_ALLOWED_ORIGINS", [])
+CORS_ALLOWED_ORIGINS = env_to_list("CORS_ALLOWED_ORIGINS")
 
 CLIENT_CACHE_MAX_AGE = int(os.getenv("CLIENT_CACHE_MAX_AGE", 604800))
 # The maximum number of picture and movie downloads that one worker process
@@ -109,7 +109,7 @@ SQLALCHEMY_ENGINE_OPTIONS = {
 
 INDEXER = {
     "host": os.getenv("INDEXER_HOST", "localhost"),
-    "port": os.getenv("INDEXER_PORT", "7700"),
+    "port": int(os.getenv("INDEXER_PORT", 7700)),
     "protocol": os.getenv("INDEXER_PROTOCOL", "http"),
     "key": os.getenv("INDEXER_KEY"),
     "timeout": int(os.getenv("INDEXER_TIMEOUT", 5000)),
@@ -150,14 +150,14 @@ MAX_CONTENT_LENGTH = int(os.getenv("MAX_CONTENT_LENGTH", 10 * 1024**3)) or None
 TMP_DIR = os.getenv("TMP_DIR", os.path.join(tempfile.gettempdir(), "zou"))
 
 EVENT_STREAM_HOST = os.getenv("EVENT_STREAM_HOST", "localhost")
-EVENT_STREAM_PORT = os.getenv("EVENT_STREAM_PORT", 5001)
+EVENT_STREAM_PORT = int(os.getenv("EVENT_STREAM_PORT", 5001))
 EVENT_HANDLERS_FOLDER = os.getenv(
     "EVENT_HANDLERS_FOLDER", os.path.join(os.getcwd(), "event_handlers")
 )
 
 MAIL_ENABLED = envtobool("MAIL_ENABLED", True)
 MAIL_SERVER = os.getenv("MAIL_SERVER", "localhost")
-MAIL_PORT = os.getenv("MAIL_PORT", 25)
+MAIL_PORT = int(os.getenv("MAIL_PORT", 25))
 MAIL_USERNAME = os.getenv("MAIL_USERNAME", "")
 MAIL_PASSWORD = os.getenv("MAIL_PASSWORD", "")
 MAIL_DEBUG = envtobool("MAIL_DEBUG", False)
@@ -217,7 +217,7 @@ JOB_QUEUE_NOMAD_PLAYLIST_JOB = os.getenv(
 JOB_QUEUE_NOMAD_NORMALIZE_JOB = os.getenv("JOB_QUEUE_NOMAD_NORMALIZE_JOB", "")
 JOB_QUEUE_NOMAD_TILE_JOB = os.getenv("JOB_QUEUE_NOMAD_TILE_JOB", "")
 JOB_QUEUE_NOMAD_HOST = os.getenv("JOB_QUEUE_NOMAD_HOST", "zou-nomad-01.zou")
-JOB_QUEUE_TIMEOUT = os.getenv("JOB_QUEUE_TIMEOUT", 3600)
+JOB_QUEUE_TIMEOUT = int(os.getenv("JOB_QUEUE_TIMEOUT", 3600))
 
 # The number of seconds during which Zou answers 404 for a preview file
 # known as missing, and does not ask the storage again.
@@ -226,7 +226,7 @@ PREVIEW_MISSING_FILE_RECHECK_DELAY = int(
 )
 
 LDAP_HOST = os.getenv("LDAP_HOST", "127.0.0.1")
-LDAP_PORT = os.getenv("LDAP_PORT", "389")
+LDAP_PORT = int(os.getenv("LDAP_PORT", 389))
 LDAP_BASE_DN = os.getenv("LDAP_BASE_DN", "cn=Users,dc=zou,dc=local")
 LDAP_GROUP = os.getenv("LDAP_GROUP", "")
 LDAP_DOMAIN = os.getenv("LDAP_DOMAIN", "zou.local")
@@ -267,7 +267,7 @@ LOG_FILE_NOT_FOUND = envtobool("LOG_FILE_NOT_FOUND", False)
 SENTRY_ENABLED = envtobool("SENTRY_ENABLED", False)
 SENTRY_DSN = os.getenv("SENTRY_DSN", "")
 SENTRY_SR = float(os.getenv("SENTRY_SR", 1.0))
-SENTRY_DEBUG_URL = os.getenv("SENTRY_DEBUG_URL", False)
+SENTRY_DEBUG_URL = os.getenv("SENTRY_DEBUG_URL")
 
 SENTRY_KITSU_ENABLED = envtobool("SENTRY_KITSU_ENABLED", False)
 SENTRY_KITSU_DSN = os.getenv("SENTRY_KITSU_DSN", "")
@@ -287,20 +287,11 @@ DEFAULT_LOCALE = os.getenv("DEFAULT_LOCALE", "en_US")
 USER_LIMIT = int(os.getenv("USER_LIMIT", "100"))
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 MIN_PASSWORD_LENGTH = int(os.getenv("MIN_PASSWORD_LENGTH", 8))
-PROTECTED_ACCOUNTS = env_with_semicolon_to_list("PROTECTED_ACCOUNTS")
+PROTECTED_ACCOUNTS = env_to_list("PROTECTED_ACCOUNTS")
 ENFORCE_2FA = envtobool("ENFORCE_2FA", False)
 # A comma-separated list of the user emails that are exempt from the
 # mandatory 2FA.
-TWO_FA_EXEMPT_USERS_STR = os.getenv("2FA_EXEMPT_USERS", "")
-TWO_FA_EXEMPT_USERS = (
-    [
-        email.strip()
-        for email in TWO_FA_EXEMPT_USERS_STR.split(",")
-        if email.strip()
-    ]
-    if TWO_FA_EXEMPT_USERS_STR
-    else []
-)
+TWO_FA_EXEMPT_USERS = env_to_list("2FA_EXEMPT_USERS", separator=",")
 
 TELEMETRY_URL = os.getenv(
     "TELEMETRY_URL",

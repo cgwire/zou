@@ -441,7 +441,7 @@ def generate_tile_later(preview_file_id):
     queue_store.job_queue.enqueue(
         generate_missing_tile,
         args=(preview_file_id,),
-        job_timeout=int(config.JOB_QUEUE_TIMEOUT),
+        job_timeout=config.JOB_QUEUE_TIMEOUT,
     )
     return True
 
@@ -528,7 +528,7 @@ def _generate_missing_tile_locally(preview_file):
         LOCAL_TILE_BUILD_LOCK_KEY,
         token,
         nx=True,
-        ex=int(config.JOB_QUEUE_TIMEOUT),
+        ex=config.JOB_QUEUE_TIMEOUT,
     ):
         store.delete(_tile_attempt_key(preview_file.id))
         return False

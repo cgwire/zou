@@ -415,7 +415,7 @@ def dispatch_movie_processing(
                 normalize,
                 add_source_to_file_store,
             ),
-            job_timeout=int(config.JOB_QUEUE_TIMEOUT),
+            job_timeout=config.JOB_QUEUE_TIMEOUT,
             on_failure=mark_broken_on_job_failure,
         )
     else:
@@ -510,7 +510,7 @@ def dispatch_picture_processing(
         queue_store.job_queue.enqueue(
             prepare_and_store_picture,
             args=(preview_file_id, original_picture_path),
-            job_timeout=int(config.JOB_QUEUE_TIMEOUT),
+            job_timeout=config.JOB_QUEUE_TIMEOUT,
             on_failure=mark_broken_on_job_failure,
         )
         return True
@@ -1348,7 +1348,7 @@ def dispatch_frame_extraction(preview_file, frame_number, no_job=False):
         queue_store.job_queue.enqueue(
             replace_extracted_frame_for_preview_file,
             args=(preview_file, frame_number),
-            job_timeout=int(config.JOB_QUEUE_TIMEOUT),
+            job_timeout=config.JOB_QUEUE_TIMEOUT,
         )
         return True
     replace_extracted_frame_for_preview_file(preview_file, frame_number)

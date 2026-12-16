@@ -1,7 +1,7 @@
 import os
 import unittest
 
-from zou.app.utils.env import env_with_semicolon_to_list, envtobool
+from zou.app.utils.env import env_to_list, envtobool
 
 
 class EnvTestCase(unittest.TestCase):
@@ -23,19 +23,21 @@ class EnvTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             envtobool("TEST_BOOL")
 
-    def test_env_with_semicolon_to_list(self):
+    def test_env_to_list(self):
         os.environ["TEST_LIST"] = "a;b;c"
-        self.assertEqual(
-            env_with_semicolon_to_list("TEST_LIST"), ["a", "b", "c"]
-        )
+        self.assertEqual(env_to_list("TEST_LIST"), ["a", "b", "c"])
 
-    def test_env_with_semicolon_to_list_single(self):
+    def test_env_to_list_single(self):
         os.environ["TEST_LIST"] = "only"
-        self.assertEqual(env_with_semicolon_to_list("TEST_LIST"), ["only"])
+        self.assertEqual(env_to_list("TEST_LIST"), ["only"])
 
-    def test_env_with_semicolon_to_list_default(self):
+    def test_env_to_list_default(self):
         os.environ.pop("TEST_LIST", None)
-        self.assertEqual(env_with_semicolon_to_list("TEST_LIST"), [])
+        self.assertEqual(env_to_list("TEST_LIST"), [])
+        self.assertEqual(env_to_list("TEST_LIST", default=["x"]), ["x"])
+
+    def test_env_to_list_separator_strips_empty_items(self):
+        os.environ["TEST_LIST"] = " a@b.c, ,d@e.f,"
         self.assertEqual(
-            env_with_semicolon_to_list("TEST_LIST", default=["x"]), ["x"]
+            env_to_list("TEST_LIST", separator=","), ["a@b.c", "d@e.f"]
         )
