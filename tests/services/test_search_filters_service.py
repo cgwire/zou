@@ -451,3 +451,20 @@ class SearchFilterGroupTestCase(SavedSearchTestCase):
 
         with self.as_user():
             self.assertEqual(search_filters_service.get_filter_groups(), {})
+
+    def test_a_malformed_id_is_not_found(self):
+        with self.as_user(self.user_manager):
+            search_filter = self.a_filter()
+            for call in [
+                lambda: self.a_filter("two", search_filter_group_id="wrong"),
+                lambda: search_filters_service.update_filter(
+                    search_filter["id"], {"search_filter_group_id": "wrong"}
+                ),
+                lambda: search_filters_service.remove_filter_group("wrong"),
+            ]:
+                self.assertRaises(SearchFilterGroupNotFoundException, call)
+            self.assertRaises(
+                SearchFilterNotFoundException,
+                search_filters_service.remove_filter,
+                "wrong",
+            )

@@ -15,7 +15,7 @@ from zou.app.services import (
     persons_service,
     projects_service,
 )
-from zou.app.utils import cache, permissions
+from zou.app.utils import cache, fields, permissions
 
 
 def get_filters():
@@ -122,11 +122,7 @@ def create_filter(
         is_shared = False
 
     if search_filter_group_id is not None:
-        search_filter_group = SearchFilterGroup.get_by(
-            id=search_filter_group_id
-        )
-        if search_filter_group is None:
-            raise SearchFilterGroupNotFoundException
+        search_filter_group = _get_group(search_filter_group_id)
         _check_group_is_in_project(search_filter_group, project_id)
         if is_shared != search_filter_group.is_shared:
             raise WrongParameterException(
@@ -178,11 +174,7 @@ def update_filter(search_filter_id, data):
             "search_filter_group_id", search_filter.search_filter_group_id
         )
     ) is not None:
-        search_filter_group = SearchFilterGroup.get_by(
-            id=search_filter_group_id
-        )
-        if search_filter_group is None:
-            raise SearchFilterGroupNotFoundException
+        search_filter_group = _get_group(search_filter_group_id)
         # A row that keeps its group passes the check. Thus, the rows saved
         # before this rule stay editable.
         if str(search_filter_group_id) != str(
@@ -529,6 +521,19 @@ def _check_project_and_department_exist(project_id=None, department_id=None):
         departments_service.get_department(department_id)
 
 
+def _get_group(search_filter_group_id):
+    """
+    Return the given filter group as an active record. If the ID is malformed
+    or matches no group, raise SearchFilterGroupNotFoundException.
+    """
+    search_filter_group = None
+    if fields.is_valid_id(search_filter_group_id):
+        search_filter_group = SearchFilterGroup.get(search_filter_group_id)
+    if search_filter_group is None:
+        raise SearchFilterGroupNotFoundException
+    return search_filter_group
+
+
 def _check_group_is_in_project(search_filter_group, project_id):
     """
     If the given group is not in the given project, raise
@@ -579,6 +584,8 @@ def _get_own_or_as_admin(model, instance_id, current_user):
     current user is an admin, return the row whatever its owner. If no row
     matches, return None: the caller raises the exception.
     """
+    if not fields.is_valid_id(instance_id):
+        return None
     instance = model.get_by(id=instance_id, person_id=current_user["id"])
     if instance is None and permissions.has_admin_permissions():
         instance = model.get_by(id=instance_id)
