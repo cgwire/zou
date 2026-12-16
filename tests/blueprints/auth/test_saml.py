@@ -385,7 +385,7 @@ class SamlRoutesTestCase(ApiDBTestCase):
             "saml_client"
         ].parse_authn_request_response
         for outcome in (Exception("Assertion expired"), [None]):
-            with self.subTest(outcome=outcome):
+            with self.subTest(outcome=repr(outcome)):
                 parse.side_effect = outcome
                 response = self.app.post(
                     "auth/saml/sso",

@@ -423,22 +423,24 @@ class SearchFilterGroupTestCase(SavedSearchTestCase):
         self.assertIsNone(SearchFilter.get(search_filter["id"]))
         self.assertIsNone(SearchFilter.get(other["id"]).search_filter_group_id)
 
-    def test_removing_the_owner_of_a_group_drops_its_filters_everywhere(self):
+    def test_removing_the_owner_of_a_group_frees_the_filters_of_others(self):
         """
-        Removing a person takes their groups with them, and the filters
-        those hold whoever owns them. The listings are memoized per person:
-        every one showing such a filter has to go.
+        Removing a person takes their groups with them, but not the filters
+        that others put there. The listings are memoized per person: every
+        one showing such a filter in its group has to go.
         """
         with self.as_user(self.user_manager):
             group = self.a_group(is_shared=True)
         with self.as_user():
             self.a_filter(is_shared=True, search_filter_group_id=group["id"])
         # Warm the admin's listing before the removal.
-        self.assertIn("shot", self.filters_of(self.user))
+        [listed] = self.filters_of(self.user)["shot"][self.project_id]
+        self.assertEqual(listed["search_filter_group_id"], group["id"])
 
         cascade_deletion_service.remove_person(self.user_manager["id"])
 
-        self.assertEqual(self.filters_of(self.user), {})
+        [listed] = self.filters_of(self.user)["shot"][self.project_id]
+        self.assertIsNone(listed["search_filter_group_id"])
 
     def test_removing_the_owner_of_a_group_drops_it_everywhere(self):
         with self.as_user(self.user_manager):
