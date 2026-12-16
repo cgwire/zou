@@ -35,6 +35,26 @@ class FlaskUtilsTestCase(unittest.TestCase):
         )
         self.assertTrue(is_from_browser(ua))
 
+    def test_is_from_browser_mobile(self):
+        for user_agent in [
+            "Mozilla/5.0 (Android 14; Mobile; rv:121.0) "
+            "Gecko/121.0 Firefox/121.0",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) "
+            "AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/121.0 "
+            "Mobile/15E148 Safari/605.1.15",
+            "Mozilla/5.0 (Linux; Android 13; SAMSUNG SM-S918B) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36",
+            "Mozilla/5.0 (Linux; Android 10; HD1913) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 "
+            "EdgA/120.0.0.0",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Ubuntu Chromium/80.0 Chrome/80.0 "
+            "Safari/537.36",
+        ]:
+            with self.subTest(user_agent=user_agent):
+                self.assertTrue(is_from_browser(ParsedUserAgent(user_agent)))
+
     def test_is_not_from_browser_bot(self):
         ua = ParsedUserAgent("Googlebot/2.1")
         self.assertFalse(is_from_browser(ua))

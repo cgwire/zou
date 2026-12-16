@@ -70,11 +70,16 @@ def is_from_browser(user_agent):
         "Chrome",
         "Chrome Mobile",
         "Chrome Mobile iOS",
+        "Chromium",
         "Edge",
+        "Edge Mobile",
         "Firefox",
+        "Firefox Mobile",
+        "Firefox iOS",
         "Mobile Safari",
         "Opera",
         "Safari",
+        "Samsung Internet",
         "Vivaldi",
     ]
 
