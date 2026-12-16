@@ -379,6 +379,23 @@ class CreateTasksTestCase(TaskTestCase):
                 self.post(f"{base}/{route}", {}, 403)
         self.assertEqual(Task.query.count(), 0)
 
+    def test_create_tasks_of_an_entity_needs_a_supervisor(self):
+        ProjectTaskTypeLink.create(
+            project_id=self.project.id,
+            task_type_id=self.task_type_animation.id,
+        )
+        path = f"/data/entities/{self.shot_id}/tasks"
+        body = {"task_type_ids": [str(self.task_type_animation.id)]}
+        self.generate_fixture_user_cg_artist()
+        self.generate_fixture_user_supervisor()
+        for user in (self.user_cg_artist, self.user_supervisor):
+            projects_service.add_team_member(self.project_id, user["id"])
+        self.log_in_cg_artist()
+        self.post(path, body, 403)
+        self.assertEqual(Task.query.count(), 0)
+        self.log_in_supervisor()
+        self.assertEqual(len(self.post(path, body)), 1)
+
 
 class TaskAssignationTestCase(TaskTestCase):
     """
