@@ -1,7 +1,10 @@
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
-from zou.app.exceptions import NewsNotFoundException
+from zou.app.exceptions import (
+    NewsNotFoundException,
+    WrongParameterException,
+)
 from zou.app.mixin import ArgsMixin
 from zou.app.services import (
     news_service,
@@ -73,6 +76,8 @@ class NewsMixin(ArgsMixin):
                 "before",
             ],
         )
+        if args["page"] < 1 or args["limit"] < 1:
+            raise WrongParameterException("page and limit start at 1.")
         return (
             args["only_preview"],
             args["task_type_id"],
@@ -80,7 +85,7 @@ class NewsMixin(ArgsMixin):
             args["episode_id"],
             args["person_id"],
             args["page"],
-            args["limit"],
+            min(args["limit"], 1000),
             args["after"],
             args["before"],
         )
