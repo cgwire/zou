@@ -549,6 +549,49 @@ class PersonWriteTestCase(PersonsTestCase):
             {"expiration_date": "2020-01-01"},
         )
 
+    def test_update_person_keeps_the_past_date_of_an_expired_person(self):
+        """
+        As on the CRUD route: a request that sends again the date of an
+        expired person works, or nobody can edit expired accounts.
+        """
+        self.person.update({"expiration_date": datetime.date(2020, 1, 1)})
+        person = persons_service.update_person(
+            self.person_id,
+            {"expiration_date": "2020-01-01", "first_name": "Expired"},
+        )
+        self.assertEqual(person["first_name"], "Expired")
+
+    def test_update_person_with_an_unknown_role(self):
+        self.assertRaises(
+            WrongParameterException,
+            persons_service.update_person,
+            self.person_id,
+            {"role": "emperor"},
+        )
+
+    def test_check_expiration_date(self):
+        self.assertIsNone(persons_service.check_expiration_date(None))
+        self.assertEqual(
+            persons_service.check_expiration_date("2100-01-02"),
+            datetime.date(2100, 1, 2),
+        )
+        self.assertEqual(
+            persons_service.check_expiration_date(
+                datetime.datetime(2100, 1, 2, 10)
+            ),
+            datetime.date(2100, 1, 2),
+        )
+        past = datetime.date(2020, 1, 1)
+        self.assertEqual(
+            persons_service.check_expiration_date("2020-01-01", past), past
+        )
+        for value in ["2020-01-01", "02/01/2100", 20200101]:
+            self.assertRaises(
+                WrongParameterException,
+                persons_service.check_expiration_date,
+                value,
+            )
+
     def test_update_person_with_an_unreadable_expiration_date(self):
         self.assertRaises(
             WrongParameterException,
