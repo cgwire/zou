@@ -168,7 +168,9 @@ def get_full_entity_name(entity_id):
     """
     entity = get_entity(entity_id)
     episode_id = None
-    if entity_types_service.is_shot(entity):
+    if entity_types_service.is_shot(entity) and entity["parent_id"] is None:
+        name = entity["name"]
+    elif entity_types_service.is_shot(entity):
         sequence = get_entity(entity["parent_id"])
         if sequence["parent_id"] is None:
             name = f"{sequence['name']} / {entity['name']}"

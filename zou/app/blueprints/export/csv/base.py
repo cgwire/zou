@@ -1,4 +1,5 @@
-from flask import abort
+from itertools import chain, islice
+
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
@@ -33,13 +34,15 @@ class BaseCsvExport(MethodView):
         self.prepare_import()
         self.check_permissions()
 
-        def row_generator():
-            yield self.build_headers()
-            for result in self.build_query().yield_per(500):
-                yield self.build_row(result)
-
+        rows = (
+            self.build_row(result)
+            for result in self.build_query().yield_per(500)
+        )
+        # Run the query and build the first row before the response starts:
+        # after the status is sent, an error can only cut the file.
+        first_rows = [self.build_headers(), *islice(rows, 1)]
         return csv_utils.build_csv_stream_response(
-            row_generator(), file_name=self.file_name
+            chain(first_rows, rows), file_name=self.file_name
         )
 
 

@@ -1,7 +1,7 @@
 import csv
 from io import StringIO
 
-from flask import Response, make_response, stream_with_context
+from flask import Response, current_app, make_response, stream_with_context
 from slugify import slugify
 
 
@@ -26,10 +26,17 @@ def build_csv_stream_response(row_generator, file_name="export"):
     file_name = build_csv_file_name(file_name)
 
     def generate():
-        for row in row_generator:
-            buf = StringIO()
-            csv.writer(buf, delimiter=";").writerow(row)
-            yield buf.getvalue()
+        try:
+            for row in row_generator:
+                buf = StringIO()
+                csv.writer(buf, delimiter=";").writerow(row)
+                yield buf.getvalue()
+        except Exception:
+            # The status is sent: the client only sees a cut file.
+            current_app.logger.error(
+                f"CSV export {file_name} stopped before its end", exc_info=1
+            )
+            raise
 
     response = Response(
         stream_with_context(generate()),
