@@ -56,6 +56,7 @@ from zou.app.services import (
     deletion_service,
     entity_types_service,
     index_service,
+    projects_service,
     tasks_service,
 )
 from zou.app.utils import date_helpers, events
@@ -649,8 +650,21 @@ def _push_project(project, silent=True):
     """
     path = "/import/kitsu/projects"
     post_path = f"{path}?silent=true" if silent else path
+    data = project.serialize(relations=True)
+    extra_data = projects_service.get_project_with_extra_data(project)
+    workflows = {
+        "asset_type_workflows": extra_data["asset_type_workflows"],
+        "task_type_links": {
+            task_type_id: link
+            for task_type_id, link in extra_data["task_type_links"].items()
+            if link["task_status_ids"]
+        },
+    }
+    # A target older than these fields refuses them: send only the ones that
+    # hold something.
+    data.update({field: value for field, value in workflows.items() if value})
     try:
-        gazu.client.post(post_path, [project.serialize(relations=True)])
+        gazu.client.post(post_path, [data])
     except Exception:
         logger.error(f"  {path}: failed", exc_info=1)
         return 1
