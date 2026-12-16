@@ -1,5 +1,6 @@
 import logging
 import os
+import shutil
 import tempfile
 import time
 from contextlib import contextmanager
@@ -244,7 +245,8 @@ def write(self, filename, content):
     try:
         with os.fdopen(fd, "wb") as f:
             if hasattr(content, "read"):
-                written = f.write(content.read())
+                shutil.copyfileobj(content, f)
+                written = f.tell()
             else:
                 written = f.write(self.as_binary(content))
         os.chmod(tmp_path, _FILE_MODE)
