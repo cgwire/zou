@@ -66,7 +66,9 @@ class ShotsCsvImportResource(BaseCsvProjectImportResource):
             else:
                 tasks_map = {
                     task["task_type_id"]: task
-                    for task in get_tasks_for_shot(str(entity.id))
+                    for task in get_tasks_for_shot(
+                        str(entity.id), relations=True
+                    )
                 }
 
             for task_update in tasks_update:

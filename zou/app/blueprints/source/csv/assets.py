@@ -81,7 +81,9 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
         if tasks_map is None:
             tasks_map = {
                 task["task_type_id"]: task
-                for task in tasks_service.get_tasks_for_asset(str(entity.id))
+                for task in tasks_service.get_tasks_for_asset(
+                    str(entity.id), relations=True
+                )
             }
         entity_dict = entity.serialize()
         for task_type_id in self.get_task_types_for_asset_type(
