@@ -594,6 +594,26 @@ class PersonTestCase(PersonFixtureTestCase):
         ]:
             self.assertEqual(person[field], before[field], field)
 
+    def test_only_an_admin_reads_a_salary(self):
+        person = Person.get_by(email="ema.doe@example.com")
+        person.update({"daily_salary": 320})
+        self.generate_fixture_user_manager()
+
+        def get_salaries():
+            context = self.get("data/user/context")
+            return [
+                self.get(f"data/persons/{person.id}").get("daily_salary"),
+                *[
+                    member.get("daily_salary")
+                    for member in context["persons"]
+                    if member["id"] == str(person.id)
+                ],
+            ]
+
+        self.assertEqual(get_salaries(), [320, 320])
+        self.log_in_manager()
+        self.assertEqual(get_salaries(), [None, None])
+
     def test_artist_cannot_raise_own_role(self):
         artist_id = self.generate_fixture_user_cg_artist()["id"]
         self.log_in_cg_artist()

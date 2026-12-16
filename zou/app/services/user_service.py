@@ -975,12 +975,21 @@ def get_context():
     - persons
     - custom actions
     - the filters of the user.
-    All the data is for the current user.
+    All the data is for the current user. Only an admin gets the salaries.
     """
     if permissions.has_client_permissions():
         persons = get_persons_for_client()
     elif permissions.has_manager_permissions():
         persons = persons_service.get_persons()
+        if not permissions.has_admin_permissions():
+            persons = [
+                {
+                    key: value
+                    for key, value in person.items()
+                    if key != "daily_salary"
+                }
+                for person in persons
+            ]
     else:
         persons = persons_service.get_persons(minimal=True)
 

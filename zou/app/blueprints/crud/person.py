@@ -501,7 +501,10 @@ class PersonResource(BaseModelResource, ArgsMixin):
 
     def serialize_instance(self, instance, relations=True):
         if permissions.has_manager_permissions():
-            return instance.serialize_safe(relations=relations)
+            person = instance.serialize_safe(relations=relations)
+            if not permissions.has_admin_permissions():
+                person.pop("daily_salary")
+            return person
         elif permissions.has_client_permissions():
             return instance.present_client()
         else:
