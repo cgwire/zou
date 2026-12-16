@@ -245,11 +245,16 @@ def authenticated(handler):
     Run the given handler only for an authenticated connection, as
     @jwt_required() did for the handshake request only. If the token of
     the connection is not valid any more, close the connection. When the
-    client connects again, it gets the reason in its connect_error.
+    client connects again, it gets the reason in its connect_error. Ignore
+    an event whose data does not name its room.
     """
 
     @functools.wraps(handler)
-    def wrapper(*args, **kwargs):
+    def wrapper(data=None, *args, **kwargs):
+        if not isinstance(data, dict) or not isinstance(
+            data.get("playlist_id"), str
+        ):
+            return None
         try:
             _authenticate()
         except Exception as error:
@@ -257,7 +262,7 @@ def authenticated(handler):
             app.logger.info(f"Websocket event refused: {message}")
             disconnect()
             return None
-        return handler(*args, **kwargs)
+        return handler(data, *args, **kwargs)
 
     return wrapper
 
