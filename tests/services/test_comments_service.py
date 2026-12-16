@@ -563,6 +563,21 @@ class MentionTestCase(CommentsTestCase):
             [],
         )
 
+    def test_a_mention_ends_with_punctuation_or_a_new_line(self):
+        for text, is_mentioned in [
+            ("@John Doe, please", True),
+            ("@John Doe\nplease", True),
+            ("(**@John Doe**)", True),
+            ("@John Doe-Smith", False),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(
+                    comments_service.get_comment_mention_ids(
+                        self.project_id, text
+                    ),
+                    [self.person_id] if is_mentioned else [],
+                )
+
     def test_a_department_is_mentioned_by_name(self):
         self.assertEqual(
             comments_service.get_comment_department_mentions(

@@ -1161,6 +1161,15 @@ def delete_reply(comment_id, reply_id):
     return comment.serialize()
 
 
+def _is_mentioned(name, text):
+    """
+    Tell whether the text contains @name. A punctuation mark or a new line can
+    follow the name, but not a hyphen: "@Ann Lee-Roy" does not mention "Ann
+    Lee".
+    """
+    return re.search(rf"@{re.escape(name)}(?![\w-])", text) is not None
+
+
 def get_comment_mentions(project_id, text):
     """
     Find the people mentions (@full name) in the text and return the matching
@@ -1171,7 +1180,7 @@ def get_comment_mentions(project_id, text):
         person
         for person in project.team
         if person.preview_project_id is None
-        and re.search(f"@{re.escape(person.full_name)}( |$)", text) is not None
+        and _is_mentioned(person.full_name, text)
     ]
 
 
@@ -1193,7 +1202,7 @@ def get_comment_department_mentions(text):
     return [
         department
         for department in Department.query.all()
-        if re.search(f"@{re.escape(department.name)}( |$)", text) is not None
+        if _is_mentioned(department.name, text)
     ]
 
 
