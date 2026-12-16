@@ -202,9 +202,9 @@ class OIDCCallbackTestCase(ApiDBTestCase):
         self.generate_fixture_person()
         self.person.update({"active": False})
         persons_service.clear_person_cache()
-        self.assertIsNone(
-            self.sign_in({"email": self.person.email, "email_verified": True})
-        )
+        claims = {"email": self.person.email, "email_verified": True}
+        self.assertIsNone(self.sign_in(claims))
+        self.assertEqual(self.call_callback(claims).status_code, 400)
 
     def test_missing_email_returns_400(self):
         response = self.call_callback(

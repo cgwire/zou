@@ -376,6 +376,9 @@ class SamlRoutesTestCase(ApiDBTestCase):
         self.person.update({"active": False})
         persons_service.clear_person_cache()
         self.assertIsNone(self._sign_in("inactive@example.com", JANE))
+        # A refusal, not a redirection to the login page without a word.
+        response = self._post_sso("inactive@example.com", JANE)
+        self.assertEqual(response.status_code, 400)
 
     def test_a_response_that_is_not_valid_is_refused(self):
         parse = self.flask_app.extensions[

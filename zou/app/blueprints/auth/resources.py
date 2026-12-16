@@ -1235,6 +1235,12 @@ class SAMLSSOResource(MethodView):
                 extra={"email": email},
             )
             return SSO_REFUSED, 400
+        if not user["active"]:
+            current_app.logger.warning(
+                "SAML sign-in refused: the account is not active.",
+                extra={"email": user["email"]},
+            )
+            return SSO_REFUSED, 400
         if is_saml_person_info_new(
             persons_service.get_person(user["id"]), person_info
         ):
@@ -1246,35 +1252,32 @@ class SAMLSSOResource(MethodView):
             redirect(f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}")
         )
 
-        if user["active"]:
-            # Apply the 2FA enforcement, except if the configuration lets
-            # SAML sessions skip it (for example, if the identity provider
-            # already enforces MFA). The OIDC callback does the same.
-            requires_2fa_setup = False
-            if config.ENFORCE_2FA and not config.SAML_SKIP_2FA:
-                if not auth_service.is_user_exempt_from_2fa(user, app):
-                    if not auth_service.person_two_factor_authentication_enabled(
-                        user
-                    ):
-                        requires_2fa_setup = True
+        # Apply the 2FA enforcement, except if the configuration lets
+        # SAML sessions skip it (for example, if the identity provider
+        # already enforces MFA). The OIDC callback does the same.
+        requires_2fa_setup = False
+        if config.ENFORCE_2FA and not config.SAML_SKIP_2FA:
+            if not auth_service.is_user_exempt_from_2fa(user, app):
+                if not auth_service.person_two_factor_authentication_enabled(
+                    user
+                ):
+                    requires_2fa_setup = True
 
-            additional_claims = {"identity_type": "person"}
-            if requires_2fa_setup:
-                additional_claims["requires_2fa_setup"] = True
-            if config.SAML_SKIP_2FA:
-                additional_claims["skip_2fa_setup"] = True
+        additional_claims = {"identity_type": "person"}
+        if requires_2fa_setup:
+            additional_claims["requires_2fa_setup"] = True
+        if config.SAML_SKIP_2FA:
+            additional_claims["skip_2fa_setup"] = True
 
-            access_token, refresh_token = auth_service.create_auth_tokens(
-                user["id"], additional_claims
-            )
+        access_token, refresh_token = auth_service.create_auth_tokens(
+            user["id"], additional_claims
+        )
 
-            ip_address = request.environ.get(
-                "HTTP_X_REAL_IP", request.remote_addr
-            )
+        ip_address = request.environ.get("HTTP_X_REAL_IP", request.remote_addr)
 
-            set_access_cookies(response, access_token)
-            set_refresh_cookies(response, refresh_token)
-            events_service.create_login_log(user["id"], ip_address, "web")
+        set_access_cookies(response, access_token)
+        set_refresh_cookies(response, refresh_token)
+        events_service.create_login_log(user["id"], ip_address, "web")
 
         return response
 
@@ -1431,6 +1434,12 @@ class OIDCCallbackResource(MethodView):
                     extra={"email": email, "issuer": issuer},
                 )
                 return SSO_REFUSED, 400
+        if not user["active"]:
+            current_app.logger.warning(
+                "OIDC sign-in refused: the account is not active.",
+                extra={"email": user["email"]},
+            )
+            return SSO_REFUSED, 400
         for k, v in person_info.items():
             if user.get(k) != v:
                 persons_service.update_person(
@@ -1442,34 +1451,31 @@ class OIDCCallbackResource(MethodView):
             redirect(f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}")
         )
 
-        if user["active"]:
-            # Apply the 2FA enforcement, except if the configuration lets
-            # OIDC sessions skip it (for example, if the identity provider
-            # already enforces MFA).
-            requires_2fa_setup = False
-            if config.ENFORCE_2FA and not config.OIDC_SKIP_2FA:
-                if not auth_service.is_user_exempt_from_2fa(user, app):
-                    if not auth_service.person_two_factor_authentication_enabled(
-                        user
-                    ):
-                        requires_2fa_setup = True
+        # Apply the 2FA enforcement, except if the configuration lets
+        # OIDC sessions skip it (for example, if the identity provider
+        # already enforces MFA).
+        requires_2fa_setup = False
+        if config.ENFORCE_2FA and not config.OIDC_SKIP_2FA:
+            if not auth_service.is_user_exempt_from_2fa(user, app):
+                if not auth_service.person_two_factor_authentication_enabled(
+                    user
+                ):
+                    requires_2fa_setup = True
 
-            additional_claims = {"identity_type": "person"}
-            if requires_2fa_setup:
-                additional_claims["requires_2fa_setup"] = True
-            if config.OIDC_SKIP_2FA:
-                additional_claims["skip_2fa_setup"] = True
+        additional_claims = {"identity_type": "person"}
+        if requires_2fa_setup:
+            additional_claims["requires_2fa_setup"] = True
+        if config.OIDC_SKIP_2FA:
+            additional_claims["skip_2fa_setup"] = True
 
-            access_token, refresh_token = auth_service.create_auth_tokens(
-                user["id"], additional_claims
-            )
+        access_token, refresh_token = auth_service.create_auth_tokens(
+            user["id"], additional_claims
+        )
 
-            ip_address = request.environ.get(
-                "HTTP_X_REAL_IP", request.remote_addr
-            )
+        ip_address = request.environ.get("HTTP_X_REAL_IP", request.remote_addr)
 
-            set_access_cookies(response, access_token)
-            set_refresh_cookies(response, refresh_token)
-            events_service.create_login_log(user["id"], ip_address, "web")
+        set_access_cookies(response, access_token)
+        set_refresh_cookies(response, refresh_token)
+        events_service.create_login_log(user["id"], ip_address, "web")
 
         return response
