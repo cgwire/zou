@@ -298,26 +298,9 @@ def _manage_status_change(task_status, task, comment):
             "task_status_id": task_status["id"],
             "last_comment_date": comment["created_at"],
         }
-        if status_changed:
-            if task_status["is_retake"]:
-                retake_count = task["retake_count"]
-                if retake_count is None:
-                    retake_count = 0
-                new_data["retake_count"] = retake_count + 1
-
-            # update_task sets the end date and the done date, because it owns
-            # that policy. It also resets them when a task leaves a feedback
-            # status or a done status.
-
-            if task_status["is_wip"] and task["real_start_date"] is None:
-                # Use naive UTC, like all other stored datetimes. The server
-                # session timezone converts an aware value when it goes into a
-                # timestamp without time zone column.
-                new_data["real_start_date"] = (
-                    date_helpers.get_utc_now_datetime()
-                )
-
-        tasks_service.update_task(task["id"], new_data)
+        updated_task = tasks_service.update_task(
+            task["id"], new_data, changed_at=comment["created_at"]
+        )
 
         if status_changed:
             events.emit(
@@ -348,7 +331,7 @@ def _manage_status_change(task_status, task, comment):
                     },
                     project_id=task["project_id"],
                 )
-        task.update(new_data)
+        task.update(updated_task)
     return task, status_changed
 
 

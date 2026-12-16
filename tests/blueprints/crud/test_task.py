@@ -194,6 +194,24 @@ class TaskTestCase(ApiDBTestCase):
         self.assertEqual(data["name"], task_again["name"])
         self.put_404(f"data/tasks/{fields.gen_uuid()}", data)
 
+    def test_a_status_set_on_the_task_sets_its_dates(self):
+        done_status = self.generate_fixture_task_status_done()
+        path = f"data/tasks/{self.tasks[0].id}"
+        self.put(path, {"done_date": None, "end_date": None})
+        received = self.capture_events("task:status-changed")
+        # gazu sends the whole task back.
+        task = self.put(
+            path, {**self.get(path), "task_status_id": str(done_status.id)}
+        )
+        self.assertIsNotNone(task["done_date"])
+        self.assertEqual(len(received), 1)
+
+        task = self.put(
+            path, {**task, "task_status_id": str(self.task_status.id)}
+        )
+        self.assertIsNone(task["done_date"])
+        self.assertIsNone(task["end_date"])
+
     def test_update_task_refuses_an_assignee_without_id(self):
         task_id = str(self.tasks[0].id)
         tasks_service.assign_task(task_id, str(self.person.id))

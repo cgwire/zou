@@ -15,6 +15,7 @@ from zou.app.exceptions import (
 )
 from zou.app.models.comment import Comment
 from zou.app.models.task import Task
+from zou.app.models.task_status import TaskStatus
 from zou.app.models.task_type import TaskType
 from zou.app.services import (
     assets_service,
@@ -530,6 +531,51 @@ class ResetTaskDataTestCase(ApiDBTestCase):
         task = tasks_service.get_task(self.task_id)
         self.assertEqual(task["retake_count"], 2)
         self.assertIsNotNone(task["real_start_date"])
+
+    def test_the_replay_gives_the_same_task_as_the_live_changes(self):
+        """
+        The live change and the replay had two policies: removing a comment
+        of a reopened task gave its done date back.
+        """
+        wfa_status = TaskStatus.get(
+            self.generate_fixture_task_status_wfa()["id"]
+        )
+        done_status = self.generate_fixture_task_status_done()
+        columns = (
+            "task_status_id",
+            "retake_count",
+            "real_start_date",
+            "end_date",
+            "done_date",
+        )
+        self.task.update({"real_start_date": None})
+        for day, (task_status, is_ended, is_done) in enumerate(
+            [
+                (self.task_status_wip, False, False),
+                (wfa_status, True, False),
+                (self.task_status_retake, False, False),
+                (wfa_status, True, False),
+                (done_status, True, True),
+                (self.task_status_wip, False, False),
+            ],
+            start=1,
+        ):
+            with self.subTest(task_status=task_status.name):
+                comments_service.create_comment(
+                    str(self.person.id),
+                    self.task_id,
+                    str(task_status.id),
+                    "comment",
+                    created_at=f"2026-03-0{day}T10:00:00",
+                )
+                live = Task.get(self.task_id).serialize()
+                self.assertEqual(live["end_date"] is not None, is_ended)
+                self.assertEqual(live["done_date"] is not None, is_done)
+                replayed = tasks_service.reset_task_data(self.task_id)
+                self.assertEqual(
+                    {column: replayed[column] for column in columns},
+                    {column: live[column] for column in columns},
+                )
 
     def test_the_duration_is_the_sum_of_the_time_spents(self):
         for date, duration in [("2024-01-08", 120), ("2024-01-09", 300)]:
