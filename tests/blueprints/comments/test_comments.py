@@ -269,6 +269,27 @@ class CommentRoutesTestCase(CommentTestCase):
         # The first comment of the fixture, then the one of the batch.
         self.assertEqual(len(comments_service.get_comments(self.task.id)), 2)
 
+    def test_a_batch_with_previews_posts_each_text_once(self):
+        tasks = [self.task, self.make_sibling_task()]
+        self.post(
+            "/actions/tasks/batch-comment",
+            {
+                "comments": [
+                    {
+                        "task_id": str(task.id),
+                        "task_status_id": str(self.task_status.id),
+                        "text": "Ready #all",
+                    }
+                    for task in tasks
+                ]
+            },
+        )
+        # The first task also has the comment of the fixture.
+        self.assertEqual(
+            [len(comments_service.get_comments(task.id)) for task in tasks],
+            [2, 1],
+        )
+
     def test_get_comment_embeds_author(self):
         comment = self.get(f"/data/comments/{self.comment['id']}")
         self.assertEqual(comment["person"]["id"], comment["person_id"])

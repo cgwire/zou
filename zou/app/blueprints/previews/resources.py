@@ -1021,6 +1021,12 @@ class BaseBatchComment(BaseNewPreviewFilePicture, ArgsMixin):
                 comment.get("created_at"),
             )
 
+        # The hashtags do not post the text again on a task that the batch
+        # posts it on.
+        posted_comments = {
+            (str(task_id or comment["task_id"]), comment["text"])
+            for comment in args["comments"]
+        }
         new_comments = []
         for i, comment in enumerate(args["comments"]):
             new_comment = comments_service.create_comment(
@@ -1032,6 +1038,7 @@ class BaseBatchComment(BaseNewPreviewFilePicture, ArgsMixin):
                 self.get_comment_files("attachment_file", i),
                 comment.get("created_at", None),
                 comment.get("links", []),
+                posted_comments=posted_comments,
             )
 
             new_comment["preview_files"] = []
