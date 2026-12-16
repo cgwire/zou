@@ -1,6 +1,7 @@
 import json
 import os
 from copy import deepcopy
+from functools import cache
 
 from flask import jsonify
 
@@ -324,8 +325,9 @@ swagger_template = {
 
 
 def configure_openapi_route(app, swagger_instance):
-    @app.route("/openapi.json")
-    def openapi_spec():
+    # The routes do not change after the start: build the document one time.
+    @cache
+    def build_spec():
         api_spec = swagger_instance.get_apispecs("openapi")
 
         json_path = os.path.join(
@@ -349,4 +351,8 @@ def configure_openapi_route(app, swagger_instance):
                         "x-codeSamples"
                     ]
 
-        return jsonify(merged_api_spec)
+        return merged_api_spec
+
+    @app.route("/openapi.json")
+    def openapi_spec():
+        return jsonify(build_spec())

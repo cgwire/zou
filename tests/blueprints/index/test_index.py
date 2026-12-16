@@ -4,10 +4,28 @@ from unittest.mock import patch
 from tests.base import ApiDBTestCase, ApiTestCase
 from zou import __version__
 from zou.app import app, config, db
+from zou.app.blueprints.index import resources
 from zou.app.models.project_status import ProjectStatus
 
 
 class VersionTestCase(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        resources._recent_results.clear()
+
+    def test_a_burst_of_calls_probes_the_services_one_time(self):
+        with patch.object(
+            resources.BaseStatusResource, "_check_database", return_value=True
+        ) as probe:
+            for path in ["/status", "/status", "/status/influx"]:
+                self.get(path)
+            self.assertEqual(probe.call_count, 1)
+            with patch.object(
+                resources.time, "monotonic", return_value=float("inf")
+            ):
+                self.get("/status")
+            self.assertEqual(probe.call_count, 2)
+
     def test_version_route(self):
         data = self.get("/")
         self.assertEqual(
@@ -44,6 +62,7 @@ class VersionTestCase(ApiTestCase):
 
 class StatusRouteDBTestCase(ApiDBTestCase):
     def test_status_route_writes_nothing(self):
+        resources._recent_results.clear()
         ProjectStatus.query.delete()
         db.session.commit()
         data = self.get("/status")

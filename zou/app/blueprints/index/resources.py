@@ -1,4 +1,5 @@
 import datetime
+import time
 
 import psutil
 import redis
@@ -22,6 +23,25 @@ from zou.app.utils.openapi import load_specs, swag_from
 SPECS = load_specs(__file__, "openapi.yml")
 
 
+# In seconds. The status routes need no login: whatever the number of calls,
+# each process probes the services one time during this delay.
+STATUS_TTL = 5
+_recent_results = {}
+
+
+def _get_recent(key, compute):
+    """
+    Return the result of compute, or the one of an earlier call if it is
+    recent. The process keeps it: these routes must also answer when Redis
+    is down.
+    """
+    expiry, result = _recent_results.get(key, (0, None))
+    if time.monotonic() >= expiry:
+        result = compute()
+        _recent_results[key] = (time.monotonic() + STATUS_TTL, result)
+    return result
+
+
 class IndexResource(MethodView):
     @swag_from(SPECS["IndexResource_get"])
     def get(self):
@@ -34,6 +54,9 @@ class IndexResource(MethodView):
 class BaseStatusResource(MethodView):
 
     def get_status(self):
+        return _get_recent("status", self._probe_services)
+
+    def _probe_services(self):
         is_db_up = self._check_database()
         is_kv_up = self._check_key_value_store()
         is_es_up = self._check_event_stream()
@@ -131,6 +154,9 @@ class StatusResourcesResource(BaseStatusResource):
         """
         Get resource usage stats
         """
+        return _get_recent("resources", self._measure_resources)
+
+    def _measure_resources(self):
         return {
             "date": datetime.datetime.now().isoformat(),
             "cpu": self._get_cpu_stats(),
