@@ -140,6 +140,11 @@ class RoutesWithoutProjectTestCase(DemotedRoleTestCase):
     def test_a_vendor_of_the_project_does_not_read_it(self):
         self.demote_manager("vendor")
         self.check_paths(False)
+        self.get("data/projects/news", 403)
+        self.get(f"data/projects/{self.project.id}/news", 403)
+        self.get(
+            f"data/projects/{self.project.id}/quotas/{self.task_type.id}", 403
+        )
 
     def test_the_event_log_covers_the_managed_projects_only(self):
         ApiEvent.create(name="task:new", project_id=self.project.id, data={})
