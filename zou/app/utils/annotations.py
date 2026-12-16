@@ -33,7 +33,7 @@ SUPERSAMPLE = 2
 # refuses this form.
 _CSS_RGBA_RE = re.compile(
     r"^\s*rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*"
-    r"(?:,\s*(\d*\.?\d+)\s*)?\)\s*$",
+    r"(?:,\s*(\d+(?:\.\d+)?|\.\d+)\s*)?\)\s*$",
     re.IGNORECASE,
 )
 
@@ -43,6 +43,12 @@ _CSS_RGBA_RE = re.compile(
 _PARAGRAPH_SEPARATOR_RE = re.compile("[\r\x1c-\x1e\x85\u2029]")
 
 _ELLIPSE_SAMPLES = 64
+
+# The clients write the annotation objects: limit what one object can cost.
+# The longest CSS colors are shorter than that.
+_MAX_COLOR_LENGTH = 64
+# Each level of a group can keep one full layer in memory.
+_MAX_GROUP_DEPTH = 5
 
 
 def render_annotation_on_image(image_path, annotation):
@@ -70,7 +76,7 @@ def render_annotation_on_image(image_path, annotation):
     return image_path
 
 
-def _draw_object(overlay, obj, image_size):
+def _draw_object(overlay, obj, image_size, depth=0):
     if not isinstance(obj, dict):
         return
     if isinstance(obj.get("eraser"), dict):
@@ -80,14 +86,14 @@ def _draw_object(overlay, obj, image_size):
         # alpha channel of that layer. Then composite the result back
         # onto the overlay.
         layer = Image.new("RGBA", overlay.size, (0, 0, 0, 0))
-        _dispatch_shape(layer, obj, image_size)
+        _dispatch_shape(layer, obj, image_size, depth)
         _apply_eraser(layer, obj, image_size)
         overlay.alpha_composite(layer)
     else:
-        _dispatch_shape(overlay, obj, image_size)
+        _dispatch_shape(overlay, obj, image_size, depth)
 
 
-def _dispatch_shape(target, obj, image_size):
+def _dispatch_shape(target, obj, image_size, depth):
     obj_type = (obj.get("type") or "").lower()
     scale_x, scale_y = _get_scales(obj, image_size)
     draw = ImageDraw.Draw(target)
@@ -110,9 +116,9 @@ def _dispatch_shape(target, obj, image_size):
             _draw_text(target, obj, scale_x, scale_y)
         elif obj_type == "arrow":
             _draw_arrow(draw, obj, scale_x, scale_y)
-        elif obj_type == "group":
+        elif obj_type == "group" and depth < _MAX_GROUP_DEPTH:
             for child in obj.get("objects", []) or []:
-                _draw_object(target, child, image_size)
+                _draw_object(target, child, image_size, depth + 1)
         else:
             logger.debug("Unsupported annotation type: %s", obj_type)
     except Exception:
@@ -225,6 +231,8 @@ def _parse_color(value, default=None):
     if value is None or value == "" or value == "transparent":
         return default
     if isinstance(value, str):
+        if len(value) > _MAX_COLOR_LENGTH:
+            return default
         match = _CSS_RGBA_RE.match(value)
         if match:
             r, g, b, a = match.groups()
@@ -607,7 +615,7 @@ def _draw_text(overlay, obj, scale_x, scale_y):
             * scale_y
         )
     )
-    font = _load_font(max(1, font_size))
+    font = _load_font(min(max(1, font_size), overlay.size[1]))
     color = _fill_color(obj) or _stroke_color(obj) or (0, 0, 0, 255)
     background = _parse_color(obj.get("backgroundColor"), default=None)
 
@@ -619,7 +627,12 @@ def _draw_text(overlay, obj, scale_x, scale_y):
     bbox = measure_draw.textbbox((0, 0), text, font=font)
     text_w = max(1, bbox[2] - bbox[0])
     text_h = max(1, bbox[3] - bbox[1])
-    text_img = Image.new("RGBA", (text_w, text_h), (0, 0, 0, 0))
+    # A text larger than the picture is cut to its size, right and bottom.
+    cut_w = max(0, text_w - overlay.size[0])
+    cut_h = max(0, text_h - overlay.size[1])
+    text_img = Image.new(
+        "RGBA", (text_w - cut_w, text_h - cut_h), (0, 0, 0, 0)
+    )
     text_draw = ImageDraw.Draw(text_img)
     if background is not None:
         text_draw.rectangle([0, 0, text_w, text_h], fill=background)
@@ -639,8 +652,8 @@ def _draw_text(overlay, obj, scale_x, scale_y):
     obj_scale_y = obj.get("scaleY", 1) or 1
     left = obj.get("left", 0) or 0
     top = obj.get("top", 0) or 0
-    centre_x = (left + obj_w / 2 * obj_scale_x) * scale_x
-    centre_y = (top + obj_h / 2 * obj_scale_y) * scale_y
+    centre_x = (left + obj_w / 2 * obj_scale_x) * scale_x - cut_w / 2
+    centre_y = (top + obj_h / 2 * obj_scale_y) * scale_y - cut_h / 2
     paste_x = int(round(centre_x - text_img.size[0] / 2))
     paste_y = int(round(centre_y - text_img.size[1] / 2))
     overlay.alpha_composite(text_img, (paste_x, paste_y))
