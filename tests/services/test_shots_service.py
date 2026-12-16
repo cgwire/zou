@@ -459,6 +459,26 @@ class CreationTestCase(ShotsTestCase):
             )
         self.assertEqual(again["id"], sequence["id"])
 
+    def test_an_episode_created_concurrently_is_returned(self):
+        """
+        The unique constraint does not apply without a parent: the second
+        read, under the lock of the project, must find the rival.
+        """
+        get_by = Entity.get_by
+        rivals = []
+
+        def get_by_before_rival(**lookup):
+            entity = get_by(**lookup)
+            if not rivals:
+                rivals.append(Entity.create(**lookup))
+            return entity
+
+        with patch.object(Entity, "get_by", get_by_before_rival):
+            episode = shots_service.create_episode(self.project.id, "Rival")
+
+        self.assertEqual(episode["id"], str(rivals[0].id))
+        self.assertEqual(Entity.query.filter_by(name="Rival").count(), 1)
+
     def test_a_sequence_is_created_under_its_episode(self):
         parent_id = str(self.episode.id)
         sequence = shots_service.create_sequence(
