@@ -43,7 +43,6 @@ from zou.app.services import (
     files_service,
     news_service,
     notifications_service,
-    permissions_service,
     persons_service,
     preview_files_service,
     projects_service,
@@ -1083,14 +1082,12 @@ def get_comments(task_id, is_client=False, is_manager=False):
         project = projects_service.get_project(task["project_id"])
         current_user = persons_service.get_current_user()
         is_clients_isolated = project.get("is_clients_isolated", False)
+        client_ids = get_client_author_ids(
+            [comment["person_id"] for comment in comments], project["id"]
+        )
         for comment in comments:
             is_author = comment["person_id"] == current_user["id"]
-            is_author_client = (
-                permissions_service.get_project_role(
-                    comment["person_id"], project["id"]
-                )
-                == "client"
-            )
+            is_author_client = comment["person_id"] in client_ids
             is_for_client = comment.get("for_client", False)
             is_allowed = (
                 is_for_client
@@ -1161,32 +1158,44 @@ def _filter_out_client_authors(query, project_id):
     ).filter(func.coalesce(ProjectPersonLink.role, Person.role) != "client")
 
 
+def get_client_author_ids(person_ids, project_id):
+    """
+    Return the IDs of the given persons who are clients of the given project,
+    with one read of the persons. The rule is the one of
+    permissions_service.get_project_role.
+    """
+    team_roles = projects_service.get_team_roles(str(project_id))
+    # A deleted author is not in the map.
+    persons_map = persons_service.get_short_persons_map(person_ids)
+    return {
+        person_id
+        for person_id, person in persons_map.items()
+        if (team_roles.get(person_id) or person["role"]) == "client"
+    }
+
+
 def remove_client_replies(comments, project_id):
     """
     Remove, in place, the replies of the clients of the given project and the
     attachments of these replies. An artist and a vendor do not read what a
     client writes (see permissions_service.can_read_reply).
     """
-    team_roles = projects_service.get_team_roles(str(project_id))
-    persons_map = persons_service.get_short_persons_map(
+    client_ids = get_client_author_ids(
         [
             reply["person_id"]
             for comment in comments
             for reply in comment.get("replies") or []
             if reply.get("person_id")
-        ]
+        ],
+        project_id,
     )
-
-    def is_from_client(reply):
-        # The author can be deleted: then the map does not have them.
-        person = persons_map.get(reply.get("person_id"), {})
-        role = team_roles.get(reply.get("person_id")) or person.get("role")
-        return role == "client"
 
     for comment in comments:
         replies = comment.get("replies") or []
         hidden_ids = {
-            reply["id"] for reply in replies if is_from_client(reply)
+            reply["id"]
+            for reply in replies
+            if reply.get("person_id") in client_ids
         }
         if not hidden_ids:
             continue
