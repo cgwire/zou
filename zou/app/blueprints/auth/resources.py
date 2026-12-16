@@ -66,6 +66,7 @@ from zou.app.services import (
     task_types_service,
     templates_service,
 )
+from zou.app.stores import auth_tokens_store
 from zou.app.utils import (
     auth,
     date_helpers,
@@ -1173,6 +1174,14 @@ class SAMLSSOResource(MethodView):
             )
             authn_response.get_identity()
             email = authn_response.get_subject().text
+            # A provider signs an assertion for one login: refuse a copy of
+            # it. It expires long before one day.
+            if not auth_tokens_store.add_once(
+                f"saml-assertion-{authn_response.assertion.id}",
+                "true",
+                ttl=24 * 3600,
+            ):
+                raise ValueError("This assertion was already used.")
         except Exception:
             # Expired or badly signed assertion, refusal of the provider...
             # pysaml2 has no common class for them, and returns None for a

@@ -23,11 +23,13 @@ JANE = {"first_name": ["Jane"], "last_name": ["Doe"]}
 
 
 def _fake_authn_response(email, ava, issuer=IDP):
-    response = mock.MagicMock()
+    # unsafe: mock refuses an attribute whose name starts with "assert".
+    response = mock.MagicMock(unsafe=True)
     response.get_identity.return_value = ava
     response.get_subject.return_value.text = email
     response.issuer.return_value = issuer
     response.ava = ava
+    response.assertion.id = str(fields.gen_uuid())
     return response
 
 
@@ -123,6 +125,23 @@ class SamlRoutesTestCase(ApiDBTestCase):
         # country is normalized to its canonical uppercase form.
         self.assertEqual(person["country"], "FR")
         self.assertIn("access_token_cookie", response.headers["Set-Cookie"])
+
+    def test_an_assertion_works_one_time_only(self):
+        first = self._post_sso("jane@example.com", JANE)
+        copy = self.app.post(
+            "auth/saml/sso",
+            data={"SAMLResponse": "fake"},
+            headers=self.base_headers,
+        )
+        self.assertEqual([first.status_code, copy.status_code], [302, 400])
+
+    def test_sso_creates_nobody_above_the_user_limit(self):
+        with mock.patch.object(
+            persons_service, "is_user_limit_reached", return_value=True
+        ):
+            response = self._post_sso("jane@example.com", JANE)
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(Person.get_by(email="jane@example.com"))
 
     def test_sso_provisions_new_user_without_names(self):
         self._post_sso("nameless@example.com", {"country": ["fr"]})
