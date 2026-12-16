@@ -2,10 +2,12 @@ from flask import request
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
+from zou.app.blueprints.assets.schemas import CastingEntrySchema
 from zou.app.blueprints.breakdown.schemas import (
     AddAssetInstanceSchema,
     AddSceneAssetInstanceSchema,
     CastAssetSchema,
+    CastingsSchema,
 )
 from zou.app.mixin import ArgsMixin
 from zou.app.services import (
@@ -63,12 +65,10 @@ class CastingResource(MethodView):
         """
         Update entity casting
         """
-        casting = request.json
-        if not isinstance(casting, list):
-            return {
-                "error": True,
-                "message": "Request body must be a JSON array",
-            }, 400
+        casting = [
+            entry.model_dump(mode="json")
+            for entry in validation.validate_request_list(CastingEntrySchema)
+        ]
         permissions_service.check_manager_project_access(project_id)
         permissions_service.check_entities_belong_to_project(
             [entity_id], project_id
@@ -83,18 +83,18 @@ class EntitiesCastingResource(MethodView):
         """
         Update several entity castings
         """
-        castings = request.json
-        if not isinstance(castings, dict) or not all(
-            isinstance(casting, list) for casting in castings.values()
-        ):
-            return {
-                "error": True,
-                "message": "Request body must be a JSON object mapping "
-                "entity ids to casting arrays",
-            }, 400
+        castings = {
+            entity_id: [entry.model_dump(mode="json") for entry in casting]
+            for entity_id, casting in validation.validate_request_body(
+                CastingsSchema
+            ).root.items()
+        }
         permissions_service.check_manager_project_access(project_id)
         permissions_service.check_entities_belong_to_project(
             castings.keys(), project_id
+        )
+        breakdown_service.check_casting_assets(
+            cast for casting in castings.values() for cast in casting
         )
         return {
             entity_id: breakdown_service.update_casting(entity_id, casting)

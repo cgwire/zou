@@ -145,17 +145,6 @@ class CastingTestCase(BreakdownTestCase):
         self.assertEqual(link["nb_occurences"], 5)
         self.assertEqual(link["label"], "moving")
 
-    def test_a_cast_entry_missing_its_count_is_left_out(self):
-        breakdown_service.update_casting(
-            self.shot_id,
-            [
-                {"asset_id": self.asset_id, "nb_occurences": 1},
-                {"asset_id": self.asset_character_id},
-            ],
-        )
-
-        self.assertEqual(self.cast_asset_ids(self.shot_id), [self.asset_id])
-
     def test_a_casting_change_says_what_changed(self):
         """
         casting-update events must include added_asset_ids and

@@ -643,14 +643,31 @@ def get_episodes_casting_export_rows(project_id):
     return results
 
 
+def check_casting_assets(casting):
+    """
+    Make sure that the assets of the given casting exist. Call this before
+    you change a casting: an error in the middle leaves half of it.
+    """
+    asset_ids = {str(cast["asset_id"]) for cast in casting}
+    known_ids = {
+        str(entity_id)
+        for (entity_id,) in Entity.query.filter(
+            Entity.id.in_(asset_ids)
+        ).with_entities(Entity.id)
+    }
+    if asset_ids != known_ids:
+        unknown_ids = ", ".join(sorted(asset_ids - known_ids))
+        raise WrongParameterException(f"Unknown assets: {unknown_ids}")
+
+
 def update_casting(entity_id, casting):
     """
     Replace the casting of the given entity. The casting is a list of dicts
-    made of `asset_id`, `nb_occurences` and an optional `label`. Skip the
-    entries without `asset_id` or `nb_occurences`. On an episode, the removed
-    assets also leave the casting of its shots. Return the given casting.
+    made of `asset_id`, `nb_occurences` and an optional `label`. The links of
+    the assets that stay are kept. On an episode, the removed assets also
+    leave the casting of its shots. Return the given casting.
     """
-
+    check_casting_assets(casting)
     entity = entities_service.get_entity_raw(entity_id)
     entity_dict = entity.serialize(relations=True)
 
@@ -660,33 +677,35 @@ def update_casting(entity_id, casting):
     previous_asset_ids = {
         str(asset_id) for asset_id in entity_dict.get("entities_out") or []
     }
-    new_asset_ids = {
-        str(cast["asset_id"])
-        for cast in casting
-        if "asset_id" in cast and "nb_occurences" in cast
-    }
+    new_asset_ids = {str(cast["asset_id"]) for cast in casting}
     added_asset_ids = sorted(new_asset_ids - previous_asset_ids)
     removed_asset_ids = sorted(previous_asset_ids - new_asset_ids)
 
-    if entity_types_service.is_episode(entity_dict):
-        assets = _extract_removal(entity_dict, casting)
-        for asset_id in assets:
+    is_episode = entity_types_service.is_episode(entity_dict)
+    if is_episode:
+        for asset_id in removed_asset_ids:
             _remove_asset_from_episode_shots(asset_id, entity_id)
-    entity.update({"entities_out": [], "nb_entities_out": 0})
+    EntityLink.delete_all_by(
+        EntityLink.entity_out_id.in_(removed_asset_ids),
+        entity_in_id=entity.id,
+    )
     for cast in casting:
-        if "asset_id" in cast and "nb_occurences" in cast:
-            create_casting_link(
-                entity.id,
-                cast["asset_id"],
-                nb_occurences=cast["nb_occurences"],
-                label=cast.get("label", ""),
+        link = create_casting_link(
+            entity.id,
+            cast["asset_id"],
+            nb_occurences=cast["nb_occurences"],
+            label=cast.get("label") or "",
+        )
+        if is_episode:
+            # An asset that comes from a shot becomes an asset of the
+            # episode itself: it stays when it leaves the shot.
+            if link is not None and link.data:
+                link.update({"data": None})
+            events.emit(
+                "asset:update",
+                {"asset_id": cast["asset_id"]},
+                project_id=str(entity.project_id),
             )
-            if entity_types_service.is_episode(entity_dict):
-                events.emit(
-                    "asset:update",
-                    {"asset_id": cast["asset_id"]},
-                    project_id=str(entity.project_id),
-                )
 
     _announce_casting_change(entity, added_asset_ids, removed_asset_ids)
     return casting
@@ -865,21 +884,6 @@ def import_casting_link(entity, asset_id, nb_occurences, label):
         entities_service.clear_entity_cache(entity_id)
     else:
         link.update({"nb_occurences": nb_occurences, "label": label})
-
-
-def _extract_removal(entity, casting):
-    """
-    Return the assets removed from the casting of an entity: the assets that
-    it was linked to and that the new casting does not name.
-    """
-    assets = []
-    asset_map = {}
-    for cast in casting:
-        asset_map[cast["asset_id"]] = True
-    for entity_id in entity["entities_out"]:
-        if entity_id not in asset_map:
-            assets.append(entity_id)
-    return assets
 
 
 def _remove_asset_from_episode_shots(asset_id, episode_id):

@@ -1,5 +1,6 @@
 from tests.base import ApiDBTestCase
-from zou.app.models.entity import Entity
+from zou.app.models.entity import Entity, EntityLink
+from zou.app.utils import fields
 
 
 class ShotCastingTestCase(ApiDBTestCase):
@@ -58,6 +59,40 @@ class ShotCastingTestCase(ApiDBTestCase):
         self.assertEqual(cast_in[0]["shot_name"], self.shot.name)
         self.assertEqual(cast_in[0]["sequence_name"], self.sequence.name)
         self.assertEqual(cast_in[0]["episode_name"], self.episode.name)
+
+    def test_a_refused_casting_changes_nothing(self):
+        """
+        The casting was emptied, then written again link by link: an invalid
+        entry left half of it.
+        """
+        shot_id, asset_id = str(self.shot.id), str(self.asset.id)
+        other_id = str(self.asset_character.id)
+        base = f"/data/projects/{self.project.id}/entities"
+        cast = {"asset_id": asset_id, "nb_occurences": 2}
+        self.put(f"{base}/{shot_id}/casting", [cast], 200)
+        link_id = EntityLink.get_by(entity_in_id=shot_id).id
+
+        for wrong in (
+            {"asset_id": str(fields.gen_uuid()), "nb_occurences": 1},
+            {"asset_id": "wrong", "nb_occurences": 1},
+            {"asset_id": other_id, "nb_occurences": "many"},
+            {"nb_occurences": 1},
+        ):
+            with self.subTest(wrong=wrong):
+                casting = [{"asset_id": other_id, "nb_occurences": 1}, wrong]
+                self.put(f"{base}/{shot_id}/casting", casting, 400)
+                self.put(f"{base}/casting", {shot_id: casting}, 400)
+                links = EntityLink.get_all_by(entity_in_id=shot_id)
+                self.assertEqual([link.id for link in links], [link_id])
+
+        cast["nb_occurences"] = 3
+        self.put(
+            f"{base}/casting",
+            {shot_id: [cast, {"asset_id": other_id, "nb_occurences": 1}]},
+            200,
+        )
+        self.assertEqual(EntityLink.get_by(id=link_id).nb_occurences, 3)
+        self.assertEqual(len(EntityLink.get_all_by(entity_in_id=shot_id)), 2)
 
     def cast_three_assets_in(self, entity):
         """

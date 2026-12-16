@@ -5,8 +5,9 @@ Pydantic schemas for request body validation in the breakdown blueprint.
 from typing import Optional
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, RootModel
 
+from zou.app.blueprints.assets.schemas import CastingEntrySchema
 from zou.app.utils.validation import BaseSchema
 
 
@@ -46,3 +47,9 @@ class CastAssetSchema(BaseSchema):
     label: Optional[str] = Field(
         default=None, description="Casting label, omit to keep the current one"
     )
+
+
+class CastingsSchema(RootModel[dict[str, list[CastingEntrySchema]]]):
+    """
+    Body to replace several castings: a map of entity IDs to castings.
+    """
