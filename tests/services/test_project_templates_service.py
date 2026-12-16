@@ -1222,6 +1222,24 @@ class ProjectTemplateServiceTestCase(ApiDBTestCase):
             [str(self.task_status_wip.id)],
         )
 
+    def test_create_template_from_project_without_listed_statuses(self):
+        project_id = str(self.project.id)
+        projects_service.add_task_type_setting(
+            project_id, str(self.task_type.id)
+        )
+        projects_service.set_task_type_task_statuses(
+            project_id, str(self.task_type.id), [str(self.task_status.id)]
+        )
+        template = project_templates_service.create_template_from_project(
+            project_id, "From project"
+        )
+        self.assertEqual(
+            ProjectTemplateTaskTypeTaskStatusLink.query.filter_by(
+                project_template_id=template["id"]
+            ).count(),
+            1,
+        )
+
     def test_create_template_from_project_copies_task_statuses(self):
         project_id = str(self.project.id)
         projects_service.add_task_type_setting(

@@ -536,7 +536,7 @@ def _status_links_in_settings(status_links, settings):
     """
     Return the task status links of task types whose task type and task
     status are both in the settings of the given project or template. Do not
-    copy a stale link.
+    copy a stale link. Settings with no task status accept all of them.
     """
     task_type_ids = {task_type.id for task_type in settings.task_types}
     task_status_ids = {status.id for status in settings.task_statuses}
@@ -544,7 +544,7 @@ def _status_links_in_settings(status_links, settings):
         link
         for link in status_links
         if link.task_type_id in task_type_ids
-        and link.task_status_id in task_status_ids
+        and (not task_status_ids or link.task_status_id in task_status_ids)
     ]
 
 
