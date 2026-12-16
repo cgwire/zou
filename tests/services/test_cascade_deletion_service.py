@@ -463,9 +463,9 @@ class RemovePersonTestCase(DeletionTestCase):
         """
         Regression: the search filter groups of the person were deleted
         before the filters they hold, which the foreign key refused. A
-        shared group may hold the filter of someone else: it goes with the
-        group, as when the group is removed on its own. The groups of the
-        others stay.
+        shared group may hold the filter of someone else: it stays, out of
+        the group, as when the group is removed on its own. The groups of
+        the others stay.
         """
         person = Person.create(first_name="Jane", last_name="Doe")
         group = self.generate_search_filter_group(person)
@@ -477,9 +477,9 @@ class RemovePersonTestCase(DeletionTestCase):
             (Person, str(person.id)),
             (SearchFilterGroup, str(group.id)),
             (SearchFilter, str(own_filter.id)),
-            (SearchFilter, str(other_filter.id)),
         ]
         kept = [
+            (SearchFilter, str(other_filter.id)),
             (SearchFilterGroup, str(other_group.id)),
             (SearchFilter, str(kept_filter.id)),
         ]
@@ -490,6 +490,7 @@ class RemovePersonTestCase(DeletionTestCase):
             self.assertIsNone(model.get(row_id), model.__name__)
         for model, row_id in kept:
             self.assertIsNotNone(model.get(row_id), model.__name__)
+        self.assertIsNone(SearchFilter.get(kept[0][1]).search_filter_group_id)
 
     def test_a_protected_account_is_not_removed(self):
         self.addCleanup(

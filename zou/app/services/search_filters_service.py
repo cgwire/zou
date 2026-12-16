@@ -626,9 +626,9 @@ def _get_own_or_as_admin(model, instance_id, current_user):
 def remove_search_filters(**kw):
     """
     Delete the search filters and search filter groups that match the given
-    column values. When you delete a group, also delete all its filters,
-    whatever their owner. remove_filter_group is different: it keeps the
-    filters of the other members. Delete the filters first, because they
+    column values. If you give a person, the filters that other persons put
+    in the groups of this person stay, out of the group. If not, a group
+    takes all its filters with it. Delete the filters first, because they
     reference their group. A shared filter shows in the list of all the
     users. Thus, remove the memoized lists of all the users from the cache.
     """
@@ -636,10 +636,15 @@ def remove_search_filters(**kw):
     group_ids = SearchFilterGroup.query.with_entities(
         SearchFilterGroup.id
     ).filter_by(**kw)
-    SearchFilter.delete_all_by(
-        SearchFilter.search_filter_group_id.in_(group_ids)
-    )
     SearchFilter.delete_all_by(**kw)
+    is_in_group = SearchFilter.search_filter_group_id.in_(group_ids)
+    if "person_id" in kw:
+        SearchFilter.query.filter(is_in_group).update(
+            {"search_filter_group_id": None}, synchronize_session="fetch"
+        )
+        SearchFilter.commit()
+    else:
+        SearchFilter.delete_all_by(is_in_group)
     SearchFilterGroup.delete_all_by(**kw)
     clear_filter_cache()
     clear_filter_group_cache()
