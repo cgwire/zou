@@ -294,7 +294,7 @@ class ShotPreviewsResource(MethodView):
         permissions_service.check_project_access(shot["project_id"])
         permissions_service.check_entity_access(shot["id"])
         return playlists_service.get_entity_previews_by_task_type(
-            shot_id, with_rejected=not permissions.has_client_permissions()
+            shot_id, for_client=permissions.has_client_permissions()
         )
 
 
@@ -612,7 +612,9 @@ class ProjectEpisodeStatsResource(MethodView):
         ):
             raise permissions.PermissionDenied
         return stats_service.get_episode_stats_for_project(
-            project_id, only_assigned=permissions.has_vendor_permissions()
+            project_id,
+            only_assigned=permissions.has_vendor_permissions(),
+            for_client=permissions.has_client_permissions(),
         )
 
 

@@ -143,9 +143,12 @@ class ProjectPlaylistResource(MethodView):
         permissions_service.check_playlist_read_access(playlist)
         # The web client loads annotations on demand, so remove the large
         # annotation blobs from this payload.
-        return playlists_service.get_playlist_with_preview_file_revisions(
+        playlist = playlists_service.get_playlist_with_preview_file_revisions(
             playlist_id, with_annotations=False
         )
+        if permissions.has_client_permissions():
+            return playlists_service.remove_hidden_task_types(playlist)
+        return playlist
 
 
 class EntityPreviewsResource(MethodView):
@@ -160,7 +163,7 @@ class EntityPreviewsResource(MethodView):
         permissions_service.check_project_access(entity["project_id"])
         permissions_service.check_entity_access(entity_id)
         return playlists_service.get_entity_previews_by_task_type(
-            entity_id, with_rejected=not permissions.has_client_permissions()
+            entity_id, for_client=permissions.has_client_permissions()
         )
 
 

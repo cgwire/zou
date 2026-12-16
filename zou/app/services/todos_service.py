@@ -12,6 +12,7 @@ from zou.app.models.task import Task, TaskPersonLink
 from zou.app.models.task_status import TaskStatus
 from zou.app.models.task_type import TaskType
 from zou.app.services import (
+    entities_service,
     permissions_service,
     persons_service,
     projects_service,
@@ -776,10 +777,12 @@ def get_tasks_for_project(
     only_assigned=False,
     limit=None,
     cursor_id=None,
+    for_client=False,
 ):
     """
     Return all tasks of the given project. If only_assigned is True,
-    return only the tasks assigned to the current user. Return all of them,
+    return only the tasks assigned to the current user. If for_client is
+    True, remove the tasks whose type is hidden from the clients. Return all,
     a page of them, or the tasks after a cursor (see
     query_utils.get_paginated_results).
     """
@@ -806,6 +809,11 @@ def get_tasks_for_project(
 
     if only_assigned:
         query = query.filter(persons_service.build_assignee_filter())
+
+    if for_client:
+        query = query.filter(
+            entities_service.build_client_visible_task_filter()
+        )
 
     return query_utils.get_paginated_results(
         query, page, limit, relations=True, cursor_id=cursor_id

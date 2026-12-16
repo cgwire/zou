@@ -275,6 +275,26 @@ def get_playlist_with_preview_file_revisions(
     return playlist_dict
 
 
+def remove_hidden_task_types(playlist_dict):
+    """
+    Remove from each entry of the playlist dict the previews of the task
+    types that are hidden from the clients. The task type that the entry
+    shows stays: the studio chose to send it. Return the playlist dict.
+    """
+    hidden_ids = entities_service.get_client_hidden_task_type_ids(
+        playlist_dict["project_id"]
+    )
+    for shot in playlist_dict["shots"] if hidden_ids else []:
+        task_id = shot.get("preview_file_task_id")
+        shot["preview_files"] = {
+            task_type_id: previews
+            for task_type_id, previews in dict(shot["preview_files"]).items()
+            if task_type_id not in hidden_ids
+            or any(preview["task_id"] == task_id for preview in previews)
+        }
+    return playlist_dict
+
+
 def _add_build_job_infos_to_playlist_dict(playlist, playlist_dict):
     """
     Add the build jobs of the playlist to a playlist dict, newest first.
@@ -396,20 +416,21 @@ def set_preview_files_for_entities(playlist_dict, with_annotations=True):
     return playlist_dict, preview_file_map
 
 
-def get_entity_previews_by_task_type(entity_id, with_rejected=True):
+def get_entity_previews_by_task_type(entity_id, for_client=False):
     """
     Return all the preview files of the given entity, with their
     annotations, as a dict. The keys are task type IDs. The values are
-    preview lists grouped by revision. If with_rejected is False, the
-    previews that the studio rejected are not in the lists.
+    preview lists grouped by revision. If for_client is True, the previews
+    that the studio rejected and the task types that are hidden from the
+    clients are not in the dict.
     """
     return get_entities_previews_by_task_type(
-        [entity_id], with_rejected=with_rejected
+        [entity_id], for_client=for_client
     ).get(str(entity_id), {})
 
 
 def get_entities_previews_by_task_type(
-    entity_ids, with_annotations=True, with_rejected=True
+    entity_ids, with_annotations=True, for_client=False
 ):
     """
     Return the preview files of the given entities in one query, as a dict
@@ -452,8 +473,11 @@ def get_entities_previews_by_task_type(
         .order_by(PreviewFile.revision.desc())
         .order_by(PreviewFile.created_at)
     )
-    if not with_rejected:
-        query = query.filter(PreviewFile.validation_status != "rejected")
+    if for_client:
+        query = query.filter(
+            PreviewFile.validation_status != "rejected",
+            entities_service.build_client_visible_task_filter(),
+        )
 
     task_previews = {}
     for (

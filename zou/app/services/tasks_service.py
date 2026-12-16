@@ -94,7 +94,8 @@ def filter_tasks_by_projects(
     """
     Return the given task query limited by the given project filter. On the
     given vendor projects, keep only the tasks assigned to the current user.
-    On the given client projects, remove the tasks of the concepts.
+    On the given client projects, remove the tasks of the concepts and the
+    tasks whose type is hidden from the clients.
     """
     query = query.join(Project).filter(projects_filter)
     if client_project_ids:
@@ -108,7 +109,10 @@ def filter_tasks_by_projects(
         query = query.filter(
             or_(
                 Task.project_id.not_in(client_project_ids),
-                Task.entity_id.not_in(concept_ids),
+                and_(
+                    Task.entity_id.not_in(concept_ids),
+                    entities_service.build_client_visible_task_filter(),
+                ),
             )
         )
     if vendor_project_ids:
@@ -338,7 +342,11 @@ def _convert_rows_to_detailed_tasks(rows, relations=False):
     )
     if relations and task_dicts:
         attach_assignee_ids(task_dicts)
-    return entities_service.blank_tasks_for_current_user(task_dicts)
+    if not task_dicts:
+        return task_dicts
+    return entities_service.blank_tasks_for_current_user(
+        task_dicts, task_dicts[0]["project_id"]
+    )
 
 
 def attach_assignee_ids(task_dicts):
@@ -565,8 +573,10 @@ def get_tasks_for_entity_and_task_type(entity_id, task_type_id):
         .order_by(Task.name)
         .all()
     )
+    if not tasks:
+        return []
     return entities_service.blank_tasks_for_current_user(
-        Task.serialize_list(tasks)
+        Task.serialize_list(tasks), tasks[0].project_id
     )
 
 

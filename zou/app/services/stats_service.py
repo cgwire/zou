@@ -10,6 +10,7 @@ from zou.app.models.project import Project
 from zou.app.models.task import Task
 from zou.app.models.task_status import TaskStatus
 from zou.app.services import (
+    entities_service,
     persons_service,
 )
 
@@ -83,20 +84,23 @@ def get_main_stats():
     }
 
 
-def get_episode_stats_for_project(project_id, only_assigned=False):
+def get_episode_stats_for_project(
+    project_id, only_assigned=False, for_client=False
+):
     """
     Return the number of tasks of the given project, by task status, task
-    type and episode.
+    type and episode. If for_client is True, do not count the tasks whose
+    type is hidden from the clients.
     """
     results = {}
-    episode_counts = _get_episode_counts(project_id, only_assigned)
+    episode_counts = _get_episode_counts(project_id, only_assigned, for_client)
     for data in episode_counts:
         add_entry_to_stats(results, *data)
         add_entry_to_all_stats(results, *data)
     return results
 
 
-def _get_episode_counts(project_id, only_assigned=False):
+def _get_episode_counts(project_id, only_assigned=False, for_client=False):
     """
     Count the tasks of a project by episode, task type and task status.
     Also give the sums of their frames and drawings.
@@ -133,6 +137,11 @@ def _get_episode_counts(project_id, only_assigned=False):
 
     if only_assigned:
         query = query.filter(persons_service.build_assignee_filter())
+
+    if for_client:
+        query = query.filter(
+            entities_service.build_client_visible_task_filter()
+        )
 
     return query.all()
 

@@ -2,6 +2,7 @@ import os
 
 from tests.base import ApiDBTestCase
 from zou.app.models.chat import Chat
+from zou.app.models.playlist import Playlist
 from zou.app.services import chats_service, news_service, projects_service
 
 
@@ -100,6 +101,106 @@ class ClientHiddenStatsTestCase(ApiDBTestCase):
         )
         self.log_in_manager()
         self.get(self.path, 200)
+
+
+class ClientHiddenTaskTypeTestCase(ApiDBTestCase):
+    """
+    A task type that the project hides from its clients is in no listing of
+    the client. The studio still sees it, and a playlist still shows the
+    preview that the studio put in it.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.generate_base_context()
+        self.generate_shot_suite()
+        self.generate_fixture_person()
+        self.generate_fixture_assigner()
+        self.generate_fixture_shot_task()
+        self.preview_file = self.generate_fixture_preview_file(
+            task_id=self.shot_task.id
+        )
+        # The preview fixture also creates the task of an asset.
+        self.task.delete()
+        self.generate_fixture_user_client()
+        self.project_id = str(self.project.id)
+        self.shot_id = str(self.shot.id)
+        self.task_type_id = str(self.shot_task.task_type_id)
+        projects_service.add_team_member(
+            self.project_id, self.user_client["id"]
+        )
+
+    def set_visible(self, is_visible):
+        projects_service.add_task_type_setting(
+            self.project_id, self.task_type_id, is_client_visible=is_visible
+        )
+
+    def read_listings(self):
+        shots = self.get(f"data/shots/with-tasks?project_id={self.project_id}")
+        stats = self.get(f"data/projects/{self.project_id}/episodes/stats")
+        tasks = self.get(f"data/projects/{self.project_id}/tasks")
+        return {
+            "shots with tasks": shots[0]["tasks"],
+            "shot": self.get(f"data/shots/{self.shot_id}")["tasks"],
+            "shot tasks": self.get(f"data/shots/{self.shot_id}/tasks"),
+            "project tasks": tasks,
+            "all tasks": self.get("data/tasks"),
+            "episode stats": stats,
+            "previews": self.get(f"data/shots/{self.shot_id}/preview-files"),
+        }
+
+    def test_the_client_sees_no_task_of_a_hidden_type(self):
+        self.set_visible(True)
+        self.log_in_client()
+        for name, listing in self.read_listings().items():
+            with self.subTest(visible=name):
+                self.assertTrue(listing)
+
+        self.set_visible(False)
+        for name, listing in self.read_listings().items():
+            with self.subTest(hidden=name):
+                self.assertFalse(listing)
+
+        self.log_in_admin()
+        for name, listing in self.read_listings().items():
+            with self.subTest(studio=name):
+                self.assertTrue(listing)
+
+    def test_the_project_tasks_change_with_the_setting(self):
+        self.set_visible(True)
+        self.log_in_client()
+        path = f"data/projects/{self.project_id}/tasks"
+        etag = self.app.get(path, headers=self.auth_headers).headers["ETag"]
+        self.set_visible(False)
+        response = self.app.get(
+            path, headers={**self.auth_headers, "If-None-Match": etag}
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_a_playlist_keeps_only_the_preview_it_shows(self):
+        self.set_visible(False)
+        for shown, expected in (
+            (str(self.preview_file.id), [self.task_type_id]),
+            (None, []),
+        ):
+            with self.subTest(shown=shown):
+                playlist = self.generate_fixture_playlist(
+                    f"Playlist {shown}", for_client=True
+                )
+                shot = {"entity_id": self.shot_id}
+                if shown is not None:
+                    shot["preview_file_id"] = shown
+                Playlist.get(playlist["id"]).update({"shots": [shot]})
+                path = (
+                    f"data/projects/{self.project_id}"
+                    f"/playlists/{playlist['id']}"
+                )
+                self.log_in_client()
+                result = self.get(path)["shots"][0]["preview_files"]
+                self.assertEqual(list(result), expected)
+                self.log_in_admin()
+                result = self.get(path)["shots"][0]["preview_files"]
+                self.assertEqual(list(result), [self.task_type_id])
 
 
 class ClientOpenTasksTestCase(ApiDBTestCase):

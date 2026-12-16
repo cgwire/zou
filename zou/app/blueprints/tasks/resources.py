@@ -768,9 +768,13 @@ class ProjectTasksResource(MethodView, ArgsMixin):
         # project, which the episode filter reads.
         current_user = persons_service.get_current_user()
         episode_id = self.get_episode_id()
+        is_client = permissions.has_client_permissions()
         etag = http_cache.build_etag(
             tasks_service.get_project_tasks_fingerprint(
-                project_id, episode_filter=episode_id is not None
+                project_id,
+                # The row of the project also changes with the task types that
+                # are hidden from the clients.
+                episode_filter=episode_id is not None or is_client,
             ),
             current_user["id"],
             permissions.get_effective_role(),
@@ -783,14 +787,17 @@ class ProjectTasksResource(MethodView, ArgsMixin):
             task_type_id=task_type_id,
             episode_id=episode_id,
             only_assigned=permissions.has_vendor_permissions(),
+            for_client=is_client,
             **self.get_paging(),
         )
         if isinstance(tasks, dict):
             tasks["data"] = entities_service.blank_tasks_for_current_user(
-                tasks["data"]
+                tasks["data"], project_id
             )
         else:
-            tasks = entities_service.blank_tasks_for_current_user(tasks)
+            tasks = entities_service.blank_tasks_for_current_user(
+                tasks, project_id
+            )
         return http_cache.json_response(tasks, etag)
 
 
