@@ -39,6 +39,7 @@ class AssetInstanceResource(BaseModelResource):
             "asset_id",
             "scene_id",
             "target_asset_id",
+            "shots",
         ]
 
     @jwt_required()
