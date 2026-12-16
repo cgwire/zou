@@ -1,7 +1,7 @@
 import hashlib
 import unittest
 
-from zou.app.utils.string import mask_secret, strtobool
+from zou.app.utils.string import mask_email, mask_secret, strtobool
 
 
 class StringTestCase(unittest.TestCase):
@@ -28,6 +28,11 @@ class StringTestCase(unittest.TestCase):
             strtobool("maybe")
         with self.assertRaises(ValueError):
             strtobool("")
+
+    def test_mask_email_keeps_the_first_letter_and_the_domain(self):
+        self.assertEqual(mask_email("frank@example.com"), "f***@example.com")
+        self.assertEqual(mask_email("not an email"), "***")
+        self.assertEqual(mask_email(None), "***")
 
     def test_mask_secret_keeps_the_ends_and_a_fingerprint(self):
         token = "xoxb-1234567890-secretsecret-abcd"
