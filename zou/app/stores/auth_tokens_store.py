@@ -22,6 +22,15 @@ def add(key, token, ttl=None):
     return revoked_tokens_store.set(key, token, ex=ttl)
 
 
+def add_once(key, token, ttl):
+    """
+    Store the given value at the given key, for ttl seconds, if the key does
+    not exist. Return True if this call stored it: if two calls use the same
+    key, only one of them returns True.
+    """
+    return bool(revoked_tokens_store.set(key, token, ex=ttl, nx=True))
+
+
 def get(key):
     """
     Return the value stored at the given key, or None if there is no

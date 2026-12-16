@@ -70,6 +70,10 @@ MAX_LOGIN_LOCKOUT_DELAY = timedelta(minutes=15)
 LOGIN_LOCKOUT_STEP = 1000
 APP_LOGIN_CODE_TTL = 60
 EMAIL_OTP_COOLDOWN = 60
+# In seconds. A TOTP is valid during its own period of 30 seconds, the previous
+# one and the next one.
+TOTP_VALIDITY = 90
+FIDO_CHALLENGE_TTL = 300
 
 # The methods that replace the preferred method if it is disabled, in
 # order of preference.
@@ -660,12 +664,16 @@ def _remove_spaces(code):
     return "".join(str(code).split())
 
 
-def check_totp(person, totp):
+def check_totp(person, totp, consume=True):
     """
-    Check the TOTP of a person. The spaces typed in the code are ignored.
+    Check the TOTP of a person. A correct code works one time only, unless
+    consume is False. The spaces typed in the code are ignored.
     """
-    return pyotp.TOTP(person["totp_secret"]).verify(
-        _remove_spaces(totp), valid_window=1
+    code = _remove_spaces(totp)
+    if not pyotp.TOTP(person["totp_secret"]).verify(code, valid_window=1):
+        return False
+    return not consume or auth_tokens_store.add_once(
+        f"totp-used-{person['id']}-{code}", "true", TOTP_VALIDITY
     )
 
 
@@ -700,11 +708,15 @@ def check_recovery_code(person, recovery_code):
 
 def check_fido(person, authentication_response):
     """
-    Check the FIDO authentication of a person.
+    Check the FIDO authentication of a person. A challenge works one time
+    only. The session is a signed cookie: a copy of it keeps the state after
+    the login, so the store tells whether the challenge is still valid.
     """
     try:
         state = session.pop(f"fido-state-{person['id']}")
     except KeyError:
+        return False
+    if auth_tokens_store.delete(f"fido-challenge-{state['challenge']}") != 1:
         return False
     try:
         # Get fido_credentials from the database: the serialized person
@@ -753,7 +765,7 @@ def enable_totp(person_id, totp, check_existing_factor=None):
     person = Person.get(person_id)
     if person.totp_enabled:
         raise TOTPAlreadyEnabledException()
-    if not check_totp(person.serialize(), totp):
+    if not check_totp(person.serialize(), totp, consume=False):
         raise WrongOTPException
     if check_existing_factor is not None:
         check_existing_factor()
@@ -1042,6 +1054,9 @@ def get_challenge_fido(person_id):
         ),
     )
     session[f"fido-state-{person.id}"] = state
+    auth_tokens_store.add(
+        f"fido-challenge-{state['challenge']}", "true", ttl=FIDO_CHALLENGE_TTL
+    )
     return dict(options.public_key)
 
 

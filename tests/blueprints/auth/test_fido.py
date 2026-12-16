@@ -236,6 +236,16 @@ class FidoRoutesTestCase(ApiDBTestCase):
         tokens = self._log_in_with_key(private_key, credential_id, challenge)
         self.assertIn("access_token", tokens)
 
+    def test_a_copied_login_cannot_be_played_again(self):
+        credential_id = b"\x02" * 32
+        private_key = self._register_software_key(credential_id)
+        challenge = self.get(f"auth/fido?email={self.user['email']}")
+        # The session cookie holds the state of the challenge.
+        session_cookie = self.app.get_cookie("session").value
+        self._log_in_with_key(private_key, credential_id, challenge)
+        self.app.set_cookie("session", session_cookie)
+        self._log_in_with_key(private_key, credential_id, challenge, 400)
+
     def test_log_in_with_a_credential_id_starting_with_zero(self):
         # About one random ID in 256 starts with a zero byte. Its leading
         # zero bytes were lost on save: the browser was offered a shorter
