@@ -1051,7 +1051,7 @@ def get_cast_in(asset_id):
             "shot_id": fields.serialize_value(link.entity_in_id),
             "shot_name": entity_name,
             "sequence_name": sequence_name,
-            "episode_id": str(episode_id),
+            "episode_id": fields.serialize_value(episode_id),
             "episode_name": episode_name,
             "preview_file_id": fields.serialize_value(entity_preview_file_id),
             "nb_occurences": link.nb_occurences,

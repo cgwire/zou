@@ -591,6 +591,12 @@ class CastingListingTestCase(BreakdownTestCase):
         self.assertEqual(cast_in[0]["shot_name"], self.shot.name)
         self.assertEqual(cast_in[0]["sequence_name"], self.sequence.name)
         self.assertEqual(cast_in[0]["episode_name"], self.episode.name)
+        self.assertEqual(cast_in[0]["episode_id"], str(self.episode.id))
+
+        # Without episodes, Kitsu opened the page of an episode "None".
+        self.sequence.update({"parent_id": None})
+        cast_in = breakdown_service.get_cast_in(self.asset_character_id)
+        self.assertIsNone(cast_in[0]["episode_id"])
 
 
 class AssetInstanceTestCase(BreakdownTestCase):
