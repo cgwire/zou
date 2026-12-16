@@ -17,6 +17,7 @@ from zou.app.services import (
     task_types_service,
     tasks_service,
 )
+from zou.app.utils import fields
 
 
 class CommentRoutesTestCase(CommentTestCase):
@@ -337,6 +338,64 @@ class CommentRoutesTestCase(CommentTestCase):
         reply = comment["replies"][0]
         self.assertEqual(reply["person"]["id"], reply["person_id"])
         self.assertEqual(reply["person"]["full_name"], "John Did")
+
+    def test_an_artist_does_not_read_the_reply_of_a_client(self):
+        projects_service.add_team_member(
+            self.project.id, self.user_client["id"]
+        )
+        comment_id = self.comment["id"]
+        Comment.get(comment_id).update({"for_client": True})
+        comments_service.clear_comment_cache(comment_id)
+        reply_path = f"/data/tasks/{self.task.id}/comments/{comment_id}/reply"
+        self.post(reply_path, {"text": "From the studio"}, 200)
+        self.log_in_client()
+        self.upload_file(
+            reply_path,
+            self.get_fixture_file_path("thumbnails/th01.png"),
+            code=200,
+            extra_fields={"text": "From the client"},
+        )
+
+        def read_replies():
+            listed = self.get(f"/data/tasks/{self.task.id}/comments")
+            comments = [
+                next(c for c in listed if c["id"] == comment_id),
+                self.get(f"/data/comments/{comment_id}"),
+                self.get(f"/data/tasks/{self.task.id}/comments/{comment_id}"),
+            ]
+            self.assertEqual(
+                [len(c["attachment_files"]) for c in comments[:2]],
+                [len(comments[0]["replies"]) - 1] * 2,
+            )
+            return [
+                [reply["text"] for reply in comment["replies"]]
+                for comment in comments
+            ]
+
+        both = ["From the studio", "From the client"]
+        self.assertEqual(read_replies(), [both] * 3)
+        self.log_in_admin()
+        self.assertEqual(read_replies(), [both] * 3)
+        self.an_artist_of_the_team()
+        self.assertEqual(read_replies(), [["From the studio"]] * 3)
+
+    def test_an_artist_reads_the_reply_of_a_deleted_person(self):
+        comment = Comment.get(self.comment["id"])
+        comment.update(
+            {
+                "replies": [
+                    {
+                        "id": str(fields.gen_uuid()),
+                        "text": "From a former member",
+                        "person_id": str(fields.gen_uuid()),
+                    }
+                ]
+            }
+        )
+        comments_service.clear_comment_cache(self.comment["id"])
+        self.an_artist_of_the_team()
+        listed = self.get(f"/data/tasks/{self.task.id}/comments")
+        self.assertEqual(len(listed[0]["replies"]), 1)
 
     def test_reply_comment(self):
         reply = self.post(

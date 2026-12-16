@@ -1362,6 +1362,10 @@ def get_comments(task_id, is_client=False, is_manager=False):
                 comment["id"], []
             )
         embed_reply_authors(comments)
+        if not is_client and not is_manager:
+            remove_client_replies(
+                comments, tasks_service.get_task(task_id)["project_id"]
+            )
 
     if is_client:
         tmp_comments = []
@@ -1403,7 +1407,7 @@ def prepare_query(task_id, is_client, is_manager):
     """
     Build the comment query of a task. If the caller is not a manager and not a
     client, the caller does not get the comments of clients. get_comments does
-    the scoping of a client after this query.
+    the scoping of a client after this query, and removes the client replies.
     """
     Editor = aliased(Person, name="editor_id")
     query = (
@@ -1439,6 +1443,45 @@ def prepare_query(task_id, is_client, is_manager):
             func.coalesce(ProjectPersonLink.role, Person.role) != "client"
         )
     return query
+
+
+def remove_client_replies(comments, project_id):
+    """
+    Remove, in place, the replies of the clients of the given project and the
+    attachments of these replies. An artist and a vendor do not read what a
+    client writes (see permissions_service.can_read_reply).
+    """
+    team_roles = projects_service.get_team_roles(str(project_id))
+    persons_map = persons_service.get_short_persons_map(
+        [
+            reply["person_id"]
+            for comment in comments
+            for reply in comment.get("replies") or []
+            if reply.get("person_id")
+        ]
+    )
+
+    def is_from_client(reply):
+        # The author can be deleted: then the map does not have them.
+        person = persons_map.get(reply.get("person_id"), {})
+        role = team_roles.get(reply.get("person_id")) or person.get("role")
+        return role == "client"
+
+    for comment in comments:
+        replies = comment.get("replies") or []
+        hidden_ids = {
+            reply["id"] for reply in replies if is_from_client(reply)
+        }
+        if not hidden_ids:
+            continue
+        comment["replies"] = [
+            reply for reply in replies if reply["id"] not in hidden_ids
+        ]
+        comment["attachment_files"] = [
+            attachment_file
+            for attachment_file in comment.get("attachment_files") or []
+            if str(attachment_file["reply_id"]) not in hidden_ids
+        ]
 
 
 def embed_reply_authors(comments):

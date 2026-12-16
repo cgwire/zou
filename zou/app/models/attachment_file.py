@@ -43,6 +43,7 @@ class AttachmentFile(db.Model, BaseMixin, SerializerMixin):
                 "name": self.name,
                 "extension": self.extension,
                 "size": self.size,
+                "reply_id": self.reply_id,
             }
         )
 

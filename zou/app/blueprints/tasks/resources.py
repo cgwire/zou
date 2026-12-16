@@ -177,6 +177,13 @@ class TaskCommentResource(MethodView):
         permissions_service.check_comment_access(
             comment["id"], comment=comment
         )
+        if not (
+            permissions.has_client_permissions()
+            or permissions.has_at_least_supervisor_permissions()
+        ):
+            comments_service.remove_client_replies(
+                [comment], tasks_service.get_task(task_id)["project_id"]
+            )
         return comment
 
     @jwt_required()

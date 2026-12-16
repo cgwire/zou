@@ -113,6 +113,14 @@ class CommentResource(BaseModelResource):
                 )
             )
 
+        if not (
+            is_client or permissions.has_at_least_supervisor_permissions()
+        ):
+            task = tasks_service.get_task(result["object_id"])
+            comments_service.remove_client_replies(
+                [result], task["project_id"]
+            )
+
         with_previews = self.get_bool_parameter("with_previews", "false")
         if (
             with_previews
