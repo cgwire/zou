@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 import pytest
+from rq.exceptions import DuplicateJobError
 from sqlalchemy import event
 
 from tests.base import ApiDBTestCase
@@ -823,6 +824,15 @@ class MoviePrefixesTestCase(ApiDBTestCase):
             "exists_movie",
             side_effect=lambda prefix, _id: prefix == stored_prefix,
         )
+
+    def test_a_queue_out_of_reach_does_not_stop_the_movie(self):
+        with patch.object(
+            files_service.config, "ENABLE_JOB_QUEUE", True
+        ), patch.object(files_service.queue_store, "job_queue") as queue:
+            for error in (ConnectionError("redis"), DuplicateJobError()):
+                queue.enqueue.side_effect = error
+                files_service.record_movie_prefixes_later("id", "lowdef", None)
+        self.assertEqual(queue.enqueue.call_count, 2)
 
     def test_stored_prefix_comes_first(self):
         self.assertEqual(
