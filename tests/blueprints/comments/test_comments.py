@@ -1,3 +1,4 @@
+import json
 import os
 
 from tests.blueprints.comments.base import (
@@ -6,6 +7,7 @@ from tests.blueprints.comments.base import (
 )
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.comment import Comment
+from zou.app.models.preview_file import PreviewFile
 from zou.app.models.project import Project, ProjectTaskStatusLink
 from zou.app.models.task import Task
 from zou.app.models.task_status import TaskStatus
@@ -132,6 +134,36 @@ class CommentRoutesTestCase(CommentTestCase):
             c["text"] for c in comments_service.get_comments(self.task.id)
         ]
         self.assertNotIn("refused", texts)
+
+    def test_a_client_cannot_add_previews_to_a_batch(self):
+        projects_service.add_team_member(
+            self.project.id, self.user_client["id"]
+        )
+        self.task_status.update({"is_client_allowed": True})
+        task_types_service.clear_task_status_cache(str(self.task_status.id))
+        self.log_in_client()
+        comment = {
+            "task_id": str(self.task.id),
+            "task_status_id": str(self.task_status.id),
+            "text": "From the client",
+        }
+        fixture = self.get_fixture_file_path("thumbnails/th01.png")
+        for path in [
+            "/actions/tasks/batch-comment",
+            f"/actions/tasks/{self.task.id}/batch-comment",
+        ]:
+            for kind, code in [("preview", 403), ("attachment", 201)]:
+                with open(fixture, "rb") as image:
+                    response = self.app.post(
+                        path,
+                        data={
+                            "comments": json.dumps([comment]),
+                            f"{kind}_file-0": (image, "th01.png"),
+                        },
+                        headers=self.base_headers,
+                    )
+                self.assertEqual(response.status_code, code, (path, kind))
+        self.assertEqual(PreviewFile.query.count(), 0)
 
     def test_comment_many_tasks(self):
         result = self.post(

@@ -996,10 +996,14 @@ class BaseBatchComment(BaseNewPreviewFilePicture, ArgsMixin):
 
         # Check all the comments before the first write. Then, if the route
         # refuses one comment, it posts no part of the batch.
-        for comment in args["comments"]:
+        for i, comment in enumerate(args["comments"]):
             if task_id is None:
                 permissions_service.check_task_action_access(
                     comment["task_id"]
+                )
+            if self.get_comment_files("preview_file", i):
+                permissions_service.check_task_work_access(
+                    task_id or comment["task_id"]
                 )
 
             project_id = tasks_service.get_task(task_id or comment["task_id"])[
