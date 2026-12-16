@@ -365,6 +365,21 @@ def get_open_project_ids():
     return [project["id"] for project in get_open_projects()]
 
 
+def get_managed_open_project_ids():
+    """
+    Return the open project ids that the current user manages. A person
+    with the manager role can be a client or a vendor on one project. For
+    an admin, return all the open project ids.
+    """
+    project_ids = get_open_project_ids()
+    if permissions.has_admin_permissions():
+        return project_ids
+    managed_ids = set(get_project_ids_with_roles("manager"))
+    return [
+        project_id for project_id in project_ids if project_id in managed_ids
+    ]
+
+
 def get_projects(name=None):
     """
     Return all the projects whose team includes the current user.
