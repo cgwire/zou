@@ -3,10 +3,7 @@ import uuid
 from flask import current_app
 from sqlalchemy import func
 
-from zou.app.exceptions import (
-    StatusAutomationNotFoundException,
-    WrongParameterException,
-)
+from zou.app.exceptions import WrongParameterException
 from zou.app.models.entity_type import EntityType
 from zou.app.models.project import ProjectStatusAutomationLink
 from zou.app.models.project_template import (
@@ -19,7 +16,7 @@ from zou.app.models.status_automation import (
 )
 from zou.app.models.task_status import TaskStatus
 from zou.app.models.task_type import TaskType
-from zou.app.services import base_service, entity_types_service
+from zou.app.services import entity_types_service
 from zou.app.utils import cache, fields
 
 TRIGGER_OPERATORS = ("and", "or")
@@ -44,17 +41,6 @@ def get_status_automations():
     Return all status automations.
     """
     return fields.serialize_models(StatusAutomation.get_all())
-
-
-def get_status_automation_raw(status_automation_id):
-    """
-    Return the status automation that has the given ID, as an active record.
-    """
-    return base_service.get_instance(
-        StatusAutomation,
-        status_automation_id,
-        StatusAutomationNotFoundException,
-    )
 
 
 def guard_status_automation_deletion(status_automation_id):

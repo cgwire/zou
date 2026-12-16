@@ -492,7 +492,7 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
         )
         self.assertEqual(result["shots"][0]["preview_file_status"], "")
 
-    def test_generate_playlisted_entity_from_task(self):
+    def test_generate_playlisted_entities_from_tasks(self):
         self.generate_fixture_preview_files()
         task_id = self.task.id
         task_type_id = str(self.task.task_type_id)
@@ -502,9 +502,9 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
         task_type_links = projects_service.get_task_type_links(
             self.task.project_id, for_entity
         )
-        shot = playlists_service.generate_playlisted_entity_from_task(
-            task_id, task_type_links
-        )
+        shot = playlists_service.generate_playlisted_entities_from_tasks(
+            [task_id], task_type_links
+        )[0]
         self.assertEqual(str(self.shot.id), shot["id"])
         self.assertEqual(shot["parent_name"], "S01")
         self.assertEqual(len(shot["preview_files"][task_type_id]), 2)
@@ -514,9 +514,9 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
         task_type_links = projects_service.get_task_type_links(
             self.task.project_id, for_entity
         )
-        asset = playlists_service.generate_playlisted_entity_from_task(
-            task_id, task_type_links
-        )
+        asset = playlists_service.generate_playlisted_entities_from_tasks(
+            [task_id], task_type_links
+        )[0]
         self.assertEqual(str(self.asset.id), asset["id"])
         self.assertEqual(asset["parent_name"], "Props")
         self.assertEqual(asset["preview_files"], {})
@@ -962,9 +962,9 @@ class PlaylistsServiceSmallTestCase(ApiDBTestCase):
     def test_a_sequence_entry_is_placed_under_its_episode(self):
         # The production has no episode yet: the sequence has no parent.
         orphan_task = self.generate_fixture_sequence_task()
-        orphan = playlists_service.generate_playlisted_entity_from_task(
-            orphan_task.id, []
-        )
+        orphan = playlists_service.generate_playlisted_entities_from_tasks(
+            [orphan_task.id], []
+        )[0]
         self.assertEqual(orphan["id"], str(self.sequence.id))
         self.assertEqual(orphan["parent_name"], "")
         self.assertEqual(orphan["episode_name"], "")
@@ -972,9 +972,9 @@ class PlaylistsServiceSmallTestCase(ApiDBTestCase):
         episode = self.generate_fixture_episode()
         sequence = self.generate_fixture_sequence("S02", episode_id=episode.id)
         task = self.generate_fixture_sequence_task("S02 task")
-        entry = playlists_service.generate_playlisted_entity_from_task(
-            task.id, []
-        )
+        entry = playlists_service.generate_playlisted_entities_from_tasks(
+            [task.id], []
+        )[0]
         self.assertEqual(entry["id"], str(sequence.id))
         self.assertEqual(entry["parent_name"], "E01")
         self.assertEqual(entry["episode_id"], str(episode.id))
@@ -983,9 +983,9 @@ class PlaylistsServiceSmallTestCase(ApiDBTestCase):
     def test_an_episode_entry_has_no_parent(self):
         task = self.generate_fixture_episode_task()
 
-        entry = playlists_service.generate_playlisted_entity_from_task(
-            task.id, []
-        )
+        entry = playlists_service.generate_playlisted_entities_from_tasks(
+            [task.id], []
+        )[0]
 
         self.assertEqual(entry["id"], str(self.episode.id))
         self.assertEqual(entry["name"], "E01")
@@ -1008,8 +1008,8 @@ class PlaylistsServiceSmallTestCase(ApiDBTestCase):
             {"task_type_id": str(self.task_type_layout.id)},
         ]
 
-        entry = playlists_service.generate_playlisted_entity_from_task(
-            task.id, task_type_links
-        )
+        entry = playlists_service.generate_playlisted_entities_from_tasks(
+            [task.id], task_type_links
+        )[0]
 
         self.assertEqual(entry["preview_file_id"], str(preview.id))

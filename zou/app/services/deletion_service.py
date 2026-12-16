@@ -708,22 +708,3 @@ def remove_old_notifications(days_old=90):
     Remove the notifications that are older than *days_old*.
     """
     _remove_older_than(Notification, Notification.created_at, days_old)
-
-
-def remove_preview_file_row(preview_file_id):
-    """
-    Delete a preview file row and tell the clients. Do nothing more: do not
-    remove a stored binary, and do not change a task or an entity that
-    points to it. The full cascade is remove_preview_file. Keep this name
-    different from it.
-    """
-    preview_file = files_service.get_preview_file_raw(preview_file_id)
-    preview_file.delete()
-    files_service.clear_preview_file_cache(str(preview_file_id))
-    task = Task.get(preview_file.task_id)
-    events.emit(
-        "preview-file:delete",
-        {"preview_file_id": preview_file_id},
-        project_id=str(task.project_id),
-    )
-    return preview_file.serialize()

@@ -7,7 +7,6 @@ synchronized between instances and not serialized to the clients.
 """
 
 import logging
-from datetime import timedelta
 
 from sqlalchemy import tuple_
 from sqlalchemy.dialects.postgresql import insert
@@ -259,28 +258,3 @@ def purge(files, remove_object):
             f"Could not purge stored files {_describe(files)}", exc_info=True
         )
         return set()
-
-
-def get_files_to_purge(limit=100, grace_delay=0):
-    """
-    Return the objects that the purge can remove, as dicts. These objects
-    were marked deleted grace_delay seconds ago or more, and are not
-    purged yet. The oldest objects come first. Return limit objects or
-    less.
-    """
-    deleted_before = date_helpers.get_utc_now_datetime() - timedelta(
-        seconds=grace_delay
-    )
-    query = StoredFile.query.filter(
-        StoredFile.deleted_at.isnot(None),
-        StoredFile.purged_at.is_(None),
-        StoredFile.deleted_at <= deleted_before,
-    )
-    if not config.REMOVE_FILES:
-        query = query.filter(StoredFile.purge_forced.is_(True))
-    return [
-        stored_file.serialize()
-        for stored_file in query.order_by(StoredFile.deleted_at)
-        .limit(limit)
-        .all()
-    ]

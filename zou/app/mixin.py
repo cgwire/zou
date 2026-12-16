@@ -102,18 +102,6 @@ class ArgsMixin(object):
 
         return convert(source.get(name))
 
-    def clear_empty_fields(self, data, ignored_fields=None):
-        """
-        Remove the fields set to None from the data dict, except the
-        ignored fields. Change data in place and return it.
-        """
-        if ignored_fields is None:
-            ignored_fields = []
-        for key in list(data.keys()):
-            if key not in ignored_fields and data[key] is None:
-                del data[key]
-        return data
-
     def get_page(self):
         """
         Returns the page that the user requested, as an integer. If the
@@ -221,15 +209,6 @@ class ArgsMixin(object):
         """
         options = request.args
         return options.get(field_name, default).lower() == "true"
-
-    def get_date_parameter(self, field_name):
-        """
-        Returns the value of the date parameter that `field_name` names,
-        as parse_date_parameter parses it.
-        """
-        return self.parse_date_parameter(
-            self.get_text_parameter(field_name), field_name
-        )
 
     def parse_date_parameter(self, param, field_name="date"):
         """

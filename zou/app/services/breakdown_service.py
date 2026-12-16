@@ -1337,17 +1337,6 @@ def get_entity_link_raw(entity_in_id, entity_out_id):
     return link
 
 
-def get_entity_link_between(entity_in_id, entity_out_id):
-    """
-    Return the link that matches the given entities.
-    """
-    link = get_entity_link_raw(entity_in_id, entity_out_id)
-    if link:
-        return link.serialize()
-    else:
-        return None
-
-
 def refresh_casting_stats(asset):
     """
     For each shot that includes the given asset, compute for each related

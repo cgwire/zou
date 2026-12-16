@@ -240,10 +240,6 @@ class NotificationNotFoundException(NotFound):
     pass
 
 
-class SubscriptionNotFoundException(NotFound):
-    pass
-
-
 class MetadataDescriptorNotFoundException(NotFound):
     pass
 

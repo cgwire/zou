@@ -7,10 +7,7 @@ from sqlalchemy import text
 
 from tests.base import ApiDBTestCase
 from zou.app import db
-from zou.app.exceptions import (
-    StatusAutomationNotFoundException,
-    WrongParameterException,
-)
+from zou.app.exceptions import WrongParameterException
 from zou.app.models.comment import Comment
 from zou.app.models.entity import Entity
 from zou.app.models.entity_type import EntityType
@@ -191,20 +188,6 @@ class StatusAutomationsServiceTestCase(ApiDBTestCase):
         )
         status_automations_service.guard_task_type_deletion(
             self.task_type_animation.serialize()
-        )
-
-    def test_get_status_automation_raw(self):
-        automation = status_automations_service.get_status_automations()[0]
-        self.assertEqual(
-            status_automations_service.get_status_automation_raw(
-                automation["id"]
-            ).id,
-            StatusAutomation.get(automation["id"]).id,
-        )
-        self.assertRaises(
-            StatusAutomationNotFoundException,
-            status_automations_service.get_status_automation_raw,
-            fields.gen_uuid(),
         )
 
     def test_status_automation_to_status(self):

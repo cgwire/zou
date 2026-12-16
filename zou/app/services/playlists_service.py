@@ -832,19 +832,6 @@ def get_playlist_task_id_for_entity(entity_id):
     return str(task.id) if task is not None else None
 
 
-def generate_playlisted_entity_from_task(
-    task_id, task_type_links, with_annotations=False
-):
-    """
-    Make the data structure of a playlist shot for the given task. It does
-    not save anything. The entry comes without annotations, unless
-    with_annotations is True.
-    """
-    return generate_playlisted_entities_from_tasks(
-        [task_id], task_type_links, [task_id] if with_annotations else ()
-    )[0]
-
-
 def generate_playlisted_entities_from_tasks(
     task_ids, task_type_links, annotated_task_ids=()
 ):

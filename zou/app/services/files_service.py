@@ -1124,23 +1124,6 @@ def create_preview_file_raw(
     )
 
 
-def create_preview_file(
-    name,
-    revision,
-    task_id,
-    person_id,
-    source="webgui",
-    extension="mp4",
-    position=1,
-):
-    """
-    Same as create_preview_file_raw, but return the serialized dict.
-    """
-    return create_preview_file_raw(
-        name, revision, task_id, person_id, source, extension, position
-    ).serialize()
-
-
 def update_working_file(working_file_id, data):
     """
     Update the given working file and remove its cache.

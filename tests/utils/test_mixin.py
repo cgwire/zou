@@ -27,9 +27,8 @@ class ArgsMixinTestCase(unittest.TestCase):
         self.assertIsNone(args["missing"])
 
     def test_a_wrong_date_names_its_parameter(self):
-        with app.test_request_context("/?due_date=tomorrow"):
-            with self.assertRaises(WrongParameterException) as context:
-                ArgsMixin().get_date_parameter("due_date")
+        with self.assertRaises(WrongParameterException) as context:
+            ArgsMixin().parse_date_parameter("tomorrow", "due_date")
         self.assertIn(
             "for due_date argument. Expected", str(context.exception)
         )

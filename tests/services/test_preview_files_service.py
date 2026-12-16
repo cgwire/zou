@@ -1452,33 +1452,33 @@ class PreviewFileNameTestCase(ApiDBTestCase):
         )
 
     def test_get_preview_file_name(self):
-        preview_file = files_service.create_preview_file(
+        preview_file = files_service.create_preview_file_raw(
             "main", 3, self.shot_task["id"], self.user["id"], source="webgui"
-        )
+        ).serialize()
         name = preview_files_service.get_preview_file_name(preview_file["id"])
         self.assertEqual(name, "cosmos_landromat_e01_s01_p01_animation_v3.mp4")
 
-        preview_file = files_service.create_preview_file(
+        preview_file = files_service.create_preview_file_raw(
             "main", 3, self.asset_task["id"], self.user["id"], source="webgui"
-        )
+        ).serialize()
         name = preview_files_service.get_preview_file_name(preview_file["id"])
         self.assertEqual(name, "cosmos_landromat_props_tree_shaders_v3.mp4")
 
-        preview_file = files_service.create_preview_file(
+        preview_file = files_service.create_preview_file_raw(
             "main",
             4,
             self.asset_task["id"],
             self.user["id"],
             source="webgui",
             position=5,
-        )
+        ).serialize()
         name = preview_files_service.get_preview_file_name(preview_file["id"])
         self.assertEqual(name, "cosmos_landromat_props_tree_shaders_v4-5.mp4")
 
     def test_get_preview_file_name_uses_the_original_name(self):
-        preview_file = files_service.create_preview_file(
+        preview_file = files_service.create_preview_file_raw(
             "main", 3, self.shot_task["id"], self.user["id"], source="webgui"
-        )
+        ).serialize()
         preview_files_service.update_preview_file(
             preview_file["id"], {"original_name": "my_render"}
         )
