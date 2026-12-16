@@ -8,8 +8,17 @@ WrongParameterException with a 400-style payload (message + optional data
 with field-level errors).
 """
 
+from typing import Annotated, Optional
+from uuid import UUID
+
 from flask import request
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    TypeAdapter,
+    ValidationError,
+)
 
 from zou.app.exceptions import WrongParameterException
 from zou.app.utils import fields
@@ -17,6 +26,16 @@ from zou.app.utils import fields
 
 class BaseSchema(BaseModel):
     model_config = ConfigDict(extra="ignore")
+
+
+def _empty_to_none(value):
+    return None if value == "" else value
+
+
+# Forms send "" for a field left blank: read it as "not given".
+EmptyAsNone = BeforeValidator(_empty_to_none)
+OptionalUUID = Annotated[Optional[UUID], EmptyAsNone]
+OptionalStr = Annotated[Optional[str], EmptyAsNone]
 
 
 def _format_validation_errors(exc: ValidationError):

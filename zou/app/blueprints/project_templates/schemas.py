@@ -7,30 +7,14 @@ from typing import List, Optional
 
 from pydantic import Field
 
+from zou.app.blueprints.projects.schemas import ProjectTaskTypeSchema
 from zou.app.utils.validation import BaseSchema
 
 
-class AddTaskTypeSchema(BaseSchema):
+class AddTaskTypeSchema(ProjectTaskTypeSchema):
     """
     Body to attach a task type to a project template.
     """
-
-    task_type_id: str = Field(..., min_length=1, description="Task type UUID")
-    priority: Optional[int] = None
-    hd_bitrate_compression: Optional[int] = Field(None, ge=1)
-    ld_bitrate_compression: Optional[int] = Field(None, ge=1)
-    is_client_visible: Optional[bool] = None
-
-    def bitrates(self):
-        """
-        Return the bitrates to write on the link. If the body does not give
-        them, return None: a call that sets only the priority keeps the current
-        bitrates.
-        """
-        keys = ("hd_bitrate_compression", "ld_bitrate_compression")
-        if not self.model_fields_set.intersection(keys):
-            return None
-        return {key: getattr(self, key) for key in keys}
 
 
 class AddTaskStatusSchema(BaseSchema):

@@ -7,9 +7,9 @@ its field, and the routes work as the other routes of the codebase do.
 from typing import Any, List, Optional
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import Field
 
-from zou.app.utils.validation import BaseSchema
+from zou.app.utils.validation import BaseSchema, OptionalUUID
 
 
 class CreateGuestSchema(BaseSchema):
@@ -26,20 +26,13 @@ class CreateGuestSchema(BaseSchema):
         "",
         description="Last name of the guest reviewer",
     )
-    guest_id: Optional[UUID] = Field(
+    guest_id: OptionalUUID = Field(
         None,
         description=(
             "Existing guest identifier: when provided the server "
             "looks the guest up instead of creating a new one"
         ),
     )
-
-    @field_validator("guest_id", mode="before")
-    @classmethod
-    def coerce_empty_to_none(cls, v):
-        if v == "":
-            return None
-        return v
 
 
 class CreateGuestCommentSchema(BaseSchema):

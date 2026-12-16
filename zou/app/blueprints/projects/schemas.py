@@ -70,7 +70,7 @@ class ProjectTaskTypeSchema(BaseSchema):
     Body to add a task type to a project.
     """
 
-    task_type_id: str = Field(..., min_length=1)
+    task_type_id: str = Field(..., min_length=1, description="Task type UUID")
     priority: Optional[int] = None
     hd_bitrate_compression: Optional[int] = Field(None, ge=1)
     ld_bitrate_compression: Optional[int] = Field(None, ge=1)
