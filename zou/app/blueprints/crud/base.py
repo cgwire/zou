@@ -27,7 +27,6 @@ build_db_error_message).
 import datetime
 import math
 
-import meteorjson as json
 import sqlalchemy.orm as orm
 from flask import current_app, request
 from flask.views import MethodView
@@ -189,88 +188,14 @@ class BaseModelsResource(MethodView, ArgsMixin):
         return inspect(self.model).all_orm_descriptors.keys()
 
     def build_filters(self, options):
-        many_join_filter = []
-        in_filter = []
-        name_filter = []
-        filters = {}
+        return query.build_filters(
+            self.model, options, self.get_filterable_column_names()
+        )
 
-        column_names = self.get_filterable_column_names()
-        model_column_names = inspect(self.model).all_orm_descriptors.keys()
-        for key, value in options.items():
-            if key in ["page", "relations", "fields"]:
-                continue
-
-            if key not in column_names:
-                # Refuse a column that is not in the filter set. Do not
-                # ignore it: the query then answers a wider question than
-                # the request. A client that reads the first row as the
-                # match (gazu's fetch_first) then gets a random record, not
-                # an error. Names that are not columns stay ignored,
-                # because resources read their own parameters.
-                if key in model_column_names:
-                    raise WrongParameterException(
-                        f"Filtering on {key} is not allowed."
-                    )
-            else:
-                field_key = getattr(self.model, key)
-
-                is_many_to_many_field = hasattr(
-                    field_key, "property"
-                ) and isinstance(
-                    field_key.property, orm.properties.RelationshipProperty
-                )
-                value_is_list = (
-                    hasattr(value, "__len__")
-                    and len(value) > 0
-                    and value[0] == "["
-                )
-
-                if key == "name" and field_key is not None:
-                    name_filter.append(value)
-
-                elif is_many_to_many_field:
-                    many_join_filter.append((key, value))
-
-                elif value_is_list:
-                    try:
-                        value_array = json.loads(value)
-                    except ValueError:
-                        raise WrongParameterException(
-                            f"Malformed list filter for field {key}."
-                        )
-                    in_filter.append(
-                        field_key.in_(
-                            [
-                                query.cast_value(value, field_key)
-                                for value in value_array
-                            ]
-                        )
-                    )
-                else:
-                    filters[key] = query.cast_value(value, field_key)
-
-        return (many_join_filter, in_filter, name_filter, filters)
-
-    def apply_filters(self, query, options):
-        (
-            many_join_filter,
-            in_filter,
-            name_filter,
-            criterions,
-        ) = self.build_filters(options)
-
-        query = query.filter_by(**criterions)
-
-        for value in name_filter:
-            query = query.filter(self.model.name.ilike(value))
-
-        for id_filter in in_filter:
-            query = query.filter(id_filter)
-
-        for key, value in many_join_filter:
-            query = query.filter(getattr(self.model, key).any(id=value))
-
-        return query
+    def apply_filters(self, db_query, options):
+        return query.apply_filters(
+            self.model, db_query, self.build_filters(options)
+        )
 
     def check_read_permissions(self, options=None):
         return permissions.check_admin_permissions()
