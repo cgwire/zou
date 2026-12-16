@@ -992,9 +992,12 @@ class RunListenersTestCase(unittest.TestCase):
             sync_service.gazu.events,
             "run_client",
             side_effect=[Exception("disconnected"), None],
-        ) as run_client:
+        ) as run_client, mock.patch.object(
+            sync_service.time, "sleep"
+        ) as sleep:
             sync_service.run_listeners("event-client")
         self.assertEqual(run_client.call_count, 2)
+        sleep.assert_called_once_with(sync_service.LISTENER_RETRY_DELAY)
 
 
 class CheckSyncAccountTestCase(unittest.TestCase):

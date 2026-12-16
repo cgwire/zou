@@ -63,6 +63,9 @@ from zou.app.utils import date_helpers, events
 # of sync_files_service. The command line sets its handler and its level.
 logger = logging.getLogger()
 
+# Seconds between two tries of the event listener.
+LISTENER_RETRY_DELAY = 5
+
 
 event_name_model_map = {
     "attachment-file": AttachmentFile,
@@ -297,8 +300,8 @@ def set_logger(logs_dir):
 def run_listeners(event_client):
     """
     Run the event listener. The listener runs the callbacks added before for
-    each event that it receives. If an error occurs, log it and start the
-    listener again.
+    each event that it receives. If an error occurs, log it, wait a moment and
+    start the listener again.
     """
     while True:
         try:
@@ -306,6 +309,7 @@ def run_listeners(event_client):
             return
         except Exception:
             logger.error("An error occured.", exc_info=1)
+            time.sleep(LISTENER_RETRY_DELAY)
 
 
 def run_main_data_sync(project=None):
