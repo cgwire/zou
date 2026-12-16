@@ -4,6 +4,7 @@ from collections import OrderedDict
 
 import meteorjson as json
 from slugify import slugify
+from sqlalchemy import false
 
 from zou.app.exceptions import (
     EpisodeNotFoundException,
@@ -31,8 +32,11 @@ from zou.app.services import (
     task_types_service,
     tasks_service,
 )
+from zou.app.utils import fields
 
 ALLOWED_FIELDS = {"short_name", "name", "number", "id"}
+# <Shot>, or <Shot.id> to use another field than the name.
+TOKEN_PATTERN = re.compile(r"<(?P<token>\w*)(?:\.(?P<field>\w+))?>")
 UUID_PATTERN = re.compile(
     r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89aAbB][a-f0-9]{3}-[a-f0-9]{12}"
 )
@@ -964,7 +968,8 @@ def extract_variable_values_from_path(elements, template_elements):
         # For example, for `v<Version>` and `v003`, the result is `003`
         # without the `v` prefix.
         token = re.search(
-            r"(?P<prefix>\w*)<(?P<token>\w*)>(?P<suffix>\w*)", template_element
+            rf"(?P<prefix>\w*){TOKEN_PATTERN.pattern}(?P<suffix>\w*)",
+            template_element,
         )
 
         if token is None:
@@ -1010,7 +1015,7 @@ def get_shot_template_folders(project, mode="working", sep="/"):
     """
     tree = get_tree_from_project(project)
     template = get_shot_path_template(tree, mode)
-    return template.split(sep)
+    return template.split("/")
 
 
 def get_asset_template_folders(project, mode="working", sep="/"):
@@ -1019,7 +1024,7 @@ def get_asset_template_folders(project, mode="working", sep="/"):
     """
     tree = get_tree_from_project(project)
     template = get_asset_path_template(tree, mode)
-    return template.split(sep)
+    return template.split("/")
 
 
 def get_path_folders(project, file_path, mode="working", sep="/"):
@@ -1033,7 +1038,23 @@ def get_path_folders(project, file_path, mode="working", sep="/"):
     return file_path.split(sep)
 
 
-def _get_child_by_name(name, entity_type_id, constraints, parent_token):
+def _build_token_filter(model, value, field="name"):
+    """
+    Return a query filter that finds the row a path value comes from. The
+    rendering replaces each run of special characters with one underscore.
+    Thus a space or an underscore of the path stands for any such run:
+    sh_010 finds "SH_010", "SH-010" and "SH 010", but not "SH1010".
+    """
+    if field == "id":
+        return model.id == value if fields.is_valid_id(value) else false()
+    if field == "number" and hasattr(model, field):
+        return model.number == int(value) if value.isdigit() else false()
+    column = getattr(model, field, model.name)
+    words = [re.escape(word) for word in re.split(r"[\s_]+", value)]
+    return column.op("~*")(f"^{'[^[:alnum:]]+'.join(words)}$")
+
+
+def _get_child_by_name(name_filter, entity_type_id, constraints, parent_token):
     """
     Return the entity of the given type that a path token names. If the path
     already gave a parent, use it to limit the search.
@@ -1048,12 +1069,14 @@ def _get_child_by_name(name, entity_type_id, constraints, parent_token):
     if constraints.get(parent_token):
         criterions["parent_id"] = constraints[parent_token]
 
-    return Entity.get_by(Entity.name.ilike(name), **criterions)
+    return Entity.get_by(name_filter, **criterions)
 
 
-def get_data_from_token(type_token, value_token, constraints=None):
+def get_data_from_token(
+    type_token, value_token, constraints=None, field="name"
+):
     """
-    Return the first data that matches the given type and value tokens:
+    Return the first data whose field matches the given type and value tokens:
     - an active record
     - a string for a name or a representation
     - an int for a version.
@@ -1071,16 +1094,20 @@ def get_data_from_token(type_token, value_token, constraints=None):
             return None
 
         data = Entity.get_by(
-            Entity.name.ilike(value_token),
+            _build_token_filter(Entity, value_token, field),
             entity_type_id=constraints[PathTokens.ASSET_TYPE],
             project_id=constraints[PathTokens.PROJECT],
         )
 
     elif type_token == PathTokens.ASSET_TYPE:
-        data = EntityType.get_by(EntityType.name.ilike(value_token))
+        data = EntityType.get_by(
+            _build_token_filter(EntityType, value_token, field)
+        )
 
     elif type_token == PathTokens.DEPARTMENT:
-        data = Department.get_by(Department.name.ilike(value_token))
+        data = Department.get_by(
+            _build_token_filter(Department, value_token, field)
+        )
 
     elif type_token == PathTokens.EPISODE:
         # An episode needs a project.
@@ -1088,7 +1115,7 @@ def get_data_from_token(type_token, value_token, constraints=None):
             return None
 
         data = Entity.get_by(
-            Entity.name.ilike(value_token),
+            _build_token_filter(Entity, value_token, field),
             entity_type_id=entity_types_service.get_episode_type()["id"],
             project_id=constraints[PathTokens.PROJECT],
         )
@@ -1100,7 +1127,7 @@ def get_data_from_token(type_token, value_token, constraints=None):
         # trees put no <Episode> token before the sequence. Thus, all the
         # paths of a flat production stop here.
         data = _get_child_by_name(
-            value_token,
+            _build_token_filter(Entity, value_token, field),
             entity_types_service.get_sequence_type()["id"],
             constraints,
             parent_token=PathTokens.EPISODE,
@@ -1110,14 +1137,16 @@ def get_data_from_token(type_token, value_token, constraints=None):
         # A scene needs a project. If the path has a sequence, the scene also
         # needs this sequence.
         data = _get_child_by_name(
-            value_token,
+            _build_token_filter(Entity, value_token, field),
             entity_types_service.get_scene_type()["id"],
             constraints,
             parent_token=PathTokens.SEQUENCE,
         )
 
     elif type_token == PathTokens.OUTPUT_TYPE:
-        data = OutputType.get_by(OutputType.name.ilike(value_token))
+        data = OutputType.get_by(
+            _build_token_filter(OutputType, value_token, field)
+        )
 
     elif type_token == PathTokens.SHOT:
         # A shot needs a project and a sequence.
@@ -1127,7 +1156,7 @@ def get_data_from_token(type_token, value_token, constraints=None):
             return None
 
         data = Entity.get_by(
-            Entity.name.ilike(value_token),
+            _build_token_filter(Entity, value_token, field),
             entity_type_id=entity_types_service.get_shot_type()["id"],
             parent_id=constraints[PathTokens.SEQUENCE],
             project_id=constraints[PathTokens.PROJECT],
@@ -1140,7 +1169,7 @@ def get_data_from_token(type_token, value_token, constraints=None):
         ):
             return None
 
-        name_filter = Task.name.ilike(value_token)
+        name_filter = _build_token_filter(Task, value_token, field)
         kwargs = {
             "task_type_id": constraints[PathTokens.TASK_TYPE],
             "project_id": constraints[PathTokens.PROJECT],
@@ -1156,10 +1185,12 @@ def get_data_from_token(type_token, value_token, constraints=None):
         data = Task.get_by(name_filter, **kwargs)
 
     elif type_token == PathTokens.TASK_TYPE:
-        data = TaskType.get_by(TaskType.name.ilike(value_token))
+        data = TaskType.get_by(
+            _build_token_filter(TaskType, value_token, field)
+        )
 
     elif type_token == PathTokens.PROJECT:
-        data = Project.get_by(Project.name.ilike(value_token))
+        data = Project.get_by(_build_token_filter(Project, value_token, field))
 
     elif type_token == PathTokens.NAME:
         data = value_token
@@ -1174,7 +1205,9 @@ def get_data_from_token(type_token, value_token, constraints=None):
             return None
 
     elif type_token == PathTokens.ENTITY_TYPE:
-        data = EntityType.get_by(EntityType.name.ilike(value_token))
+        data = EntityType.get_by(
+            _build_token_filter(EntityType, value_token, field)
+        )
 
     elif type_token == PathTokens.ENTITY:
         # An entity needs a project and an entity type.
@@ -1184,18 +1217,19 @@ def get_data_from_token(type_token, value_token, constraints=None):
             return None
 
         data = Entity.get_by(
-            Entity.name.ilike(value_token),
+            _build_token_filter(Entity, value_token, field),
             entity_type_id=constraints[PathTokens.ENTITY_TYPE],
             project_id=constraints[PathTokens.PROJECT],
         )
 
     elif type_token == PathTokens.INSTANCE:
-        if not constraints.get(PathTokens.EPISODE):
+        # An instance needs its asset.
+        if not constraints.get(PathTokens.ASSET):
             return None
 
         data = AssetInstance.get_by(
-            AssetInstance.name.ilike(value_token),
-            episode_id=constraints.get(PathTokens.EPISODE),
+            _build_token_filter(AssetInstance, value_token, field),
+            asset_id=constraints[PathTokens.ASSET],
         )
 
     return data
@@ -1353,7 +1387,9 @@ def guess_from_path(project_id, file_path, sep="/"):
 
         # Try to get the template data from the path.
         for template, template_path in tree[mode]["folder_path"].items():
-            template_elements = template_path.split(sep)
+            # A template always uses slashes, see
+            # change_folder_path_separators.
+            template_elements = template_path.split("/")
             elements = styled_path.split(sep)
 
             # The template does not match the content of the given file path.
@@ -1380,13 +1416,17 @@ def guess_from_path(project_id, file_path, sep="/"):
                 # Get the token of the template_element.
                 # Some template_element values have no token, for example the
                 # "05_publish" folder.
-                for token, token_value in tokens.items():
-                    if f"<{token}>" in template_element:
-                        break
-                else:
+                match = TOKEN_PATTERN.search(template_element)
+                if match is None or match["token"] not in tokens:
                     continue
+                token = match["token"]
 
-                data = get_data_from_token(token, token_value, template_data)
+                data = get_data_from_token(
+                    token,
+                    tokens[token],
+                    template_data,
+                    field=match["field"] or "name",
+                )
 
                 # If no data is found, stop the search for the given template.
                 # Keep the valid data found before.
