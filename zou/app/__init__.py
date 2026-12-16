@@ -294,6 +294,7 @@ def configure_auth():
             jti=payload["jti"],
             refresh_jti=payload.get("refresh_jti"),
         )
+        monitoring.set_user(identity.id)
 
         if identity.preview_project_id is not None:
             if not (

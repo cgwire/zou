@@ -131,3 +131,50 @@ class LoggingTestCase(unittest.TestCase):
         root.handlers = [handler]
         monitoring.configure_logging()
         self.assertEqual(root.handlers, [handler])
+
+
+class RequestIdTestCase(unittest.TestCase):
+    def setUp(self):
+        self.app = Flask(__name__)
+        with mock.patch.multiple(
+            monitoring.config,
+            PROMETHEUS_METRICS_ENABLED=False,
+            SENTRY_ENABLED=False,
+        ):
+            monitoring.init_monitoring(self.app)
+
+        @self.app.route("/ping")
+        def ping():
+            logging.getLogger("zou.test").warning("pong")
+            return "pong"
+
+        self.client = self.app.test_client()
+
+    def test_each_response_carries_a_request_id(self):
+        first = self.client.get("/ping").headers["X-Request-ID"]
+        second = self.client.get("/ping").headers["X-Request-ID"]
+        self.assertEqual(len(first), 32)
+        self.assertNotEqual(first, second)
+
+    def test_the_proxy_request_id_is_kept(self):
+        response = self.client.get(
+            "/ping", headers={"X-Request-ID": "nginx-1234"}
+        )
+        self.assertEqual(response.headers["X-Request-ID"], "nginx-1234")
+
+    def test_an_unsafe_request_id_is_replaced(self):
+        response = self.client.get(
+            "/ping", headers={"X-Request-ID": "a b<script>"}
+        )
+        self.assertNotIn("script", response.headers["X-Request-ID"])
+
+    def test_the_logs_of_a_request_carry_its_id(self):
+        handler = logging.Handler()
+        handler.emit = mock.MagicMock()
+        handler.addFilter(monitoring.RequestIdFilter())
+        logger = logging.getLogger("zou.test")
+        logger.addHandler(handler)
+        self.addCleanup(logger.removeHandler, handler)
+        self.client.get("/ping", headers={"X-Request-ID": "req-42"})
+        record = handler.emit.call_args.args[0]
+        self.assertEqual(record.request_id, "req-42")
