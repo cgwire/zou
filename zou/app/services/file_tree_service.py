@@ -10,7 +10,6 @@ from zou.app.exceptions import (
     EpisodeNotFoundException,
     MalformedFileTreeException,
     SequenceNotFoundException,
-    TaskNotFoundException,
     WrongFileTreeFileException,
     WrongPathFormatException,
 )
@@ -43,78 +42,6 @@ UUID_PATTERN = re.compile(
 
 
 _FILE_TREE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
-
-
-def get_working_file_path(
-    task,
-    mode="working",
-    software=None,
-    output_type=None,
-    name="",
-    revision=1,
-    sep=os.sep,
-):
-    """
-    Return the working file path for the given parameters. The task is
-    necessary to get the full context. The mode matches a template of the
-    file tree file. Software, output type and name are necessary only if
-    the template has them.
-    """
-    file_name = get_working_file_name(
-        task,
-        mode=mode,
-        software=software,
-        output_type=output_type,
-        name=name,
-        revision=revision,
-    )
-    folder = get_working_folder_path(
-        task,
-        mode,
-        software=software,
-        output_type=output_type,
-        name=name,
-        revision=revision,
-        sep=sep,
-    )
-    return join_path(folder, file_name, sep)
-
-
-def get_output_file_path(
-    entity,
-    mode="output",
-    software=None,
-    output_type=None,
-    task_type=None,
-    name="",
-    revision=1,
-    sep=os.sep,
-):
-    """
-    Return the output file path for the given parameters. It starts from the
-    entity, not from a task as the working variant does. An output file
-    belongs to the entity and has a task type.
-    """
-    file_name = get_output_file_name(
-        entity,
-        mode=mode,
-        software=software,
-        output_type=output_type,
-        task_type=task_type,
-        name=name,
-        revision=revision,
-    )
-    folder = get_output_folder_path(
-        entity,
-        mode,
-        software=software,
-        output_type=output_type,
-        task_type=task_type,
-        name=name,
-        revision=revision,
-        sep=sep,
-    )
-    return join_path(folder, file_name, sep)
 
 
 def get_working_file_name(
@@ -893,65 +820,6 @@ class PathTokens(object):
     INSTANCE = "Instance"
 
 
-def get_shot_task_from_path(file_path, project, mode="working", sep="/"):
-    """
-    Find the shot task of a working file path. Compare the path with the
-    shot template of the project.
-    """
-    template_elements = get_shot_template_folders(project, mode, sep)
-    elements = get_path_folders(project, file_path, mode, sep)
-
-    if len(elements) != len(template_elements):
-        tree = get_tree_from_project(project)
-        template = get_shot_path_template(tree, mode)
-        raise WrongPathFormatException(f"{file_path} doesn't match {template}")
-
-    data_names = extract_variable_values_from_path(elements, template_elements)
-
-    shot = guess_shot(
-        project,
-        data_names.get(PathTokens.EPISODE, ""),
-        data_names.get(PathTokens.SEQUENCE, ""),
-        data_names.get(PathTokens.SHOT, ""),
-    )
-    task_type = guess_task_type(
-        data_names.get(PathTokens.DEPARTMENT, ""),
-        data_names.get(PathTokens.TASK_TYPE, ""),
-    )
-    task = guess_task(shot, task_type, data_names.get(PathTokens.TASK, ""))
-
-    return task.serialize()
-
-
-def get_asset_task_from_path(file_path, project, mode="working", sep="/"):
-    """
-    Find the asset task of a working file path. Compare the path with the
-    asset template of the project.
-    """
-    template_elements = get_asset_template_folders(project, mode, sep)
-    elements = get_path_folders(project, file_path, mode, sep)
-
-    if len(elements) != len(template_elements):
-        tree = get_tree_from_project(project)
-        template = get_asset_path_template(tree, mode)
-        raise WrongPathFormatException(f"{file_path} doesn't match {template}")
-
-    data_names = extract_variable_values_from_path(elements, template_elements)
-
-    asset = guess_asset(
-        project,
-        data_names.get(PathTokens.ASSET_TYPE, ""),
-        data_names.get(PathTokens.ASSET, ""),
-    )
-    task_type = guess_task_type(
-        data_names.get(PathTokens.DEPARTMENT, ""),
-        data_names.get(PathTokens.TASK_TYPE, ""),
-    )
-    task = guess_task(asset, task_type, data_names.get(PathTokens.TASK, ""))
-
-    return task.serialize()
-
-
 def extract_variable_values_from_path(elements, template_elements):
     """
     Map each template token to the value at the same position in the path.
@@ -991,51 +859,6 @@ def extract_variable_values_from_path(elements, template_elements):
             data_names[data_type] = value
 
     return data_names
-
-
-def get_shot_path_template(tree, mode="working"):
-    """
-    Return the shot folder template of the given tree. If it does not exist,
-    return an empty value.
-    """
-    return tree[mode]["folder_path"].get("shot", "")
-
-
-def get_asset_path_template(tree, mode="working"):
-    """
-    Return the asset folder template of the given tree. If it does not
-    exist, return an empty value.
-    """
-    return tree[mode]["folder_path"].get("asset", "")
-
-
-def get_shot_template_folders(project, mode="working", sep="/"):
-    """
-    Split the shot template of the project into its folder elements.
-    """
-    tree = get_tree_from_project(project)
-    template = get_shot_path_template(tree, mode)
-    return template.split("/")
-
-
-def get_asset_template_folders(project, mode="working", sep="/"):
-    """
-    Split the asset template of the project into its folder elements.
-    """
-    tree = get_tree_from_project(project)
-    template = get_asset_path_template(tree, mode)
-    return template.split("/")
-
-
-def get_path_folders(project, file_path, mode="working", sep="/"):
-    """
-    Split a file path into folder elements, without the root. Thus, the
-    elements align with the template elements.
-    """
-    tree = get_tree_from_project(project)
-    root = get_root_path(tree, mode, sep)
-    file_path = file_path[len(root) :]
-    return file_path.split(sep)
 
 
 def _build_token_filter(model, value, field="name"):
@@ -1233,116 +1056,6 @@ def get_data_from_token(
         )
 
     return data
-
-
-def guess_shot(project, episode_name, sequence_name, shot_name):
-    """
-    Find the shot that the tokens of a path name. Find the episode, then the
-    sequence, then the shot. If a name gives no result, set its parent to
-    None and continue. Thus, a flat production still matches. Only a
-    missing shot name is an error.
-    """
-    episode_id = None
-    if len(episode_name) > 0:
-        episode = Entity.get_by(
-            name=episode_name,
-            entity_type_id=entity_types_service.get_episode_type()["id"],
-            project_id=project["id"],
-        )
-        if episode is not None:
-            episode_id = episode.id
-
-    sequence_id = None
-    if len(sequence_name) > 0:
-        sequence = Entity.get_by(
-            name=sequence_name,
-            entity_type_id=entity_types_service.get_sequence_type()["id"],
-            parent_id=episode_id,
-            project_id=project["id"],
-        )
-        if sequence is not None:
-            sequence_id = sequence.id
-    else:
-        sequence_id = None
-
-    if len(shot_name) > 0:
-        shot = Entity.get_by(
-            name=shot_name,
-            entity_type_id=entity_types_service.get_shot_type()["id"],
-            parent_id=sequence_id,
-            project_id=project["id"],
-        )
-    else:
-        raise WrongPathFormatException("Shot name was not found in given path")
-    return shot
-
-
-def guess_asset(project, asset_type_name, asset_name):
-    """
-    Find the asset that the tokens of a path name. The asset type only
-    limits the search. If the asset type is unknown, ignore it and continue.
-    A missing asset name is an error.
-    """
-    asset_type_id = None
-    if len(asset_type_name) > 0:
-        asset_type = EntityType.get_by(name=asset_type_name)
-        if asset_type is not None:
-            asset_type_id = asset_type.id
-
-    if len(asset_name) > 0:
-        asset = Entity.get_by(
-            name=asset_name,
-            entity_type_id=asset_type_id,
-            project_id=project["id"],
-        )
-    else:
-        raise WrongPathFormatException(
-            "Asset name was not found in given path."
-        )
-
-    return asset
-
-
-def guess_task_type(department_name, task_type_name):
-    """
-    Find the task type that the tokens of a path name. The department
-    identifies the correct task type when two departments have task types
-    with the same name. It only limits the search. If the department is
-    unknown, ignore it and continue, as for the asset type and the episode
-    in the two functions above.
-    """
-    criterions = {"name": task_type_name}
-    if len(department_name) > 0:
-        department = Department.get_by(name=department_name)
-        if department is not None:
-            criterions["department_id"] = department.id
-
-    task_type = TaskType.get_by(**criterions)
-    if task_type is None:
-        raise WrongPathFormatException(
-            f"Task type {task_type_name} was not found in given path."
-        )
-    return task_type
-
-
-def guess_task(entity, task_type, task_name):
-    """
-    Find the task of the given entity and task type. If the path has a task
-    name, use it to limit the search. The productions that name their tasks
-    have many tasks for the same type.
-    """
-    if entity is None:
-        raise WrongPathFormatException("No asset or shot found in given path.")
-
-    criterions = {"entity_id": entity.id, "task_type_id": task_type.id}
-    if len(task_name) > 0:
-        criterions["name"] = task_name
-
-    task = Task.get_by(**criterions)
-    if task is None:
-        raise TaskNotFoundException
-    else:
-        return task
 
 
 def guess_from_path(project_id, file_path, sep="/"):

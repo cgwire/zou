@@ -7,12 +7,10 @@ import tempfile
 from tests.base import ApiDBTestCase
 from zou.app.exceptions import (
     MalformedFileTreeException,
-    TaskNotFoundException,
     WrongFileTreeFileException,
     WrongPathFormatException,
 )
 from zou.app.models.entity import Entity
-from zou.app.models.task_type import TaskType
 from zou.app.services import file_tree_service, files_service
 
 KNOWN_TOKENS = {"OutputFile", "WorkingFile", "Revision"} | {
@@ -488,13 +486,20 @@ class WorkingPathTestCase(FileTreeTestCase):
 
     def test_the_path_of_an_asset_task(self):
         self.assertEqual(
-            file_tree_service.get_working_file_path(
+            file_tree_service.get_working_folder_path(
+                self.task.serialize(),
+                software=self.software.serialize(),
+            ),
+            "/simple/productions/cosmos_landromat/assets/props/tree/shaders/"
+            "blender",
+        )
+        self.assertEqual(
+            file_tree_service.get_working_file_name(
                 self.task.serialize(),
                 software=self.software.serialize(),
                 revision=3,
             ),
-            "/simple/productions/cosmos_landromat/assets/props/tree/shaders/"
-            "blender/cosmos_landromat_props_tree_shaders_v003",
+            "cosmos_landromat_props_tree_shaders_v003",
         )
 
     def test_the_path_of_a_shot_task(self):
@@ -546,13 +551,20 @@ class WorkingPathTestCase(FileTreeTestCase):
     def test_the_path_of_a_scene_task(self):
         scene_task = self.generate_fixture_scene_task()
         self.assertEqual(
-            file_tree_service.get_working_file_path(
+            file_tree_service.get_working_folder_path(
+                scene_task.serialize(),
+                software=self.software_max.serialize(),
+            ),
+            "/simple/productions/cosmos_landromat/scenes/s01/sc01/animation/"
+            "3dsmax",
+        )
+        self.assertEqual(
+            file_tree_service.get_working_file_name(
                 scene_task.serialize(),
                 software=self.software_max.serialize(),
                 revision=3,
             ),
-            "/simple/productions/cosmos_landromat/scenes/s01/sc01/animation/"
-            "3dsmax/cosmos_landromat_sc01_animation_v003",
+            "cosmos_landromat_sc01_animation_v003",
         )
 
     def test_the_separator_of_the_target_platform_is_used_throughout(self):
@@ -572,21 +584,6 @@ class OutputPathTestCase(FileTreeTestCase):
     The path a publish lands at. It starts from the entity, not from a
     task: an output file belongs to the entity and carries its task type.
     """
-
-    def test_the_path_of_a_shot_output(self):
-        self.assertEqual(
-            file_tree_service.get_output_file_path(
-                self.shot.serialize(),
-                output_type=self.output_type_cache,
-                task_type=self.task_type_animation.serialize(),
-                name="main",
-                revision=3,
-                sep="/",
-            ),
-            "/simple/productions/export/cosmos_landromat/shots/s01/p01/"
-            "animation/cache/"
-            "cosmos_landromat_s01_p01_animation_cache_main_v003",
-        )
 
     def test_the_folder_of_a_shot_output(self):
         self.assertEqual(
@@ -764,137 +761,9 @@ class InstancePathTestCase(FileTreeTestCase):
 
 class PathToTaskTestCase(FileTreeTestCase):
     """
-    The other direction: a path a DCC hands over, and the task it points
-    at.
+    The other direction: the values a path holds, read against the
+    template it was rendered from.
     """
-
-    def test_an_asset_path_resolves_to_its_task(self):
-        task = file_tree_service.get_asset_task_from_path(
-            "/simple/productions/cosmos_landromat/assets/Props/Tree/Shaders/"
-            "blender",
-            self.project.serialize(),
-        )
-        self.assertEqual(task["id"], str(self.task.id))
-
-    def flat_shot_task(self):
-        """
-        A shot outside any episode. The shot template carries no <Episode>
-        token, so the sequence is looked up with no parent: only a flat
-        production resolves.
-        """
-        sequence = Entity.create(
-            name="Seq1",
-            project_id=self.project.id,
-            entity_type_id=self.sequence_type.id,
-        )
-        shot = Entity.create(
-            name="P002",
-            project_id=self.project.id,
-            entity_type_id=self.shot_type.id,
-            parent_id=sequence.id,
-        )
-        return self.generate_fixture_shot_task(name="main", shot_id=shot.id)
-
-    def test_a_shot_path_resolves_to_its_task(self):
-        # The tokens are matched against entity names as they are stored,
-        # not against the lowercase style the templates render paths with.
-        shot_task = self.flat_shot_task()
-
-        task = file_tree_service.get_shot_task_from_path(
-            "/simple/productions/cosmos_landromat/shots/Seq1/P002/Animation/"
-            "max",
-            self.project.serialize(),
-        )
-        self.assertEqual(task["id"], str(shot_task.id))
-
-    def test_a_path_of_another_shape_is_refused(self):
-        """
-        The path is matched element by element against the template, so it
-        has to hold exactly as many. The longer one is the case worth
-        naming: its head resolves, so read loosely it would answer with a
-        task for a path pointing somewhere else entirely.
-        """
-        self.flat_shot_task()
-        for label, path in [
-            (
-                "too short",
-                "/simple/productions/cosmos_landromat/shots/Seq1/P002",
-            ),
-            (
-                "too long",
-                "/simple/productions/cosmos_landromat/shots/Seq1/P002/"
-                "Animation/max/extra",
-            ),
-        ]:
-            with self.subTest(label=label):
-                self.assertRaises(
-                    WrongPathFormatException,
-                    file_tree_service.get_shot_task_from_path,
-                    path,
-                    self.project.serialize(),
-                )
-
-    def test_a_path_naming_no_asset_is_refused(self):
-        self.assertRaises(
-            WrongPathFormatException,
-            file_tree_service.get_asset_task_from_path,
-            "/simple/productions/cosmos_landromat/assets/Props/Nowhere/"
-            "Shaders/blender",
-            self.project.serialize(),
-        )
-
-    def test_a_path_naming_no_shot_is_refused(self):
-        self.assertRaises(
-            WrongPathFormatException,
-            file_tree_service.guess_shot,
-            self.project.serialize(),
-            "",
-            "S01",
-            "",
-        )
-
-    def test_an_unknown_department_only_stops_narrowing(self):
-        """
-        The department disambiguates two task types sharing a name. A path
-        naming one this instance does not have still resolves, the way an
-        unknown asset type does.
-        """
-        tree = copy.deepcopy(self.project.file_tree)
-        tree["working"]["folder_path"][
-            "asset"
-        ] = "<Project>/assets/<AssetType>/<Asset>/<Department>/<TaskType>"
-        self.project.update({"file_tree": tree})
-
-        task = file_tree_service.get_asset_task_from_path(
-            "/simple/productions/cosmos_landromat/assets/Props/Tree/Nowhere/"
-            "Shaders",
-            self.project.serialize(),
-        )
-
-        self.assertEqual(task["id"], str(self.task.id))
-
-    def test_a_path_naming_no_task_type_is_refused(self):
-        """
-        Every token of the path comes from a client: one that matches
-        nothing is a malformed path, not a crash.
-        """
-        self.assertRaises(
-            WrongPathFormatException,
-            file_tree_service.get_asset_task_from_path,
-            "/simple/productions/cosmos_landromat/assets/Props/Tree/Nowhere/"
-            "blender",
-            self.project.serialize(),
-        )
-
-    def test_a_path_whose_task_does_not_exist_yet_is_reported(self):
-        self.generate_fixture_asset(name="Rock")
-        self.assertRaises(
-            TaskNotFoundException,
-            file_tree_service.get_asset_task_from_path,
-            "/simple/productions/cosmos_landromat/assets/Props/Rock/Shaders/"
-            "blender",
-            self.project.serialize(),
-        )
 
     def test_a_token_is_read_without_its_prefix_and_suffix(self):
         """
@@ -938,61 +807,6 @@ class PathToTaskTestCase(FileTreeTestCase):
             ),
             {"Project": "cosmos landromat"},
         )
-
-    def test_an_asset_path_of_another_shape_is_refused(self):
-        self.assertRaises(
-            WrongPathFormatException,
-            file_tree_service.get_asset_task_from_path,
-            "/simple/productions/cosmos_landromat/assets/Props/Tree",
-            self.project.serialize(),
-        )
-
-    def test_the_episode_of_the_path_narrows_the_sequence(self):
-        project = self.project.serialize()
-        self.assertEqual(
-            file_tree_service.guess_shot(project, "E01", "S01", "P01").id,
-            self.shot.id,
-        )
-        # Without the episode, only a sequence with no parent matches.
-        self.assertIsNone(
-            file_tree_service.guess_shot(project, "", "S01", "P01")
-        )
-
-    def test_a_path_naming_no_asset_name_is_refused(self):
-        self.assertRaises(
-            WrongPathFormatException,
-            file_tree_service.guess_asset,
-            self.project.serialize(),
-            "Props",
-            "",
-        )
-
-    def test_the_department_picks_between_task_types_of_the_same_name(self):
-        same_name = TaskType.create(
-            name="Shaders",
-            for_entity="Asset",
-            department_id=self.department_animation.id,
-        )
-        self.assertEqual(
-            file_tree_service.guess_task_type("Animation", "Shaders").id,
-            same_name.id,
-        )
-        self.assertEqual(
-            file_tree_service.guess_task_type("Modeling", "Shaders").id,
-            self.task_type.id,
-        )
-
-    def test_the_task_name_picks_between_tasks_of_the_same_type(self):
-        master = self.task
-        second = self.generate_fixture_task(name="Second")
-        for name, expected in [("Master", master), ("Second", second)]:
-            with self.subTest(name=name):
-                self.assertEqual(
-                    file_tree_service.guess_task(
-                        self.asset, self.task_type, name
-                    ).id,
-                    expected.id,
-                )
 
 
 class GuessFromPathTestCase(FileTreeTestCase):
