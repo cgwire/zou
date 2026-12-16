@@ -1381,6 +1381,10 @@ class BasePreviewFileThumbnailResource(BasePreviewPictureResource):
             entity["preview_file_id"] != preview_file_id
             or not entity["is_shared"]
             or permissions.has_vendor_permissions()
+            or (
+                self.picture_type == "original"
+                and permissions.has_client_permissions()
+            )
         ):
             permissions_service.check_project_access(task["project_id"])
             permissions_service.check_entity_access(task["entity_id"])
@@ -1426,7 +1430,7 @@ class PreviewFileThumbnailSquareResource(BasePreviewFileThumbnailResource):
         BasePreviewPictureResource.__init__(self, "thumbnails-square")
 
 
-class PreviewFileOriginalResource(BasePreviewPictureResource):
+class PreviewFileOriginalResource(BasePreviewFileThumbnailResource):
     def __init__(self):
         BasePreviewPictureResource.__init__(self, "original")
 
