@@ -646,6 +646,11 @@ class AuthTestCase(ApiDBTestCase):
         }
         response = self.put("auth/reset-password", data, 200)
 
+    def test_a_login_without_password_does_not_try_the_default_one(self):
+        self.person.update({"password": auth.encrypt_password("default")})
+        response = self.post("auth/login", {"email": self.person.email}, 400)
+        self.assertNotIn("token", response)
+
     def test_default_password_with_the_address_in_capitals(self):
         """
         Kitsu opens the reset page with the address as typed at login.
