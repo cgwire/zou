@@ -668,12 +668,9 @@ def get_folder_from_episode(entity, field="name"):
             except EpisodeNotFoundException:
                 episode = None
 
-    try:
-        episode_name = episode[field]
-    except Exception:
-        episode_name = "e001"
-
-    return episode_name
+    if episode is None:
+        return "e001"
+    return episode.get(field, "e001")
 
 
 def get_folder_from_temporal_entity(entity, field="name"):
