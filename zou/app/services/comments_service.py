@@ -91,19 +91,27 @@ def is_inline_safe_mimetype(mimetype):
     return mimetype.split(";")[0].strip().lower() in INLINE_SAFE_MIMETYPES
 
 
-def check_comment(person_id, task_id, task_status_id, created_at=""):
+def check_comment(
+    person_id, task_id, task_status_id, created_at="", is_automation=False
+):
     """
     Make the checks of create_comment, without a write. Thus a batch can
-    check all its comments before it posts the first one. If the person, the
-    task or the status does not exist, raise the not found exception of it.
-    If the comment adds a retake above the cap, raise WrongParameterException.
+    check all its comments before it posts the first one. Return the author,
+    the task and the task status. If one of them does not exist, raise the
+    not found exception of it. If the comment adds a retake above the cap, or
+    if the status is not available for the task type, raise
+    WrongParameterException.
     """
-    _get_comment_author(person_id)
-    _check_retake_capping(
-        task_types_service.get_task_status(task_status_id),
-        tasks_service.get_task(task_id, relations=True),
-        created_at,
-    )
+    author = _get_comment_author(person_id)
+    task = tasks_service.get_task(task_id, relations=True)
+    task_status = task_types_service.get_task_status(task_status_id)
+    _check_retake_capping(task_status, task, created_at)
+    # The manager sets up the automations, so they can use any status.
+    if not is_automation:
+        projects_service.check_task_status_allowed_for_task_type(
+            task, task_status_id
+        )
+    return author, task, task_status
 
 
 def create_comment(
@@ -137,16 +145,14 @@ def create_comment(
         files = {}
     if links is None:
         links = []
-    author = _get_comment_author(person_id)
-    task = tasks_service.get_task(task_id, relations=True)
-    task_status = task_types_service.get_task_status(task_status_id)
+    author, task, task_status = check_comment(
+        person_id,
+        task_id,
+        task_status_id,
+        created_at,
+        is_automation=_automation_depth > 0,
+    )
     task_type = task_types_service.get_task_type(task["task_type_id"])
-    _check_retake_capping(task_status, task, created_at)
-    # The manager sets up the automations, so they can use any status.
-    if _automation_depth == 0:
-        projects_service.check_task_status_allowed_for_task_type(
-            task, task_status_id
-        )
 
     comment = new_comment(
         task_id=task_id,

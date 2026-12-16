@@ -1276,6 +1276,20 @@ class ProjectTaskTypeTaskStatusesTestCase(ApiDBTestCase):
         )
         self.assertEqual(self.get(f"data/tasks/{self.task.id}/comments"), [])
 
+    def test_batch_comment_refuses_the_whole_batch(self):
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        self.post(
+            f"/actions/tasks/{self.task.id}/batch-comment",
+            {
+                "comments": [
+                    {"task_status_id": self.wip_id, "text": "ok"},
+                    {"task_status_id": self.done_id, "text": "refused"},
+                ]
+            },
+            400,
+        )
+        self.assertEqual(self.get(f"data/tasks/{self.task.id}/comments"), [])
+
     def test_task_update_follows_the_task_statuses_of_the_task_type(self):
         self.put(self.route, {"task_status_ids": [self.wip_id]})
         self.put(

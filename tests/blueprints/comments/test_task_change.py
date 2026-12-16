@@ -179,6 +179,32 @@ class RouteTaskChangeTestCase(ApiDBTestCase):
         comments = self.get(f"data/tasks/{task2_id}/comments")
         self.assertEqual(len(comments), 1)
 
+    def test_comment_many_refuses_the_whole_batch_above_the_retake_cap(self):
+        self.project.update({"max_retakes": 1})
+        capped_task_id = str(self.task.id)
+        for task_status_id in (self.retake_status_id, self.wip_status_id):
+            self.post(
+                f"/actions/tasks/{capped_task_id}/comment",
+                {"task_status_id": task_status_id, "comment": "note"},
+            )
+        self.generate_fixture_task(name="second_task")
+        task_id = str(self.task.id)
+
+        self.post(
+            f"/actions/projects/{self.project.id}/tasks/comment-many",
+            [
+                {
+                    "task_status_id": self.retake_status_id,
+                    "comment": "retake",
+                    "object_id": object_id,
+                }
+                for object_id in (task_id, capped_task_id)
+            ],
+            400,
+        )
+
+        self.assertEqual(self.get(f"data/tasks/{task_id}/comments"), [])
+
     def test_comment_many_as_artist(self):
         project_id = str(self.project.id)
         task_id = str(self.task.id)
