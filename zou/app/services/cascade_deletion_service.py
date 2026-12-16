@@ -1,3 +1,5 @@
+import uuid
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -471,6 +473,11 @@ def remove_asset(asset_id, force=False):
         affected_shot_ids = {
             entity["shot_id"] for entity in cast_in if "shot_id" in entity
         }
+        # An episode or a parent asset also counts the assets cast in it.
+        affected_parent_ids = {
+            link.entity_in_id
+            for link in EntityLink.get_all_by(entity_out_id=asset_id)
+        } - {uuid.UUID(shot_id) for shot_id in affected_shot_ids}
 
         _remove_entity_dependents(asset_id)
         index_service.remove_asset_index(str(asset_id))
@@ -484,10 +491,11 @@ def remove_asset(asset_id, force=False):
         asset.delete()
         assets_service.clear_asset_cache(str(asset_id))
 
-        if affected_shot_ids:
-            for shot_id in affected_shot_ids:
-                shot = shots_service.get_shot(shot_id)
-                breakdown_service.refresh_shot_casting_stats(shot)
+        for shot_id in affected_shot_ids:
+            shot = shots_service.get_shot(shot_id)
+            breakdown_service.refresh_shot_casting_stats(shot)
+        for parent_id in affected_parent_ids:
+            breakdown_service.refresh_casting_count(parent_id)
     deleted_asset = asset.serialize(obj_type="Asset")
     return deleted_asset
 

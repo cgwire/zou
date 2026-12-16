@@ -763,6 +763,17 @@ class ShotRemovalTestCase(ShotsTestCase):
         self.assertIsNone(Entity.get(asset_id))
         self.assertEqual(Entity.get(self.shot.id).instance_casting, [])
 
+    def test_a_removed_asset_leaves_the_count_of_its_episode(self):
+        asset_id = str(self.asset.id)
+        breakdown_service.update_casting(
+            str(self.episode.id), [{"asset_id": asset_id, "nb_occurences": 1}]
+        )
+        self.assertEqual(Entity.get(self.episode.id).nb_entities_out, 1)
+
+        cascade_deletion_service.remove_asset(asset_id)
+
+        self.assertEqual(Entity.get(self.episode.id).nb_entities_out, 0)
+
     def test_an_edit_and_a_concept_with_an_output_file_are_removed(self):
         self.generate_shot_task()
         self.generate_fixture_output_type()

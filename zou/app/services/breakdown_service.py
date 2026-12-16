@@ -1403,6 +1403,15 @@ def refresh_shot_casting_stats(shot, priority_map=None):
         )
 
 
+def refresh_casting_count(entity_id):
+    """
+    Sync the nb_entities_out of the given entity with its live links.
+    """
+    entity = Entity.get(entity_id)
+    entity.update({"nb_entities_out": _count_live_links(entity_id)})
+    _clear_casting_cache(str(entity_id))
+
+
 def refresh_all_shot_casting_stats():
     """
     For all shots in all open projects, compute the number of available
