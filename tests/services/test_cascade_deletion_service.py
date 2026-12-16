@@ -735,6 +735,24 @@ class ShotRemovalTestCase(ShotsTestCase):
         with pytest.raises(SceneNotFoundException):
             shots_service.get_scene(scene_id)
 
+    def test_a_forced_sequence_removal_takes_a_scene_in_use(self):
+        """
+        A scene that carries a task or an instance was only canceled, then
+        its sequence was refused once the shots were gone.
+        """
+        self.generate_shot_task()
+        sequence_id = str(self.sequence.id)
+        scene_id = str(self.scene.id)
+        self.generate_fixture_task(name="scene", entity_id=self.scene.id)
+        instance = self.generate_fixture_scene_asset_instance()
+        self.generate_fixture_shot_asset_instance(self.shot, instance)
+        EntityVersion.create(name="v1", entity_id=self.sequence.id)
+
+        cascade_deletion_service.remove_sequence(sequence_id, force=True)
+
+        self.assertIsNone(Entity.get(sequence_id))
+        self.assertIsNone(Entity.get(scene_id))
+
     def test_an_asset_with_instances_is_removed(self):
         instance = self.generate_fixture_scene_asset_instance()
         self.generate_fixture_shot_asset_instance(self.shot, instance)

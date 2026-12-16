@@ -523,13 +523,16 @@ def remove_shot(shot_id, force=False):
     return deleted_shot
 
 
-def remove_scene(scene_id):
+def remove_scene(scene_id, force=False):
     """
     Remove the given scene from the database and emit scene:delete. If the
     deletion fails because data is still linked to the scene, mark the
-    scene as canceled and emit scene:update.
+    scene as canceled and emit scene:update. With force, first remove the
+    data linked to the scene.
     """
     scene = shots_service.get_scene_raw(scene_id)
+    if force:
+        _remove_entity_dependents(scene_id)
     try:
         scene.delete()
         event_name = "scene:delete"
@@ -564,7 +567,7 @@ def remove_sequence(sequence_id, force=False):
             parent_id=sequence_id,
             entity_type_id=entity_types_service.get_scene_type()["id"],
         ):
-            remove_scene(scene.id)
+            remove_scene(scene.id, force=True)
         ScheduleItem.delete_all_by(object_id=sequence_id)
         _remove_entity_dependents(sequence_id)
     try:
