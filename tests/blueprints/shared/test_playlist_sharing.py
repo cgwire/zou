@@ -721,12 +721,12 @@ class GuestCommentTestCase(PlaylistSharingTestCase):
     may not set, another guest's comment or attachment.
     """
 
-    def guest_on_a_share_link(self, can_comment=True, first_name="Reviewer"):
+    def guest_on_a_share_link(self, first_name="Reviewer"):
         """
         A share link and a guest signed in on it. Leaves the caller logged
         out, which is the state a guest works in.
         """
-        link = self.post(self.share_path(), {"can_comment": can_comment}, 201)
+        link = self.post(self.share_path(), {"can_comment": True}, 201)
         self.log_out()
         guest = self.post(
             self.shared_path(link["token"], "/guest"),
@@ -948,8 +948,14 @@ class GuestCommentTestCase(PlaylistSharingTestCase):
         )
 
     def test_guest_comment_disabled(self):
-        link, guest = self.guest_on_a_share_link(can_comment=False)
+        link, guest = self.guest_on_a_share_link()
+        PlaylistShareLink.get(link["id"]).update({"can_comment": False})
         self.post_guest_comment(link, guest, code=403, text="Should fail")
+        self.post(
+            self.shared_path(link["token"], "/guest"),
+            {"first_name": "Late"},
+            403,
+        )
 
     def _guest_comment(self, first_name="Reviewer"):
         """

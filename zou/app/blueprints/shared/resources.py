@@ -65,6 +65,10 @@ class SharedPlaylistGuestResource(MethodView):
         """
         Create or retrieve guest for shared playlist
         """
+        # A guest exists only to write.
+        if not g.playlist_share_link.get("can_comment", True):
+            return {"error": "Comments are disabled for this link"}, 403
+
         body = validation.validate_request_body(CreateGuestSchema)
 
         # If the body gives a guest_id, use that guest again, but only if
