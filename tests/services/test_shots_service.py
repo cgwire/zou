@@ -641,6 +641,7 @@ class FramesFromPreviewTestCase(ShotsTestCase):
             shot_02,
             shot_03,
             shot_e201,
+            task_shot_01,
             *_,
         ) = self.generate_fixture_shot_tasks_and_previews(task_type_id)
 
@@ -677,6 +678,26 @@ class FramesFromPreviewTestCase(ShotsTestCase):
 
         self.assertEqual(
             shots_service.get_shot(str(shot_e201.id))["nb_frames"], 1000
+        )
+
+        # A later picture, a movie not ready or a movie without duration
+        # gives no frame count: the last usable movie does.
+        for revision, values in enumerate(
+            [
+                {"extension": "png", "duration": 0},
+                {"extension": "mp4", "duration": 5, "status": "processing"},
+                {"extension": "mp4", "duration": None},
+            ],
+            start=10,
+        ):
+            self.generate_fixture_preview_file(
+                task_id=task_shot_01.id, revision=revision
+            ).update(values)
+        shots_service.set_frames_from_task_type_preview_files(
+            project_id, task_type_id
+        )
+        self.assertEqual(
+            shots_service.get_shot(str(shot_01.id))["nb_frames"], 750
         )
 
 

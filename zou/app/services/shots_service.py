@@ -1,4 +1,4 @@
-from sqlalchemy import Text, cast, func, or_
+from sqlalchemy import Text, and_, cast, func, or_
 from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.orm import aliased
 
@@ -1136,36 +1136,32 @@ def set_frames_from_task_type_preview_files(
     Shot = aliased(Entity)
     Sequence = aliased(Entity)
 
+    # Only a movie that is ready gives a frame count. The other shots keep
+    # the one they have.
+    is_movie = and_(
+        PreviewFile.extension == "mp4",
+        PreviewFile.status == "ready",
+        PreviewFile.position == 1,
+        PreviewFile.duration > 0,
+    )
+    last_previews = (
+        db.session.query(
+            Shot.id.label("entity_id"),
+            func.max(PreviewFile.created_at).label("max_created_at"),
+        )
+        .join(Task, PreviewFile.task_id == Task.id)
+        .join(Shot, Task.entity_id == Shot.id)
+        .filter(Shot.project_id == project_id)
+        .filter(Shot.entity_type_id == shot_type["id"])
+        .filter(Task.task_type_id == task_type_id)
+        .filter(is_movie)
+        .group_by(Shot.id)
+    )
     if episode_id is not None:
-        subquery = (
-            db.session.query(
-                Shot.id.label("entity_id"),
-                func.max(PreviewFile.created_at).label("max_created_at"),
-            )
-            .join(Task, PreviewFile.task_id == Task.id)
-            .join(Shot, Task.entity_id == Shot.id)
-            .join(Sequence, Sequence.id == Shot.parent_id)
-            .filter(Shot.project_id == project_id)
-            .filter(Shot.entity_type_id == shot_type["id"])
-            .filter(Task.task_type_id == task_type_id)
-            .filter(Sequence.parent_id == episode_id)
-            .group_by(Shot.id)
-            .subquery()
-        )
-    else:
-        subquery = (
-            db.session.query(
-                Shot.id.label("entity_id"),
-                func.max(PreviewFile.created_at).label("max_created_at"),
-            )
-            .join(Task, PreviewFile.task_id == Task.id)
-            .join(Shot, Task.entity_id == Shot.id)
-            .filter(Shot.project_id == project_id)
-            .filter(Shot.entity_type_id == shot_type["id"])
-            .filter(Task.task_type_id == task_type_id)
-            .group_by(Shot.id)
-            .subquery()
-        )
+        last_previews = last_previews.join(
+            Sequence, Sequence.id == Shot.parent_id
+        ).filter(Sequence.parent_id == episode_id)
+    subquery = last_previews.subquery()
 
     query = (
         db.session.query(Shot, PreviewFile.duration)
@@ -1178,6 +1174,7 @@ def set_frames_from_task_type_preview_files(
         )
         .filter(Task.task_type_id == task_type_id)
         .filter(Shot.project_id == project_id)
+        .filter(is_movie)
     )
 
     results = query.all()
