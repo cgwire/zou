@@ -393,21 +393,35 @@ def _clear_empty_annotations(annotations):
     ]
 
 
+def _get_frame_position(time_value, fps):
+    """
+    Return the index (0 is the first frame) and the duration of the frame at
+    the given playback time, on the frame grid of the Kitsu player. The
+    frame duration is 1 / fps, rounded to 4 decimals. The rounding is
+    half-up, as the JavaScript Math.round that the client uses.
+    """
+    frame_duration = math.floor(1 / fps * 10000 + 0.5) / 10000
+    return math.floor(time_value / frame_duration + 0.5), frame_duration
+
+
 def _round_time_to_frame(time_value, fps):
     """
-    Snap a playback time onto the frame grid of the Kitsu player. The frame
-    duration is 1 / fps, rounded to 4 decimals. The rounding is half-up, as
-    the JavaScript Math.round that the client uses.
+    Snap a playback time onto the frame grid of the Kitsu player.
     """
-    precision_factor = 10000
-    frame_duration = (
-        math.floor(1 / fps * precision_factor + 0.5) / precision_factor
-    )
-    frame_number = math.floor(time_value / frame_duration + 0.5)
-    return (
-        math.floor(frame_number * frame_duration * precision_factor + 0.5)
-        / precision_factor
-    )
+    frame_index, frame_duration = _get_frame_position(time_value, fps)
+    return math.floor(frame_index * frame_duration * 10000 + 0.5) / 10000
+
+
+def _get_annotation_frame_number(annotation, fps):
+    """
+    Return the number (1 is the first frame) of the movie frame that the
+    annotation is on. If the annotation has no valid time, return None.
+    """
+    try:
+        time_value = float(annotation.get("time"))
+    except (TypeError, ValueError):
+        return None
+    return max(1, _get_frame_position(time_value, fps)[0] + 1)
 
 
 def _get_frame_time(time, fps):
@@ -578,9 +592,14 @@ def _extract_movie_annotation_frame(preview_file, frame_number, annotations):
         preview_file["id"]
     )
     fps = float(preview_files_service.get_preview_file_fps(project, entity))
-    target_time = (frame_number - 1) / fps
-    tolerance = 1 / (2 * fps)
-    annotation = _find_annotation_at_time(annotations, target_time, tolerance)
+    annotation = next(
+        (
+            annotation
+            for annotation in annotations
+            if _get_annotation_frame_number(annotation, fps) == frame_number
+        ),
+        None,
+    )
     if annotation is None:
         raise AnnotationNotFoundException(
             f"No annotation found for frame {frame_number}"
@@ -638,24 +657,6 @@ def _copy_picture_preview_to_temp_png(preview_file):
     return temp_path
 
 
-def _find_annotation_at_time(annotations, target_time, tolerance):
-    """
-    Return the annotation nearest to the given time, within the tolerance.
-    If the frame has no annotation, return None.
-    """
-    for annotation in annotations:
-        raw_time = annotation.get("time")
-        if raw_time is None:
-            continue
-        try:
-            annotation_time = float(raw_time)
-        except (TypeError, ValueError):
-            continue
-        if abs(annotation_time - target_time) <= tolerance:
-            return annotation
-    return None
-
-
 def _build_annotated_frame_entries(preview_file):
     """
     Common entry point for the zip and pdf bundlers. Render each annotated
@@ -705,12 +706,9 @@ def _build_movie_annotation_entries(preview_file, annotations, base_name):
     entries = []
     try:
         for annotation in annotations:
-            raw_time = annotation.get("time")
-            try:
-                annotation_time = float(raw_time)
-            except (TypeError, ValueError):
+            frame_number = _get_annotation_frame_number(annotation, fps)
+            if frame_number is None:
                 continue
-            frame_number = max(1, round(annotation_time * fps) + 1)
             frame_path = preview_files_service.extract_frame_from_preview_file(
                 preview_file, frame_number
             )

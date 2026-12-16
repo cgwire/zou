@@ -454,6 +454,18 @@ class ExtractAnnotationFrameTestCase(ApiDBTestCase):
         diffs = [abs(c - e) for c, e in zip(pixel, (255, 0, 0))]
         self.assertLess(max(diffs), 100, f"got {pixel}")
 
+    def test_a_late_annotation_is_on_the_frame_kitsu_shows(self):
+        """
+        Kitsu stores the time of frame 1201 at 24 fps as 1200 x 0.0417.
+        """
+        self.preview_file["annotations"][0]["time"] = 50.04
+        self._patch_dependencies(frame_path=None)
+        self.assertIsNone(
+            extract_annotation_frame_from_preview_file(self.preview_file, 1201)
+        )
+        with self.assertRaises(AnnotationNotFoundException):
+            extract_annotation_frame_from_preview_file(self.preview_file, 1202)
+
     def test_returns_none_when_binary_missing_but_annotation_present(self):
         self._patch_dependencies(frame_path=None)
         result = extract_annotation_frame_from_preview_file(
