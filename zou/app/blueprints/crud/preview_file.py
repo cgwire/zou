@@ -22,6 +22,10 @@ from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/preview_file.yml")
 
+# The assignee of a task uploads its previews, the managers and the
+# supervisors review them.
+REVIEW_FIELDS = ["annotations", "person_id", "validation_status"]
+
 
 class PreviewFilesResource(BaseModelsResource):
     def __init__(self):
@@ -110,15 +114,26 @@ class PreviewFileResource(BaseModelResource):
         permissions_service.check_project_access(task["project_id"])
         if not permissions.has_manager_permissions():
             try:
-                permissions_service.check_working_on_task(
-                    preview_file["task_id"]
-                )
-            except permissions.PermissionDenied:
                 # Supervisors validate the previews of their department.
                 permissions_service.check_supervisor_project_task_type_access(
                     task["project_id"], task["task_type_id"]
                 )
+            except permissions.PermissionDenied:
+                permissions_service.check_working_on_task(
+                    preview_file["task_id"]
+                )
+                self.check_assignee_changes(preview_file, data)
         return True
+
+    def check_assignee_changes(self, preview_file, data):
+        """
+        If an assignee changes the result of the review of their own
+        preview, raise PermissionDenied. gazu can send the whole preview
+        back, so look only at the values that change.
+        """
+        for field in REVIEW_FIELDS:
+            if field in data and data[field] != preview_file[field]:
+                raise permissions.PermissionDenied
 
     def pre_update(self, instance_dict, data):
         """

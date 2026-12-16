@@ -220,6 +220,19 @@ class PreviewFileTestCase(ApiDBTestCase):
         self.assertEqual(preview_file["name"], "PROJ1_TASK1_PF1_EDIT")
         self.put(route1_2, {"name": "PROJ1_TASK2_PF1_EDIT"}, code=403)
 
+    def test_an_assignee_does_not_review_their_own_preview(self):
+        path = f"data/preview-files/{self.preview_file1_1.id!s}"
+        self.log_in_cg_artist()
+        for data in [
+            {"validation_status": "validated"},
+            {"annotations": []},
+            {"person_id": str(self.user["id"])},
+        ]:
+            with self.subTest(data=data):
+                self.put(path, data, 403)
+        self.put(path, self.get(path))
+        self.put(path, {"status": "broken"})
+
     def test_update_preview_file_for_vendor(self):
         """
         Test route PUT data/preview-files/<preview_file_id> for vendor.
