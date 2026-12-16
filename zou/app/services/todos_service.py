@@ -74,28 +74,7 @@ def get_person_tasks(person_id, projects, is_done=None):
         .outerjoin(Episode, Episode.id == Sequence.parent_id)
         .filter(TaskPersonLink.person_id == person_id)
         .filter(Project.id.in_(project_ids))
-        .add_columns(
-            Project.name,
-            Project.has_avatar,
-            Entity.id,
-            Entity.name,
-            Entity.description,
-            Entity.data,
-            Entity.preview_file_id,
-            EntityType.name,
-            Entity.canceled,
-            Entity.parent_id,
-            Entity.source_id,
-            Sequence.name,
-            Episode.id,
-            Episode.name,
-            TaskType.name,
-            TaskType.for_entity,
-            TaskStatus.name,
-            TaskType.color,
-            TaskStatus.color,
-            TaskStatus.short_name,
-        )
+        .add_columns(*tasks_service.get_todo_task_columns(Sequence, Episode))
     )
 
     if is_done:
@@ -110,7 +89,7 @@ def get_person_tasks(person_id, projects, is_done=None):
     # Add the episodes linked to the assets
     asset_ids = []
     for row in query_results:
-        asset_ids.append(str(row[0].entity_id))
+        asset_ids.append(str(row.Task.entity_id))
 
     cast_in_episode_ids = {}
     cast_in_episode_names = {}
@@ -132,26 +111,19 @@ def get_person_tasks(person_id, projects, is_done=None):
 
     tasks = []
     for row in query_results:
-        (
-            task_dict,
-            task,
-            task_type_name,
-            task_status_name,
-            task_type_color,
-            task_status_color,
-            task_status_short_name,
-        ) = tasks_service.resolve_episode_and_build_task_dict(*row)
+        task = row.Task
+        task_dict = tasks_service.build_todo_task(row)
         task_dict.update(
             {
                 "task_estimation": task.estimation,
                 "task_duration": task.duration,
                 "task_start_date": fields.serialize_value(task.start_date),
                 "task_due_date": fields.serialize_value(task.due_date),
-                "task_type_name": task_type_name,
-                "task_status_name": task_status_name,
-                "task_type_color": task_type_color,
-                "task_status_color": task_status_color,
-                "task_status_short_name": task_status_short_name,
+                "task_type_name": row.task_type_name,
+                "task_status_name": row.task_status_name,
+                "task_type_color": row.task_type_color,
+                "task_status_color": row.task_status_color,
+                "task_status_short_name": row.task_status_short_name,
             }
         )
 
@@ -200,28 +172,7 @@ def get_person_tasks_to_check(
         .outerjoin(Sequence, Sequence.id == Entity.parent_id)
         .outerjoin(Episode, Episode.id == Sequence.parent_id)
         .filter(TaskStatus.is_feedback_request)
-        .add_columns(
-            Project.name,
-            Project.has_avatar,
-            Entity.id,
-            Entity.name,
-            Entity.description,
-            Entity.data,
-            Entity.preview_file_id,
-            EntityType.name,
-            Entity.canceled,
-            Entity.parent_id,
-            Entity.source_id,
-            Sequence.name,
-            Episode.id,
-            Episode.name,
-            TaskType.name,
-            TaskType.for_entity,
-            TaskStatus.name,
-            TaskType.color,
-            TaskStatus.color,
-            TaskStatus.short_name,
-        )
+        .add_columns(*tasks_service.get_todo_task_columns(Sequence, Episode))
     )
 
     if project_ids is not None:
@@ -320,26 +271,19 @@ def get_person_tasks_to_check(
 
     tasks = []
     for row in query.all():
-        (
-            task_dict,
-            task,
-            task_type_name,
-            task_status_name,
-            task_type_color,
-            task_status_color,
-            task_status_short_name,
-        ) = tasks_service.resolve_episode_and_build_task_dict(*row)
+        task = row.Task
+        task_dict = tasks_service.build_todo_task(row)
         task_dict.update(
             {
                 "task_estimation": task.estimation,
                 "task_duration": task.duration,
                 "task_start_date": fields.serialize_value(task.start_date),
                 "task_due_date": fields.serialize_value(task.due_date),
-                "task_type_name": task_type_name,
-                "task_status_name": task_status_name,
-                "task_type_color": task_type_color,
-                "task_status_color": task_status_color,
-                "task_status_short_name": task_status_short_name,
+                "task_type_name": row.task_type_name,
+                "task_status_name": row.task_status_name,
+                "task_type_color": row.task_type_color,
+                "task_status_color": row.task_status_color,
+                "task_status_short_name": row.task_status_short_name,
             }
         )
         tasks.append(task_dict)
@@ -540,28 +484,7 @@ def get_open_tasks(filters, limit=200, page=None):
         .join(ProjectStatus, ProjectStatus.id == Project.project_status_id)
         .outerjoin(Sequence, Sequence.id == Entity.parent_id)
         .outerjoin(Episode, Episode.id == Sequence.parent_id)
-        .add_columns(
-            Project.name,
-            Project.has_avatar,
-            Entity.id,
-            Entity.name,
-            Entity.description,
-            Entity.data,
-            Entity.preview_file_id,
-            EntityType.name,
-            Entity.canceled,
-            Entity.parent_id,
-            Entity.source_id,
-            Sequence.name,
-            Episode.id,
-            Episode.name,
-            TaskType.name,
-            TaskType.for_entity,
-            TaskStatus.name,
-            TaskType.color,
-            TaskStatus.color,
-            TaskStatus.short_name,
-        )
+        .add_columns(*tasks_service.get_todo_task_columns(Sequence, Episode))
     ).order_by(
         Project.name,
         Episode.name,
@@ -588,15 +511,8 @@ def get_open_tasks(filters, limit=200, page=None):
     tasks = []
 
     for row in query.limit(limit).all():
-        (
-            task_dict,
-            task,
-            task_type_name,
-            task_status_name,
-            task_type_color,
-            task_status_color,
-            task_status_short_name,
-        ) = tasks_service.resolve_episode_and_build_task_dict(*row)
+        task = row.Task
+        task_dict = tasks_service.build_todo_task(row)
         task_dict.update(
             {
                 "estimation": task.estimation,
@@ -604,11 +520,11 @@ def get_open_tasks(filters, limit=200, page=None):
                 "start_date": fields.serialize_value(task.start_date),
                 "due_date": fields.serialize_value(task.due_date),
                 "done_date": fields.serialize_value(task.done_date),
-                "type_name": task_type_name,
-                "status_name": task_status_name,
-                "type_color": task_type_color,
-                "status_color": task_status_color,
-                "status_short_name": task_status_short_name,
+                "type_name": row.task_type_name,
+                "status_name": row.task_status_name,
+                "type_color": row.task_type_color,
+                "status_color": row.task_status_color,
+                "status_short_name": row.task_status_short_name,
             }
         )
         tasks.append(task_dict)
