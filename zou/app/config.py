@@ -105,6 +105,9 @@ SQLALCHEMY_ENGINE_OPTIONS = {
     # When a connection returns to the pool, the pool ends its open
     # transaction with this method: "commit" (default) or "rollback".
     "pool_reset_on_return": os.getenv("DB_POOL_RESET_ON_RETURN", "commit"),
+    # Keep the bound values out of the error texts, thus out of the logs. A
+    # failed insert of a person contains the password hash.
+    "hide_parameters": True,
 }
 
 INDEXER = {
