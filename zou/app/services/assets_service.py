@@ -621,12 +621,15 @@ def set_shared_assets(
     return Entity.serialize_list(assets, obj_type="Asset")
 
 
-def get_shared_assets_used_in_project(project_id, episode_id=None, **paging):
+def get_shared_assets_used_in_project(
+    project_id, episode_id=None, only_assigned=False, **paging
+):
     """
     Return the shared assets of other projects that are cast in the shots
     of the given project. If an episode is given, use only the shots of this
-    episode. Canceled assets are excluded. The paging options are the ones
-    of query_utils.get_paginated_results.
+    episode. If only_assigned is True, keep only the assets with a task
+    assigned to the current user. Canceled assets are excluded. The paging
+    options are the ones of query_utils.get_paginated_results.
     """
     Shot = aliased(Entity, name="shot")
     Sequence = aliased(Entity, name="sequence")
@@ -651,6 +654,8 @@ def get_shared_assets_used_in_project(project_id, episode_id=None, **paging):
         .filter(casting.exists())
         .order_by(Entity.name)
     )
+    if only_assigned:
+        assets = assets.filter(entities_service.build_assigned_task_filter())
     return query_utils.get_paginated_results(
         assets,
         serialize=lambda rows: Entity.serialize_list(rows, obj_type="Asset"),

@@ -460,8 +460,13 @@ class ProjectAssetsSharedUsedResource(MethodView, ArgsMixin):
         Get shared assets used in project
         """
         permissions_service.check_project_access(project_id)
-        return assets_service.get_shared_assets_used_in_project(
-            project_id, **self.get_paging()
+        return permissions_service.mask_metadata_for_vendor(
+            "Asset",
+            assets_service.get_shared_assets_used_in_project(
+                project_id,
+                only_assigned=permissions.has_vendor_permissions(),
+                **self.get_paging(),
+            ),
         )
 
 
@@ -474,6 +479,12 @@ class ProjectEpisodeAssetsSharedUsedResource(MethodView, ArgsMixin):
         Get shared assets used in episode
         """
         permissions_service.check_project_access(project_id)
-        return assets_service.get_shared_assets_used_in_project(
-            project_id, episode_id, **self.get_paging()
+        return permissions_service.mask_metadata_for_vendor(
+            "Asset",
+            assets_service.get_shared_assets_used_in_project(
+                project_id,
+                episode_id,
+                only_assigned=permissions.has_vendor_permissions(),
+                **self.get_paging(),
+            ),
         )
