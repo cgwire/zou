@@ -3,7 +3,12 @@ import os
 from tests.base import ApiDBTestCase
 from zou.app.models.chat import Chat
 from zou.app.models.playlist import Playlist
-from zou.app.services import chats_service, news_service, projects_service
+from zou.app.services import (
+    chats_service,
+    news_service,
+    permissions_service,
+    projects_service,
+)
 
 
 class ClientStudioRoutesTestCase(ApiDBTestCase):
@@ -147,6 +152,10 @@ class ClientHiddenTaskTypeTestCase(ApiDBTestCase):
             "all tasks": self.get("data/tasks"),
             "episode stats": stats,
             "previews": self.get(f"data/shots/{self.shot_id}/preview-files"),
+            "entity previews": self.get(
+                f"data/entities/{self.shot_id}/preview-files"
+            ),
+            "all previews": self.get("data/preview-files"),
         }
 
     def test_the_client_sees_no_task_of_a_hidden_type(self):
@@ -165,6 +174,58 @@ class ClientHiddenTaskTypeTestCase(ApiDBTestCase):
         for name, listing in self.read_listings().items():
             with self.subTest(studio=name):
                 self.assertTrue(listing)
+
+    def test_the_client_opens_a_hidden_task_only_from_a_playlist(self):
+        task_id = str(self.shot_task.id)
+        paths = [
+            f"data/tasks/{task_id}",
+            f"data/tasks/{task_id}/full",
+            f"data/tasks/{task_id}/comments",
+            f"data/tasks/{task_id}/previews",
+            f"data/preview-files/{self.preview_file.id}",
+        ]
+
+        def check(code):
+            for path in paths:
+                with self.subTest(path=path, code=code):
+                    self.get(path, code)
+            self.post(
+                f"actions/tasks/{task_id}/comment",
+                {
+                    "task_status_id": str(self.shot_task.task_status_id),
+                    "comment": "Nice",
+                },
+                201 if code == 200 else code,
+            )
+            self.assertEqual(
+                permissions_service.can_access_task(
+                    self.user_client["id"], self.shot_task.serialize()
+                ),
+                code == 200,
+            )
+
+        self.set_visible(True)
+        self.log_in_client()
+        check(200)
+        self.set_visible(False)
+        check(403)
+
+        playlist = Playlist.get(
+            self.generate_fixture_playlist("Dailies")["id"]
+        )
+        playlist.update(
+            {
+                "shots": [
+                    {
+                        "entity_id": self.shot_id,
+                        "preview_file_id": str(self.preview_file.id),
+                    }
+                ]
+            }
+        )
+        check(403)
+        playlist.update({"for_client": True})
+        check(200)
 
     def test_the_project_tasks_change_with_the_setting(self):
         self.set_visible(True)

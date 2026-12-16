@@ -83,8 +83,7 @@ class PreviewFileResource(BaseModelResource):
         must also work on its task. A client does not read the previews that
         the studio rejected.
         """
-        task = tasks_service.get_task(preview_file["task_id"])
-        permissions_service.check_project_access(task["project_id"])
+        permissions_service.check_task_access(preview_file["task_id"])
         if permissions.has_vendor_permissions():
             permissions_service.check_working_on_task(preview_file["task_id"])
         if not permissions_service.keep_previews_a_client_sees([preview_file]):

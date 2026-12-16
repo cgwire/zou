@@ -397,16 +397,23 @@ def keep_assigned_entities(entities):
 
 def keep_previews_a_client_sees(preview_files):
     """
-    Remove from a listing the preview files that the studio rejected, if the
-    current user is a client. For all other users, keep them all. Resolve the
-    project first.
+    Remove from a listing the preview files that the studio rejected and the
+    ones of the tasks that are not open to the clients, if the current user
+    is a client. For all other users, keep them all. Resolve the project
+    first.
     """
     if not permissions.has_client_permissions():
         return preview_files
+    open_task_ids = {
+        task_id
+        for task_id in {file["task_id"] for file in preview_files}
+        if is_task_open_to_clients(tasks_service.get_task(task_id))
+    }
     return [
         preview_file
         for preview_file in preview_files
         if preview_file["validation_status"] != "rejected"
+        and preview_file["task_id"] in open_task_ids
     ]
 
 
@@ -450,16 +457,35 @@ def check_chat_access(entity_id):
     return True
 
 
+def is_task_open_to_clients(task):
+    """
+    Return True if the clients of the project can open the given task dict.
+    If the project hides its task type from them, they open the task only if
+    the studio sent them a preview of it in a playlist.
+    """
+    hidden_ids = entities_service.get_client_hidden_task_type_ids(
+        task["project_id"]
+    )
+    return str(
+        task["task_type_id"]
+    ) not in hidden_ids or playlists_service.is_task_in_client_playlist(task)
+
+
 def check_task_access(task_id):
     """
     Return True if the current user can access a task. The user must have
-    project access. A vendor must also have a task on its entity. If not,
+    project access. A vendor must also have a task on its entity. The task
+    must be open to the clients if the user is one. If not,
     raise PermissionDenied. Resolve the project role as a side effect (see
     check_project_access).
     """
     task = tasks_service.get_task(task_id)
     check_project_access(task["project_id"])
     check_entity_access(task["entity_id"])
+    if permissions.has_client_permissions() and not is_task_open_to_clients(
+        task
+    ):
+        raise permissions.PermissionDenied
     return True
 
 
@@ -469,7 +495,8 @@ def can_access_task(person_id, task):
     the rule of check_task_access for all persons, not only for the
     current user. An admin can access all tasks. All other persons must
     be in the team of the project. A vendor must also have a task on the
-    entity. A client cannot access the task of a concept.
+    entity. A client cannot access the task of a concept, or a task that is
+    not open to the clients.
     """
     if persons_service.get_person(person_id)["role"] == "admin":
         return True
@@ -478,7 +505,9 @@ def can_access_task(person_id, task):
         return False
     role = get_project_role(person_id, project_id)
     if role == "client":
-        return not is_concept_item(task["entity_id"])
+        return not is_concept_item(
+            task["entity_id"]
+        ) and is_task_open_to_clients(task)
     if role != "vendor":
         return True
     return (
@@ -494,7 +523,7 @@ def check_task_action_access(task_id):
     Return True if the current user can access a task action. This applies
     to an admin, or to a member of the project team who is one of these:
     - a manager
-    - a client
+    - a client, if the task is open to the clients
     - an assignee of the task
     - a supervisor of its department
     - the creator of its entity.
@@ -506,11 +535,10 @@ def check_task_action_access(task_id):
     if permissions.has_admin_permissions():
         is_allowed = True
     elif check_belong_to_project(task["project_id"]):
-        if (
-            permissions.has_manager_permissions()
-            or permissions.has_client_permissions()
-        ):
+        if permissions.has_manager_permissions():
             is_allowed = True
+        elif permissions.has_client_permissions():
+            is_allowed = is_task_open_to_clients(task)
         else:
             user = persons_service.get_current_user(relations=True)
             is_allowed = user["id"] in task["assignees"]
@@ -695,8 +723,7 @@ def check_comment_access(comment_id, comment=None):
             ).serialize()
         task_id = comment["object_id"]
         task = tasks_service.get_task(task_id)
-        check_project_access(task["project_id"])
-        check_entity_access(task["entity_id"])
+        check_task_access(task_id)
 
         current_user = persons_service.get_current_user()
         if not can_read_comment(

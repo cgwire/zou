@@ -5,6 +5,7 @@ from sqlalchemy import null, or_
 from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import aliased, defer, joinedload
 
+from zou.app import db
 from zou.app.exceptions import (
     PlaylistLockTimeoutException,
     PlaylistNotFoundException,
@@ -273,6 +274,28 @@ def get_playlist_with_preview_file_revisions(
                 e,
             )
     return playlist_dict
+
+
+def is_task_in_client_playlist(task):
+    """
+    Return True if a playlist for the clients shows a preview of the given
+    task dict.
+    """
+    preview_file_ids = PreviewFile.query.with_entities(PreviewFile.id).filter(
+        PreviewFile.task_id == task["id"]
+    )
+    is_shown = [
+        Playlist.shots.contains([{"preview_file_id": str(preview_file_id)}])
+        for (preview_file_id,) in preview_file_ids
+    ]
+    if not is_shown:
+        return False
+    query = Playlist.query.filter(
+        Playlist.project_id == task["project_id"],
+        Playlist.for_client.is_(True),
+        or_(*is_shown),
+    )
+    return db.session.query(query.exists()).scalar()
 
 
 def remove_hidden_task_types(playlist_dict):

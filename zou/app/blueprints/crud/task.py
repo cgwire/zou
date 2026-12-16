@@ -228,8 +228,7 @@ class TaskResource(BaseModelResource, ArgsMixin):
         self.protected_fields.append("entity_id")
 
     def check_read_permissions(self, task):
-        permissions_service.check_project_access(task["project_id"])
-        permissions_service.check_entity_access(task["entity_id"])
+        permissions_service.check_task_access(task["id"])
 
     def clean_get_result(self, task):
         # This runs after the read check found the role on the project.

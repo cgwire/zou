@@ -996,7 +996,7 @@ def build_related_preview_files_filter():
     Return the filter that keeps the preview files that the current user can
     read, for a query joined to their task and project. Use the role of the
     user on each project: a vendor reads the previews of their tasks, and a
-    client reads no rejected preview.
+    client reads no rejected preview and no preview of a hidden task type.
     """
     return and_(
         build_related_projects_filter(),
@@ -1006,7 +1006,10 @@ def build_related_preview_files_filter():
         ),
         or_(
             Task.project_id.not_in(get_project_ids_with_roles("client")),
-            PreviewFile.validation_status != "rejected",
+            and_(
+                PreviewFile.validation_status != "rejected",
+                entities_service.build_client_visible_task_filter(),
+            ),
         ),
     )
 
