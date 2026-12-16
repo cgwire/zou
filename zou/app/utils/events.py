@@ -100,19 +100,20 @@ def emit(event, data=None, persist=True, project_id=None):
     from zou.app.config import ENABLE_JOB_QUEUE
 
     for func in event_handlers.values():
-        if ENABLE_JOB_QUEUE:
-            from zou.app.stores.queue_store import job_queue
+        # The change that the event announces is committed: an error here must
+        # not make its request fail.
+        try:
+            if ENABLE_JOB_QUEUE:
+                from zou.app.stores.queue_store import job_queue
 
-            job_queue.enqueue(func.handle_event, data)
-        else:
-            try:
+                job_queue.enqueue(func.handle_event, data)
+            else:
                 func.handle_event(data)
-            except Exception:
-                current_app.logger.error(
-                    f"Error handling event {event} "
-                    f"with {type(func).__name__}",
-                    exc_info=1,
-                )
+        except Exception:
+            current_app.logger.error(
+                f"Error handling event {event} with {type(func).__name__}",
+                exc_info=1,
+            )
 
 
 def save_event(event, data, project_id=None):

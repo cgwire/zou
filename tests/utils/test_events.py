@@ -80,6 +80,16 @@ class EventsTestCase(ApiDBTestCase):
         self.assertEqual(data["task_id"], "abc")
         self.assertIsNotNone(ApiEvent.get(data["id"]))
 
+    def test_a_queue_out_of_reach_does_not_stop_the_caller(self):
+        events.register("task:start", "inc_counter", self)
+        events.register("task:start", "inc_last", self)
+        with patch("zou.app.config.ENABLE_JOB_QUEUE", True), patch(
+            "zou.app.stores.queue_store.job_queue"
+        ) as job_queue:
+            job_queue.enqueue.side_effect = ConnectionError("redis")
+            events.emit("task:start", {"task_id": "abc"})
+        self.assertEqual(job_queue.enqueue.call_count, 2)
+
     def test_save_event_stores_the_none_string_as_null(self):
         api_event = events.save_event("task:start", {}, project_id="None")
         self.assertIsNone(ApiEvent.get(api_event.id).project_id)
