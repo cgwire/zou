@@ -288,7 +288,10 @@ def configure_auth():
     - while the 2FA setup is pending, each route outside the auth routes.
     """
     from zou.app.services import persons_service, preview_accounts_service
-    from zou.app.services.auth_service import logout
+    from zou.app.services.auth_service import (
+        is_two_factor_setup_missing,
+        logout,
+    )
     from zou.app.utils import permissions
 
     def check_active_identity(identity, identity_type, jti, refresh_jti=None):
@@ -338,7 +341,13 @@ def configure_auth():
             if request.method not in ("GET", "HEAD", "OPTIONS"):
                 raise permissions.PermissionDenied
 
-        if payload.get("requires_2fa_setup"):
+        # The claim tells only the state of the account at the login. An
+        # older session, or one from before the policy, does not have it.
+        if payload.get("requires_2fa_setup") or (
+            identity_type == "person"
+            and not payload.get("skip_2fa_setup")
+            and is_two_factor_setup_missing(identity, current_app)
+        ):
             allowed_paths = {
                 "/auth/totp",
                 "/auth/email-otp",

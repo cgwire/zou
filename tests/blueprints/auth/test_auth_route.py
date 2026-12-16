@@ -735,6 +735,17 @@ class Enforce2FATestCase(ApiDBTestCase):
         data = json.loads(response.data.decode("utf-8"))
         self.assertTrue(data["two_factor_authentication_required"])
 
+    def test_a_session_older_than_the_policy_is_restricted(self):
+        self.app_instance.config["ENFORCE_2FA"] = False
+        tokens = self.post("auth/login", self.credentials, 200)
+        headers = self.get_auth_headers(tokens)
+        self.assertEqual(
+            self.app.get("data/persons", headers=headers).status_code, 200
+        )
+        self.app_instance.config["ENFORCE_2FA"] = True
+        response = self.app.get("data/persons", headers=headers)
+        self.assertEqual(response.status_code, 403)
+
     def test_restricted_token_allowed_on_totp(self):
         """
         Restricted token can access /auth/totp for TOTP

@@ -586,6 +586,24 @@ def is_user_exempt_from_2fa(person, app):
     return person.get("email", "") in exempt_users
 
 
+def is_two_factor_setup_missing(person, app):
+    """
+    Return True if the instance enforces the 2FA and the given active record
+    must still configure it.
+    """
+    return (
+        app.config["ENFORCE_2FA"]
+        and not person_two_factor_authentication_enabled_raw(person)
+        and not is_user_exempt_from_2fa(
+            {
+                "preview_project_id": person.preview_project_id,
+                "email": person.email,
+            },
+            app,
+        )
+    )
+
+
 def person_two_factor_authentication_enabled_raw(person):
     """
     Same as person_two_factor_authentication_enabled, for an active
