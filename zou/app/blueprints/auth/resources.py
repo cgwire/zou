@@ -13,7 +13,7 @@ from flask_jwt_extended import (
     unset_refresh_cookies,
 )
 from saml2 import client_base, entity
-from sqlalchemy.exc import OperationalError, TimeoutError
+from sqlalchemy.exc import IntegrityError, OperationalError, TimeoutError
 
 from zou.app import app, config
 from zou.app.blueprints.auth.schemas import (
@@ -1093,21 +1093,33 @@ class RecoveryCodesResource(MethodView):
             )
 
 
+def get_or_create_sso_person(email, create_info):
+    """
+    Return the person with the given email. If there is none, create it with a
+    random password.
+    """
+    try:
+        return persons_service.get_person_by_email(email)
+    except PersonNotFoundException:
+        random_password = auth.encrypt_password(secrets.token_urlsafe(48))
+        try:
+            return persons_service.create_person(
+                email, random_password, **create_info
+            )
+        except IntegrityError:
+            # Another sign-in of the same person created it meanwhile.
+            return persons_service.get_person_by_email(email)
+
+
 def link_sso_person(protocol, issuer, subject, email, create_info):
     """
     On the first login of an identity, bind the identity to the person with
     its email. If no person has this email, create one. This function never
     binds a protected account: an administrator binds it explicitly.
     """
-    try:
-        user = persons_service.get_person_by_email(email)
-        if user["email"] in config.PROTECTED_ACCOUNTS:
-            raise PersonInProtectedAccounts()
-    except PersonNotFoundException:
-        random_password = auth.encrypt_password(secrets.token_urlsafe(48))
-        user = persons_service.create_person(
-            email, random_password, **create_info
-        )
+    user = get_or_create_sso_person(email, create_info)
+    if user["email"] in config.PROTECTED_ACCOUNTS:
+        raise PersonInProtectedAccounts()
     persons_service.link_sso_identity(user["id"], protocol, issuer, subject)
     return user
 
@@ -1279,15 +1291,7 @@ class SAMLSSOResource(MethodView):
         # create_person requires the names, but the assertion can omit them.
         create_info = {"first_name": "", "last_name": "", **person_info}
         if not config.SAML_SUBJECT_ATTRIBUTE:
-            try:
-                return persons_service.get_person_by_email(email)
-            except PersonNotFoundException:
-                random_password = auth.encrypt_password(
-                    secrets.token_urlsafe(48)
-                )
-                return persons_service.create_person(
-                    email, random_password, **create_info
-                )
+            return get_or_create_sso_person(email, create_info)
         issuer = authn_response.issuer()
         subject = get_subject_from_ava(authn_response.ava)
         if not issuer or not subject:

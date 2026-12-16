@@ -391,6 +391,22 @@ class SamlRoutesTestCase(ApiDBTestCase):
                 )
                 self.assertEqual(response.status_code, 400)
 
+    def test_two_first_logins_at_once_share_the_account(self):
+        # The other request creates the account after the read of this one.
+        self.spare_fixtures_from_rollbacks()
+        create_person = persons_service.create_person
+
+        def create_twice(*args, **kwargs):
+            create_person(*args, **kwargs)
+            return create_person(*args, **kwargs)
+
+        with mock.patch.object(
+            persons_service, "create_person", side_effect=create_twice
+        ):
+            person_id = self._sign_in("jane@example.com", JANE)
+        person = Person.get_by(email="jane@example.com")
+        self.assertEqual(person_id, str(person.id))
+
     def test_enforced_2fa_restricts_the_session(self):
         config.ENFORCE_2FA = True
         config.SAML_SKIP_2FA = False
