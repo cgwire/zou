@@ -910,6 +910,12 @@ class ProjectBudgetRoutesTestCase(ApiDBTestCase):
         )
         self.assertEqual(result[str(self.department.id)]["total"], 500)
 
+        self.task_type.update({"department_id": None})
+        result = self.get(
+            f"/data/projects/{self.project_id}/budgets/time-spents"
+        )
+        self.assertEqual(result["null"]["total"], 500)
+
     def test_budgets_time_spents_are_for_admins(self):
         self.generate_fixture_user_manager()
         projects_service.add_team_member(

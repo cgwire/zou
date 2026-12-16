@@ -7,13 +7,13 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
 
+from zou.app import db
 from zou.app.exceptions import (
     TaskNotFoundException,
     TimeSpentNotFoundException,
     WrongDateFormatException,
 )
 from zou.app.models.day_off import DayOff
-from zou.app.models.department import Department
 from zou.app.models.entity import Entity
 from zou.app.models.entity_type import EntityType
 from zou.app.models.person import Person
@@ -757,15 +757,16 @@ def get_timezoned_interval(start, end):
 def get_project_month_time_spents(project_id):
     """
     Return the time spents aggregated by department, by person and by month
-    for the given project.
+    for the given project. The time spent on the task types without a
+    department is under the None key.
     """
     data = {}
     query = (
-        TimeSpent.query.join(Task)
+        db.session.query(TimeSpent, TaskType.department_id)
+        .select_from(TimeSpent)
+        .join(Task, Task.id == TimeSpent.task_id)
         .join(TaskType, TaskType.id == Task.task_type_id)
-        .join(Department, Department.id == TaskType.department_id)
         .filter(Task.project_id == project_id)
-        .add_columns(Department.id)
         .order_by(TimeSpent.date)
     )
 

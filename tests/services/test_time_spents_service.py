@@ -739,6 +739,16 @@ class ProjectTimeSpentTestCase(TimeSpentsTestCase):
         animation = result[self.task_type_animation.department_id]
         self.assertEqual(animation["total"], 300)
 
+    def test_the_time_without_a_department_stays_in_the_month_totals(self):
+        """
+        It disappeared from the real costs compared to the budget.
+        """
+        self.task_type_animation.update({"department_id": None})
+        result = time_spents_service.get_project_month_time_spents(
+            str(self.project.id)
+        )
+        self.assertEqual(result[None]["total"], 300)
+
     def test_get_project_task_type_time_spents(self):
         """
         Every entry of one task type in a date range, grouped by person.
