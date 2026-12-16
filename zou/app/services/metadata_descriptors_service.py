@@ -384,6 +384,17 @@ def is_metadata_descriptor_visible(
     return query.first() is not None
 
 
+def move_stored_values_no_commit(descriptor, name, field_name):
+    """
+    Check the new name and the new field name of the given descriptor, and
+    move the stored values to the new field name. The caller commits them with
+    the descriptor.
+    """
+    _check_metadata_descriptor_rename(descriptor, name, field_name)
+    if descriptor.field_name != field_name:
+        _migrate_descriptor_field_rename(descriptor, field_name)
+
+
 def update_metadata_descriptor(metadata_descriptor_id, changes):
     """
     Update the metadata descriptor for the given ID. All the checks that can
@@ -403,11 +414,9 @@ def update_metadata_descriptor(metadata_descriptor_id, changes):
 
     if "name" in changes:
         changes["field_name"] = slugify.slugify(changes["name"], separator="_")
-        _check_metadata_descriptor_rename(
+        move_stored_values_no_commit(
             descriptor, changes["name"], changes["field_name"]
         )
-        if descriptor.field_name != changes["field_name"]:
-            _migrate_descriptor_field_rename(descriptor, changes["field_name"])
 
     descriptor.update(changes)
     events.emit(

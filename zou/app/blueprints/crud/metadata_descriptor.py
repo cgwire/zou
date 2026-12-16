@@ -10,6 +10,7 @@ from zou.app.models.metadata_descriptor import (
 )
 from zou.app.services import (
     metadata_descriptors_service,
+    projects_service,
     user_service,
 )
 from zou.app.utils import permissions
@@ -73,6 +74,10 @@ class MetadataDescriptorsResource(BaseModelsResource):
         )
         return True
 
+    def post_creation(self, instance):
+        projects_service.clear_project_cache(instance.project_id)
+        return instance.serialize(relations=True)
+
     def all_entries(self, query=None, relations=True):
         if query is None:
             query = self.model.query
@@ -110,7 +115,15 @@ class MetadataDescriptorResource(BaseModelResource):
         """
         Delete metadata descriptor
         """
-        return super().delete(instance_id)
+        descriptor = self.get_model_or_404(instance_id)
+        self.check_delete_permissions(descriptor.serialize())
+        # This also removes the stored values and emits the event.
+        metadata_descriptors_service.remove_metadata_descriptor(instance_id)
+        return "", 204
+
+    def post_update(self, instance_dict, data):
+        projects_service.clear_project_cache(instance_dict["project_id"])
+        return instance_dict
 
     def update_data(self, data, instance_id):
         """
@@ -131,6 +144,12 @@ class MetadataDescriptorResource(BaseModelResource):
         ):
             metadata_descriptors_service.check_metadata_descriptor_field_name(
                 entity_type, field_name
+            )
+        if field_name != self.instance.field_name:
+            metadata_descriptors_service.move_stored_values_no_commit(
+                self.instance,
+                data.get("name", self.instance.name),
+                field_name,
             )
         return data
 

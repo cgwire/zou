@@ -188,6 +188,44 @@ class MetadataTestCase(ApiDBTestCase):
         self.assertIsNone(MetadataDescriptor.get(descriptor["id"]))
         self.delete(f"data/metadata-descriptors/{fields.gen_uuid()}", 404)
 
+    def test_the_stored_values_follow_the_field_name(self):
+        path = f"data/metadata-descriptors/{self.meta_descriptor.id}"
+        field_name = self.meta_descriptor.field_name
+        self.asset.update({"data": {field_name: "value", "other": 1}})
+
+        self.put(path, {"field_name": "renamed"})
+        self.assertEqual(self.asset.data, {"renamed": "value", "other": 1})
+
+        self.delete(path)
+        self.assertEqual(self.asset.data, {"other": 1})
+
+    def test_each_write_drops_the_cache_of_the_project(self):
+        def get_names():
+            return [
+                descriptor["name"]
+                for descriptor in projects_service.open_projects()[0][
+                    "descriptors"
+                ]
+            ]
+
+        self.assertEqual(len(get_names()), 1)
+        descriptor = self.post(
+            "data/metadata-descriptors",
+            {
+                "name": "Cached",
+                "field_name": "cached",
+                "data_type": "string",
+                "entity_type": "Asset",
+                "project_id": self.project.id,
+            },
+        )
+        self.assertIn("Cached", get_names())
+        path = f"data/metadata-descriptors/{descriptor['id']}"
+        self.put(path, {"name": "Other"})
+        self.assertIn("Other", get_names())
+        self.delete(path)
+        self.assertEqual(len(get_names()), 1)
+
     def test_a_name_or_a_department_out_of_bounds_is_refused(self):
         path = f"data/projects/{self.project.id}/metadata-descriptors"
         data = {"name": "Name", "entity_type": "Asset"}
