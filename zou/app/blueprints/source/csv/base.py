@@ -165,6 +165,13 @@ class BaseCsvImportResource(MethodView, ArgsMixin):
                         len(result),
                     )
                 except Exception as e:
+                    # The user still gets the line, but an unexpected
+                    # error can be a bug or a database failure: keep its
+                    # stack for Sentry.
+                    current_app.logger.error(
+                        f"Import of CSV line {line_number} failed",
+                        exc_info=True,
+                    )
                     raise ImportRowException(
                         build_db_error_message(e), line_number, len(result)
                     )

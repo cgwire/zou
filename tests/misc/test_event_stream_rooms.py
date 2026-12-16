@@ -1,6 +1,11 @@
 import ast
 import pathlib
 import unittest
+from unittest.mock import MagicMock
+
+from werkzeug.exceptions import Forbidden, NotFound
+
+from zou.app.exceptions import WrongIdFormatException
 
 EVENT_STREAM = pathlib.Path(__file__).parents[2] / "zou" / "event_stream.py"
 
@@ -100,15 +105,30 @@ class EventStreamRoomAccessTestCase(unittest.TestCase):
         refuses the room: no error lets the socket in.
         """
 
-        def refuse(playlist_id):
-            raise PermissionError(playlist_id)
+        def deny(playlist_id):
+            raise Forbidden()
 
-        namespace = {"check_playlist_room_access": refuse}
+        def crash(playlist_id):
+            raise RuntimeError(playlist_id)
+
+        app = MagicMock()
+        namespace = {
+            "Forbidden": Forbidden,
+            "NotFound": NotFound,
+            "WrongIdFormatException": WrongIdFormatException,
+            "app": app,
+            "check_playlist_room_access": deny,
+        }
         module = ast.Module(
             body=[function_node("_check_room_access")], type_ignores=[]
         )
         exec(compile(module, str(EVENT_STREAM), "exec"), namespace)
         self.assertFalse(namespace["_check_room_access"]("playlist-id"))
+        app.logger.error.assert_not_called()
+        # An unexpected error refuses the room too, and reaches the logs.
+        namespace["check_playlist_room_access"] = crash
+        self.assertFalse(namespace["_check_room_access"]("playlist-id"))
+        app.logger.error.assert_called_once()
         namespace["check_playlist_room_access"] = lambda playlist_id: None
         self.assertTrue(namespace["_check_room_access"]("playlist-id"))
 
