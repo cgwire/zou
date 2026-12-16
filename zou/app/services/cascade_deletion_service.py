@@ -257,6 +257,7 @@ def remove_project(project_id):
             EntityLink.entity_out_id.in_(entity_ids),
         )
     ).delete()
+    Subscription.query.filter(Subscription.entity_id.in_(entity_ids)).delete()
     EntityConceptLink.query.filter(
         EntityConceptLink.entity_in_id == Entity.id,
         Entity.project_id == project_id,
@@ -274,6 +275,7 @@ def remove_project(project_id):
 
     ApiEvent.delete_all_by(project_id=project_id)
     deletion_service.remove_output_files_for_project(project_id)
+    deletion_service.remove_asset_instances(entity_ids)
     Entity.delete_all_by(project_id=project_id)
     for shot in casting_shots:
         breakdown_service.refresh_shot_casting_stats(shot)

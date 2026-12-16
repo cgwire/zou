@@ -21,6 +21,7 @@ from zou.app.exceptions import (
     SequenceNotFoundException,
     ShotNotFoundException,
 )
+from zou.app.models.asset_instance import AssetInstance
 from zou.app.models.budget import Budget
 from zou.app.models.budget_entry import BudgetEntry
 from zou.app.models.chat import Chat
@@ -41,6 +42,7 @@ from zou.app.models.project import Project
 from zou.app.models.schedule_item import ScheduleItem
 from zou.app.models.search_filter import SearchFilter
 from zou.app.models.search_filter_group import SearchFilterGroup
+from zou.app.models.subscription import Subscription
 from zou.app.models.task import Task
 from zou.app.models.working_file import WorkingFile
 from zou.app.services import (
@@ -362,6 +364,36 @@ class RemoveProjectTestCase(DeletionTestCase):
         for model, row_id in survivors:
             self.assertIsNotNone(model.get(row_id), model.__name__)
         self.assertIsNotNone(Project.get(str(self.project_standard.id)))
+
+    def test_remove_project_with_assets_used_elsewhere(self):
+        """
+        The production lends an asset to another one, has subscriptions and
+        asset instances: each of them made the removal stop halfway.
+        """
+        self.generate_fixture_project_standard()
+        self.generate_fixture_sequence_standard()
+        borrower = self.generate_fixture_shot(
+            "Borrower", sequence_id=self.sequence_standard.id
+        )
+        borrower.update({"project_id": self.project_standard.id})
+        borrower_id = str(borrower.id)
+        breakdown_service.create_casting_link(borrower_id, str(self.asset.id))
+        borrower.update({"nb_entities_out": 1})
+        scene = self.generate_fixture_scene()
+        instance = self.generate_fixture_scene_asset_instance(scene=scene)
+        borrower.instance_casting.append(instance)
+        borrower.save()
+        Subscription.create(
+            person_id=self.person.id,
+            entity_id=self.sequence.id,
+            task_type_id=self.task_type.id,
+        )
+
+        cascade_deletion_service.remove_project(str(self.project.id))
+
+        self.assertIsNone(Project.get(str(self.project.id)))
+        self.assertEqual(Entity.get(borrower_id).nb_entities_out, 0)
+        self.assertEqual(AssetInstance.query.count(), 0)
 
 
 class RemovePersonTestCase(DeletionTestCase):
