@@ -63,13 +63,16 @@ class WorkingFilesResource(BaseModelsResource):
     def add_project_permission_filter(self, query):
         """
         Filter the query to keep only the files of the projects of the team of
-        the user. Closed projects stay in the result.
+        the user, but not of the projects where the user is a client or a
+        vendor. Closed projects stay in the result.
         """
         if permissions.has_admin_permissions():
             return query
         else:
             return files_service.filter_working_files_by_projects(
-                query, user_service.build_team_filter()
+                query,
+                user_service.build_team_filter(),
+                user_service.get_project_ids_with_roles("client", "vendor"),
             )
 
 

@@ -167,16 +167,22 @@ def get_default_file_status():
     return default_status.serialize()
 
 
-def filter_working_files_by_projects(query, projects_filter):
+def filter_working_files_by_projects(
+    query, projects_filter, excluded_project_ids
+):
     """
     Return the given working file query limited by the given project filter,
-    applied to the projects of the working file entities.
+    applied to the projects of the working file entities. Remove the working
+    files of the given excluded projects.
     """
-    return (
+    query = (
         query.join(Entity, WorkingFile.entity_id == Entity.id)
         .join(Project)
         .filter(projects_filter)
     )
+    if excluded_project_ids:
+        query = query.filter(Entity.project_id.not_in(excluded_project_ids))
+    return query
 
 
 def get_working_file_raw(working_file_id):
