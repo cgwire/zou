@@ -87,6 +87,7 @@ class SharedPlaylistGuestResource(MethodView):
         guest = playlist_sharing_service.create_guest(
             token, body.first_name, body.last_name
         )
+        playlist_sharing_service.bind_guest_to_browser(guest["id"])
         return guest, 201
 
 

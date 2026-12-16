@@ -1,6 +1,7 @@
 import datetime
 import uuid
 
+from flask import session
 from sqlalchemy import or_
 
 from zou.app.exceptions import (
@@ -32,7 +33,7 @@ from zou.app.services import (
     task_types_service,
     tasks_service,
 )
-from zou.app.utils import auth, events, fields
+from zou.app.utils import auth, events, fields, permissions
 
 MAX_GUESTS_PER_SHARE_LINK = 20
 
@@ -904,6 +905,21 @@ def create_guest(token, first_name, last_name=""):
     return guest.serialize()
 
 
+def bind_guest_to_browser(guest_id):
+    """
+    Accept this guest only from the browser that makes the current request.
+    The comments show the IDs of the guests to all the holders of the link:
+    the ID alone must not be enough to write as another reviewer. The signed
+    session cookie holds the proof, for as long as the browser comes back
+    every month.
+    """
+    guest = persons_service.get_person_raw(guest_id)
+    guest.update({"data": {**guest.data, "is_bound_to_browser": True}})
+    session.permanent = True
+    # The cookie has a maximum size: keep the most recent guests.
+    session["guest_ids"] = [*session.get("guest_ids", []), guest_id][-50:]
+
+
 def get_guest(guest_id):
     """
     Return a guest person. If the person is not found or is not a guest,
@@ -922,11 +938,17 @@ def get_guest_for_share_link(guest_id, share_link):
     Because of this, an attacker with one share token cannot use the guest UUID
     of another reviewer (leaked from a different link) to impersonate them. If
     the guest does not match, raise
-    :class:`PlaylistShareLinkNotFoundException`.
+    :class:`PlaylistShareLinkNotFoundException`. If the guest is bound to
+    another browser, raise PermissionDenied. A guest from before this rule is
+    not bound.
     """
     person = get_guest(guest_id)
     if person.get("data", {}).get("share_link_id") != str(share_link["id"]):
         raise PlaylistShareLinkNotFoundException
+    if person["data"].get(
+        "is_bound_to_browser"
+    ) and guest_id not in session.get("guest_ids", []):
+        raise permissions.PermissionDenied
     return person
 
 

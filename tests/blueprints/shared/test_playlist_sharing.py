@@ -577,6 +577,35 @@ class GuestTestCase(PlaylistSharingTestCase):
         self.assertEqual(guest["first_name"], "John")
         self.assertTrue(guest["is_guest"])
 
+    def test_the_id_of_a_guest_is_not_enough_to_write_as_them(self):
+        link = self.post(self.share_path(), {}, 201)
+        self.log_out()
+        guest_path = self.shared_path(link["token"], "/guest")
+        comment_path = self.shared_path(link["token"], "/comments")
+        guest = self.post(guest_path, {"first_name": "Ann"}, 201)
+        body = {
+            "guest_id": guest["id"],
+            "task_id": str(self.task.id),
+            "task_status_id": str(self.task_status.id),
+            "text": "mine",
+        }
+        comment = self.post(comment_path, body, 201)
+        self.post(guest_path, {"guest_id": guest["id"]}, 200)
+
+        self.app.delete_cookie("session")
+        self.post(guest_path, {"guest_id": guest["id"]}, 403)
+        self.post(comment_path, body, 403)
+        self.put(
+            f"{comment_path}/{comment['id']}", {**body, "text": "fake"}, 403
+        )
+        self.delete(
+            f"{comment_path}/{comment['id']}?guest_id={guest['id']}", 403
+        )
+
+        # A guest from before the rule has no proof to present.
+        old_guest = playlist_sharing_service.create_guest(link["token"], "Old")
+        self.post(guest_path, {"guest_id": old_guest["id"]}, 200)
+
     def test_a_link_has_a_maximum_number_of_guests(self):
         link, other_link = [
             self.post(self.share_path(), {}, 201) for _ in range(2)
