@@ -223,6 +223,9 @@ class TasksResource(BaseModelsResource, ArgsMixin):
 class TaskResource(BaseModelResource, ArgsMixin):
     def __init__(self):
         BaseModelResource.__init__(self, Task)
+        # The update check reads the stored task only: without this, a body
+        # could point the task to an entity of another project.
+        self.protected_fields.append("entity_id")
 
     def check_read_permissions(self, task):
         permissions_service.check_project_access(task["project_id"])
