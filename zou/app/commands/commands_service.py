@@ -398,7 +398,7 @@ def _ldap_update_persons(users):
             )
 
         if user["thumbnail"] is not None:
-            _ldap_save_thumbnail(person, user["thumbnail"])
+            failures += not _ldap_save_thumbnail(person, user)
 
     for user in persons_to_create:
         # Reset for each user. An inactive or failed entry must not
@@ -439,26 +439,41 @@ def _ldap_update_persons(users):
                 )
 
         if person is not None and user["thumbnail"] is not None:
-            _ldap_save_thumbnail(person, user["thumbnail"])
+            failures += not _ldap_save_thumbnail(person, user)
     return failures
 
 
-def _ldap_save_thumbnail(person, thumbnail):
+def _ldap_save_thumbnail(person, user):
     """
-    Store the directory photo as the avatar of the given person.
+    Store the directory photo of the user as the avatar of the given
+    person. Return False if the photo is not usable.
     """
-    fd, thumbnail_path = tempfile.mkstemp(suffix=".jpg")
-    with os.fdopen(fd, "wb") as th_file:
-        th_file.write(thumbnail)
-    thumbnail_png_path = thumbnail_utils.convert_jpg_to_png(thumbnail_path)
-    thumbnail_utils.turn_into_thumbnail(
-        thumbnail_png_path, size=thumbnail_utils.BIG_SQUARE_SIZE
-    )
-    file_store.add_picture("thumbnails", person["id"], thumbnail_png_path)
-    os.remove(thumbnail_png_path)
-    persons_service.update_person(
-        person["id"], {"has_avatar": True}, bypass_protected_accounts=True
-    )
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        thumbnail_path = os.path.join(tmp_dir, "photo.jpg")
+        with open(thumbnail_path, "wb") as th_file:
+            th_file.write(user["thumbnail"])
+        try:
+            thumbnail_png_path = thumbnail_utils.convert_jpg_to_png(
+                thumbnail_path
+            )
+            thumbnail_utils.turn_into_thumbnail(
+                thumbnail_png_path, size=thumbnail_utils.BIG_SQUARE_SIZE
+            )
+            file_store.add_picture(
+                "thumbnails", person["id"], thumbnail_png_path
+            )
+            persons_service.update_person(
+                person["id"],
+                {"has_avatar": True},
+                bypass_protected_accounts=True,
+            )
+        except Exception as e:
+            output.error(
+                f"Zou cannot store the photo of the user "
+                f"{user['desktop_login']}: {output.describe_exception(e)}"
+            )
+            return False
+    return True
 
 
 def sync_with_ldap_server():
