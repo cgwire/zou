@@ -950,8 +950,9 @@ def check_task_department_access(task_id, person_id):
     - a supervisor in the team, in the department of the task, who shares
       a department with the given person
     - a supervisor in the team with no department
-    - a member of the team who assigns themselves to a task of their
-      department.
+    - an artist in the team who assigns themselves to a task of their
+      department. A vendor or a client cannot: the assignment would give
+      them the access to the entity.
     If not, raise PermissionDenied. Resolve the project role as a side
     effect (see check_belong_to_project).
     """
@@ -983,7 +984,8 @@ def check_task_department_access(task_id, person_id):
                 )
             )
             or (
-                task_type["department_id"] in user["departments"]
+                permissions.has_artist_permissions()
+                and task_type["department_id"] in user["departments"]
                 and person_id == user["id"]
             )
         )
