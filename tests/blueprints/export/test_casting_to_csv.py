@@ -74,3 +74,9 @@ class CastingCsvExportTestCase(ApiDBTestCase):
         self.assertNotIn("E01;SEQ01;SH01;Character;John;1;animate", csv)
         self.assertNotIn("MP;Environment;Lake;Props;Boat;1;setdress", csv)
         self.assertIn("Episode;E01;Character;John;1;animate", csv)
+
+    def test_a_wrong_episode_is_refused(self):
+        self.generate_fixture_project()
+        self.project.update({"production_type": "tvshow"})
+        path = f"/export/csv/projects/{self.project.id}/casting.csv"
+        self.get(f"{path}?episode_id=wrong", 400)

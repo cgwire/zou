@@ -9,7 +9,7 @@ from zou.app.services import (
     permissions_service,
     projects_service,
 )
-from zou.app.utils import csv_utils
+from zou.app.utils import csv_utils, fields
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
@@ -26,7 +26,14 @@ class CastingCsvExport(MethodView, ArgsMixin):
         project = projects_service.get_project(project_id)
         self.check_permissions(project_id)
 
-        episode_id = self.get_episode_id()
+        episode_id = self.get_episode_id() or None
+
+        if episode_id not in (
+            None,
+            "main",
+            "all",
+        ) and not fields.is_valid_id(episode_id):
+            raise WrongParameterException("episode_id is not a valid ID.")
 
         is_shot_casting = self.get_bool_parameter("is_shot_casting")
 

@@ -15,7 +15,7 @@ import collections
 import dataclasses
 from typing import Optional
 
-from sqlalchemy import and_, any_, cast, or_
+from sqlalchemy import and_, any_, case, cast, or_
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased, selectinload
@@ -609,6 +609,18 @@ def get_open_projects_tasks_query(project_ids):
     Sequence = aliased(Entity, name="sequence")
     Episode = aliased(Entity, name="episode")
     open_status = projects_service.get_open_status()
+    # A sequence and an edit have the episode as their parent, and an asset
+    # has it as its source.
+    episode_id = case(
+        (Sequence.id != None, Sequence.parent_id),
+        (
+            Entity.entity_type_id.in_(
+                entity_types_service.get_temporal_type_ids()
+            ),
+            Entity.parent_id,
+        ),
+        else_=Entity.source_id,
+    )
 
     query = Task.query.order_by(Project.name, TaskType.name, Task.name)
     query = query.join(Project, Task.project_id == Project.id)
@@ -618,8 +630,22 @@ def get_open_projects_tasks_query(project_ids):
     query = query.join(EntityType)
     query = (
         query.outerjoin(Person, Task.assigner_id == Person.id)
-        .outerjoin(Sequence, Sequence.id == Entity.parent_id)
-        .outerjoin(Episode, Episode.id == Sequence.parent_id)
+        .outerjoin(
+            Sequence,
+            and_(
+                Sequence.id == Entity.parent_id,
+                Sequence.entity_type_id
+                == entity_types_service.get_sequence_type()["id"],
+            ),
+        )
+        .outerjoin(
+            Episode,
+            and_(
+                Episode.id == episode_id,
+                Episode.entity_type_id
+                == entity_types_service.get_episode_type()["id"],
+            ),
+        )
     )
     query = query.add_columns(
         Project.name,
