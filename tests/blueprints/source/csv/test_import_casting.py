@@ -1,3 +1,5 @@
+import tempfile
+
 from tests.base import ApiDBTestCase
 from zou.app.models.entity import EntityLink
 from zou.app.services.shots_service import get_shot
@@ -89,3 +91,32 @@ class ImportCsvCastingTestCase(ApiDBTestCase):
         )
         self.assertEqual(link.label, "fixed")
         self.assertEqual(get_shot(self.e01seq01sh01_id)["nb_entities_out"], 2)
+
+    def test_names_that_join_to_the_same_text_stay_distinct(self):
+        self.generate_fixture_episode("E03")
+        self.generate_fixture_sequence("1")
+        first_id = self.generate_fixture_shot("11").id
+        self.generate_fixture_sequence("11")
+        second_id = self.generate_fixture_shot("1").id
+        with tempfile.NamedTemporaryFile("w", suffix=".csv") as file:
+            file.write(
+                "Episode,Parent,Name,Asset Type,Asset,Occurences,Label\n"
+                "E03,1,11,Character,Victor,1,fixed\n"
+                "E03,11,1,Environment,Lake,1,fixed\n"
+                ",Episode,E03,Environment,Mine,1,fixed\n"
+            )
+            file.flush()
+            self.upload_file(
+                f"/import/csv/projects/{self.project_id}/casting", file.name
+            )
+
+        for entity_id, expected in [
+            (first_id, {self.asset_victor_id}),
+            (second_id, {self.asset_lake_id}),
+            (
+                self.episode.id,
+                {self.asset_victor_id, self.asset_lake_id, self.asset_mine_id},
+            ),
+        ]:
+            links = EntityLink.get_all_by(entity_in_id=entity_id)
+            self.assertEqual({link.entity_out_id for link in links}, expected)

@@ -46,8 +46,7 @@ class CastingCsvImportResource(BaseCsvProjectImportResource):
             episodes = shots_service.get_episodes({"project_id": project_id})
             for episode in episodes:
                 self.episode_map[episode["id"]] = slugify(episode["name"])
-                key = self.get_episode_key(episode)
-                self.episode_name_map[key] = episode["id"]
+                self.episode_name_map[slugify(episode["name"])] = episode["id"]
 
         sequences = shots_service.get_sequences({"project_id": project_id})
         for sequence in sequences:
@@ -61,38 +60,37 @@ class CastingCsvImportResource(BaseCsvProjectImportResource):
 
     def get_asset_key(self, asset):
         asset_type_name = self.asset_type_map[asset["entity_type_id"]]
-        return f"{asset_type_name}{slugify(asset['name'])}"
+        return asset_type_name, slugify(asset["name"])
 
     def get_sequence_key(self, sequence):
         episode_name = ""
         if sequence["parent_id"] in self.episode_map:
             episode_name = self.episode_map[sequence["parent_id"]]
-        return f"{episode_name}{slugify(sequence['name'])}"
+        return episode_name, slugify(sequence["name"])
 
     def get_shot_key(self, shot):
         sequence_key = self.sequence_map[shot["parent_id"]]
-        return f"{sequence_key}{slugify(shot['name'])}"
-
-    def get_episode_key(self, episode):
-        return f"episode{slugify(episode['name'])}"
+        return *sequence_key, slugify(shot["name"])
 
     def import_row(self, row, project_id):
-        asset_key = slugify(f"{row['Asset Type']}{row['Asset']}")
-        if row.get("Episode") in ["MP", None]:
-            row["Episode"] = ""
-        target_key = slugify(f"{row['Episode']}{row['Parent']}{row['Name']}")
+        asset_key = slugify(row["Asset Type"]), slugify(row["Asset"])
+        episode_name = row.get("Episode") or ""
+        if episode_name == "MP":
+            episode_name = ""
+        parent_key = slugify(row["Parent"])
+        name_key = slugify(row["Name"])
         occurences = 1
         if len(row["Occurences"]) > 0:
             occurences = int(row["Occurences"])
 
         asset_id = self.asset_map.get(asset_key, None)
-        target_id = self.shot_map.get(target_key, None)
+        target_id = self.shot_map.get(
+            (slugify(episode_name), parent_key, name_key), None
+        )
         if target_id is None:
-            target_id = self.asset_map.get(
-                slugify(f"{row['Parent']}{row['Name']}"), None
-            )
-            if target_id is None:
-                target_id = self.episode_name_map.get(target_key, None)
+            target_id = self.asset_map.get((parent_key, name_key), None)
+        if target_id is None and not episode_name and parent_key == "episode":
+            target_id = self.episode_name_map.get(name_key, None)
 
         label = slugify(row.get("Label", "fixed"))
 
