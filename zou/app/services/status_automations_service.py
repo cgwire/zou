@@ -79,8 +79,8 @@ def get_trigger(automation):
     """
     Return the trigger of the given automation (a dict): its ``in_conditions``.
     If it has none, return the group of its legacy ``in_task_type_id`` and
-    ``in_task_status_id``. If these values give no trigger, or if the stored
-    trigger is malformed, log a warning and return None.
+    ``in_task_status_id``. If these values give no trigger, return None. If
+    the stored trigger is malformed, also log a warning.
     """
     group = automation.get("in_conditions")
     if group is None:
@@ -89,7 +89,8 @@ def get_trigger(automation):
             automation.get("in_task_status_id"),
         )
         if group is None:
-            current_app.logger.warning(
+            # Not a warning: this runs at each status change of the production.
+            current_app.logger.debug(
                 f"Status automation {automation.get('id')} has no trigger."
             )
         return group

@@ -991,8 +991,6 @@ class StatusAutomationTriggerTestCase(ApiDBTestCase):
         for automation in (
             dict(legacy, in_conditions="all of them"),
             dict(legacy, in_conditions={"operator": "and", "conditions": []}),
-            dict(legacy, in_task_status_id=None),
-            {"id": str(fields.gen_uuid()), "in_conditions": None},
         ):
             with self.subTest(automation=automation):
                 with self.assertLogs(
@@ -1002,6 +1000,17 @@ class StatusAutomationTriggerTestCase(ApiDBTestCase):
                         status_automations_service.get_trigger(automation)
                     )
                 self.assertIn(automation["id"], logs.output[0])
+        # An old row with no trigger at all is harmless, and read at each
+        # status change: no warning.
+        for automation in (
+            dict(legacy, in_task_status_id=None),
+            {"id": str(fields.gen_uuid()), "in_conditions": None},
+        ):
+            with self.subTest(automation=automation):
+                with self.assertNoLogs(current_app.logger, level="WARNING"):
+                    self.assertIsNone(
+                        status_automations_service.get_trigger(automation)
+                    )
 
     def test_create_from_import_derives_the_trigger(self):
         """
