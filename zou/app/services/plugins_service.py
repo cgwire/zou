@@ -108,7 +108,7 @@ def _install_plugin_from_path(path, temp_dir, force):
     return plugin.serialize()
 
 
-def uninstall_plugin(plugin_id):
+def uninstall_plugin(plugin_id, force=False):
     """
     Uninstall a plugin. The steps are:
     - Call the pre_uninstall hook.
@@ -117,6 +117,8 @@ def uninstall_plugin(plugin_id):
     - Remove the files and the folder, and delete the database entry.
     If the plugin has no files and no database entry, or if its files have
     no readable manifest, raise ValueError.
+    If the downgrade fails, stop there: the files hold the only migrations
+    that can remove the tables. With force, continue and leave the tables.
     """
     logger.info(f"[Plugins] Uninstalling plugin {plugin_id}...")
     plugin_path = Path(config.PLUGIN_FOLDER) / plugin_id
@@ -138,7 +140,14 @@ def uninstall_plugin(plugin_id):
     _run_plugin_hook(plugin_id, plugin_path, "pre_uninstall", manifest)
 
     if manifest is not None:
-        downgrade_plugin_migrations(plugin_path)
+        try:
+            downgrade_plugin_migrations(plugin_path)
+        except Exception as e:
+            if not force:
+                raise
+            logger.warning(
+                f"⚠️  [Plugins] Downgrade failed for {plugin_id}: {e}"
+            )
 
     # Run post_uninstall before the file removal: the module must still exist.
     _run_plugin_hook(plugin_id, plugin_path, "post_uninstall", manifest)

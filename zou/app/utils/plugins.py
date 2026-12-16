@@ -283,16 +283,7 @@ def downgrade_plugin_migrations(plugin_path):
     """
     Downgrade the plugin migrations to base.
     """
-    plugin_path = Path(plugin_path)
-    manifest = PluginManifest.from_plugin_path(plugin_path)
-
-    alembic_cfg = _build_plugin_alembic_config(plugin_path)
-    try:
-        command.downgrade(alembic_cfg, "base")
-    except Exception as e:
-        logger.warning(
-            f"⚠️  [Plugins] Downgrade failed for {manifest.id}: {e}"
-        )
+    command.downgrade(_build_plugin_alembic_config(plugin_path), "base")
 
 
 def create_plugin_package(path, output_path, force=False):

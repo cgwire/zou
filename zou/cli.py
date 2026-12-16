@@ -1320,7 +1320,15 @@ def install_plugin(path, force=False):
     "--id",
     required=True,
 )
-def uninstall_plugin(id):
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    show_default=True,
+    help="Uninstall the plugin even if its migrations cannot be downgraded. "
+    "Its tables stay in the database.",
+)
+def uninstall_plugin(id, force=False):
     """
     Uninstall a plugin: downgrade its migrations (this drops its tables),
     then remove its files and its database entry.
@@ -1328,7 +1336,7 @@ def uninstall_plugin(id):
     from zou.app.services import plugins_service
 
     with _get_app().app_context():
-        plugins_service.uninstall_plugin(id)
+        plugins_service.uninstall_plugin(id, force)
     output.success(
         f"The plugin {id} is uninstalled. "
         "Restart the server to apply the changes."

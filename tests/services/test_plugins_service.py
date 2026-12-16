@@ -145,6 +145,24 @@ class PluginsServiceTestCase(ApiDBTestCase):
         self.assertTrue((installed_path / "manifest.toml").exists())
         self.assertFalse((installed_path / "former.py").exists())
 
+    def test_a_failed_downgrade_stops_the_uninstall(self):
+        plugin_path = self._create_test_plugin("test_plugin", "0.1.0")
+        plugins_service.install_plugin(str(plugin_path))
+        installed_path = self.plugin_folder / "test_plugin"
+
+        with patch.object(
+            plugins_service,
+            "downgrade_plugin_migrations",
+            side_effect=RuntimeError("broken migration"),
+        ):
+            with self.assertRaises(RuntimeError):
+                plugins_service.uninstall_plugin("test_plugin")
+            self.assertTrue(installed_path.exists())
+            self.assertIsNotNone(Plugin.get_by(plugin_id="test_plugin"))
+
+            plugins_service.uninstall_plugin("test_plugin", force=True)
+        self.assertFalse(installed_path.exists())
+
     @patch("zou.app.services.plugins_service.download_zip_url")
     def test_install_plugin_from_zip_url(self, mock_download):
         plugin_path = self._create_test_plugin("test_plugin", "0.1.0")
