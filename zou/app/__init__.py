@@ -1,3 +1,4 @@
+import os
 import traceback
 
 from babel.core import UnknownLocaleError
@@ -31,7 +32,7 @@ from zou.app.exceptions import (
 from zou.app.indexer import indexing
 from zou.app.stores import auth_tokens_store, config_store, file_store
 from zou.app.swagger import configure_openapi_route
-from zou.app.utils import cache, fs, media_slots, monitoring
+from zou.app.utils import cache, media_slots, monitoring
 from zou.app.utils.fido import get_fido_server
 from zou.app.utils.flask_utils import (
     ORJSONProvider,
@@ -42,6 +43,7 @@ from zou.app.utils.oidc import oidc_client_for
 from zou.app.utils.saml import saml_client_for
 
 ADMIN_TOKEN_MIN_LENGTH = 32
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 # The extensions have no app at creation: create_app() attaches them to
 # an app. The models use `db.Model`, which does not need an app. Thus the
@@ -363,7 +365,9 @@ def load_api(app, with_plugins=True):
 
     api.configure(app, with_plugins=with_plugins)
 
-    fs.mkdir_p(app.config["TMP_DIR"])
+    # The uploads and the cached previews go there, by default under /tmp,
+    # which all the accounts of the host share.
+    os.makedirs(app.config["TMP_DIR"], mode=0o700, exist_ok=True)
     configure_auth()
 
 
@@ -440,7 +444,7 @@ def create_app(config_object=config, with_plugins=True):
     config_store.sync_config()
     load_api(app, with_plugins=with_plugins)
     warn_about_overridden_settings(app, config_object)
-    warn_about_short_admin_token(app, config_object)
+    warn_about_unsafe_settings(app, config_object)
 
     return app
 
@@ -480,17 +484,59 @@ def warn_about_overridden_settings(app, config_object):
         )
 
 
-def warn_about_short_admin_token(app, config_object):
+def warn_about_unsafe_settings(app, config_object):
     """
-    Log a warning if ADMIN_TOKEN is short enough to be guessed. Do not stop
-    the boot: the existing deployments must still start.
+    Log a warning for each setting that opens the instance more than its
+    admin probably wants. Do not stop the boot: the existing deployments must
+    still start.
     """
     token = config_object.ADMIN_TOKEN
-    if token and len(token) < ADMIN_TOKEN_MIN_LENGTH:
-        app.logger.warning(
+    tmp_dir = config_object.TMP_DIR
+    is_remote_database = config_object.DATABASE["host"] not in LOCAL_HOSTS
+    for is_unsafe, message in [
+        (
+            token and len(token) < ADMIN_TOKEN_MIN_LENGTH,
             f"ADMIN_TOKEN is shorter than {ADMIN_TOKEN_MIN_LENGTH} "
-            "characters. Its route has no login: use a long random value."
-        )
+            "characters. Its route has no login: use a long random value.",
+        ),
+        (
+            config_object.SECRET_KEY == "mysecretkey"
+            and config_object.DEBUG
+            and config_object.DEBUG_HOST not in LOCAL_HOSTS,
+            "SECRET_KEY has its public default value and DEBUG_HOST is open "
+            "to the network: anyone there can log in as an admin.",
+        ),
+        (
+            config_object.AUTH_STRATEGY == "auth_local_no_password",
+            "AUTH_STRATEGY is auth_local_no_password: anyone who knows an "
+            "email address can log in.",
+        ),
+        (
+            "*" in config_object.CORS_ALLOWED_ORIGINS,
+            "CORS_ALLOWED_ORIGINS contains *: any web site can call the API.",
+        ),
+        (
+            config_object.MAIL_DEBUG_BODY,
+            "MAIL_DEBUG_BODY is on: the password reset links go to the logs.",
+        ),
+        (
+            config_object.MIN_PASSWORD_LENGTH < 8,
+            "MIN_PASSWORD_LENGTH is below 8 characters.",
+        ),
+        (
+            config_object.DATABASE["password"] == "mysecretpassword"
+            and is_remote_database,
+            "DB_PASSWORD has its public default value.",
+        ),
+        (
+            os.path.exists(tmp_dir)
+            and os.getuid() not in (0, os.stat(tmp_dir).st_uid),
+            f"TMP_DIR ({tmp_dir}) belongs to another account of the host, "
+            "which can read and replace the uploads.",
+        ),
+    ]:
+        if is_unsafe:
+            app.logger.warning(message)
 
 
 def __getattr__(name):

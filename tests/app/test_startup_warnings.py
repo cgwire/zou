@@ -15,7 +15,7 @@ from zou.app import (
     init_saml_client,
     server_error,
     warn_about_overridden_settings,
-    warn_about_short_admin_token,
+    warn_about_unsafe_settings,
 )
 from zou.app.models.person import Person
 from zou.app.services import persons_service
@@ -62,16 +62,54 @@ class OverriddenSettingsWarningTestCase(unittest.TestCase):
         app.logger.warning.assert_not_called()
 
 
-class ShortAdminTokenWarningTestCase(unittest.TestCase):
-    def warn(self, token):
-        app = MagicMock()
-        warn_about_short_admin_token(app, MagicMock(ADMIN_TOKEN=token))
-        return app.logger.warning.called
+class UnsafeSettingsWarningTestCase(unittest.TestCase):
+    SAFE_SETTINGS = {
+        "ADMIN_TOKEN": "",
+        "SECRET_KEY": "a long random value",
+        "DEBUG": False,
+        "DEBUG_HOST": "127.0.0.1",
+        "AUTH_STRATEGY": "auth_local_classic",
+        "CORS_ALLOWED_ORIGINS": [],
+        "MAIL_DEBUG_BODY": False,
+        "MIN_PASSWORD_LENGTH": 8,
+        "DATABASE": {"host": "localhost", "password": "mysecretpassword"},
+        "TMP_DIR": "/does/not/exist",
+    }
 
-    def test_only_a_short_token_warns(self):
-        self.assertTrue(self.warn("secret"))
-        self.assertFalse(self.warn("x" * 32))
-        self.assertFalse(self.warn(""))
+    def warnings(self, **settings):
+        app = MagicMock()
+        warn_about_unsafe_settings(
+            app, MagicMock(**{**self.SAFE_SETTINGS, **settings})
+        )
+        return [call.args[0] for call in app.logger.warning.call_args_list]
+
+    def test_safe_settings_say_nothing(self):
+        self.assertEqual(self.warnings(), [])
+        self.assertEqual(self.warnings(ADMIN_TOKEN="x" * 32), [])
+        self.assertEqual(
+            self.warnings(SECRET_KEY="mysecretkey", DEBUG=True), []
+        )
+
+    def test_each_unsafe_setting_has_its_warning(self):
+        for name, settings in {
+            "ADMIN_TOKEN": {"ADMIN_TOKEN": "secret"},
+            "SECRET_KEY": {
+                "SECRET_KEY": "mysecretkey",
+                "DEBUG": True,
+                "DEBUG_HOST": "0.0.0.0",
+            },
+            "AUTH_STRATEGY": {"AUTH_STRATEGY": "auth_local_no_password"},
+            "CORS_ALLOWED_ORIGINS": {"CORS_ALLOWED_ORIGINS": ["*"]},
+            "MAIL_DEBUG_BODY": {"MAIL_DEBUG_BODY": True},
+            "MIN_PASSWORD_LENGTH": {"MIN_PASSWORD_LENGTH": 4},
+            "DB_PASSWORD": {
+                "DATABASE": {"host": "db", "password": "mysecretpassword"}
+            },
+        }.items():
+            with self.subTest(setting=name):
+                warnings = self.warnings(**settings)
+                self.assertEqual(len(warnings), 1)
+                self.assertIn(name, warnings[0])
 
 
 class SamlClientStartupTestCase(unittest.TestCase):
