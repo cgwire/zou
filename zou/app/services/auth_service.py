@@ -28,7 +28,7 @@ from ldap3.core.exceptions import (
 from sqlalchemy import func
 from sqlalchemy.orm.attributes import flag_modified
 
-from zou.app import config
+from zou.app import config, db
 from zou.app.exceptions import (
     EmailOTPAlreadyEnabledException,
     EmailOTPNotEnabledException,
@@ -591,7 +591,8 @@ def get_two_factor_authentication_enabled(person):
 def remove_otp_revovery_code(person_id, recovery_hash):
     """
     Remove an OTP recovery code of a person_id, and clear the person
-    cache. Return the person as a dict.
+    cache. Return False if the person does not have this code anymore: another
+    login used it.
     """
     # recovery_hash can be a str (serialized login path) or bytes (raw ORM
     # value from get_current_user(unsafe=True)). Convert it to the bytes
@@ -599,11 +600,15 @@ def remove_otp_revovery_code(person_id, recovery_hash):
     if isinstance(recovery_hash, str):
         recovery_hash = recovery_hash.encode()
     person = Person.get(person_id)
-    person.otp_recovery_codes.remove(recovery_hash)
-    flag_modified(person, "otp_recovery_codes")
+    # The lock makes two logins with the same code run one after the other.
+    db.session.refresh(person, ["otp_recovery_codes"], with_for_update=True)
+    is_removed = recovery_hash in (person.otp_recovery_codes or [])
+    if is_removed:
+        person.otp_recovery_codes.remove(recovery_hash)
+        flag_modified(person, "otp_recovery_codes")
     person.commit()
     persons_service.clear_person_cache()
-    return person.serialize()
+    return is_removed
 
 
 def _remove_spaces(code):
@@ -646,10 +651,9 @@ def check_recovery_code(person, recovery_code):
     digits, so a code typed in lowercase or with spaces matches too.
     """
     recovery_code = _remove_spaces(recovery_code).upper()
-    for recovery_hash in person["otp_recovery_codes"]:
+    for recovery_hash in person["otp_recovery_codes"] or []:
         if auth.check_password(recovery_hash, recovery_code):
-            remove_otp_revovery_code(person["id"], recovery_hash)
-            return True
+            return remove_otp_revovery_code(person["id"], recovery_hash)
     return False
 
 

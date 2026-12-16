@@ -1014,6 +1014,16 @@ class TwoFactorCheckTestCase(AuthTestCase):
             )
         )
 
+    def test_a_recovery_code_used_by_another_login_is_refused(self):
+        codes = auth_service.generate_recovery_codes()
+        self.person.update(
+            {"otp_recovery_codes": auth_service.hash_recovery_codes(codes)}
+        )
+        # Both logins read the person before one of them uses the code.
+        person = self.person.serialize()
+        self.assertTrue(auth_service.check_recovery_code(person, codes[0]))
+        self.assertFalse(auth_service.check_recovery_code(person, codes[0]))
+
     def test_a_recovery_code_typed_in_lowercase_is_accepted(self):
         # A phone keyboard capitalizes only the first letter typed.
         self.person.update(
