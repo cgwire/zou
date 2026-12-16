@@ -931,10 +931,13 @@ def move_comment_to_task(comment_id, target_task_id):
     comment.update({"object_id": target_task["id"]})
     clear_comment_cache(str(comment.id))
 
-    tasks_service.reset_task_data(str(source_task["id"]))
-    target_task = tasks_service.reset_task_data(str(target_task["id"]))
-
     comment_dict = comment.serialize(relations=True)
+    reset_task_after_comment_change(
+        str(source_task["id"]), comment_dict["person_id"]
+    )
+    target_task = reset_task_after_comment_change(
+        str(target_task["id"]), comment_dict["person_id"]
+    )
 
     events.emit(
         "comment:delete",
@@ -1283,6 +1286,29 @@ def clear_comment_cache(comment_id):
     """
     cache.cache.delete_memoized(get_comment, comment_id)
     cache.cache.delete_memoized(get_comment, comment_id, True)
+
+
+def reset_task_after_comment_change(task_id, person_id):
+    """
+    Compute the data of the task again after the move of a comment or an edit
+    of its status. The comment can be an old one: emit a task:status-changed
+    event for the given person only if the status of the task changes. Return
+    the task.
+    """
+    previous_status_id = tasks_service.get_task(task_id)["task_status_id"]
+    task = tasks_service.reset_task_data(task_id)
+    if previous_status_id != task["task_status_id"]:
+        events.emit(
+            "task:status-changed",
+            {
+                "task_id": task_id,
+                "new_task_status_id": task["task_status_id"],
+                "previous_task_status_id": previous_status_id,
+                "person_id": person_id,
+            },
+            project_id=task["project_id"],
+        )
+    return task
 
 
 def remove_task_comment(comment_id, task_id, person_id):

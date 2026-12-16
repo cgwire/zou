@@ -356,7 +356,6 @@ def update_guest_comment(comment_id, guest_id, data, token):
         projects_service.check_task_status_allowed_for_task_type(
             task, new_status_id
         )
-    previous_status_id = instance.get("task_status_id")
     # Use the value, as the comment route does: the guest panel of Kitsu
     # sends the text again with each tick of the checklist.
     text_changed = "text" in data and (data["text"] or "") != instance["text"]
@@ -379,17 +378,7 @@ def update_guest_comment(comment_id, guest_id, data, token):
     task_id = updated["object_id"]
     task = tasks_service.get_task(task_id)
     if status_changed:
-        tasks_service.reset_task_data(task_id)
-        events.emit(
-            "task:status-changed",
-            {
-                "task_id": task_id,
-                "new_task_status_id": new_status_id,
-                "previous_task_status_id": previous_status_id,
-                "person_id": guest_id,
-            },
-            project_id=task["project_id"],
-        )
+        comments_service.reset_task_after_comment_change(task_id, guest_id)
     comments_service.clear_comment_cache(comment_id)
     if text_changed:
         notifications_service.reset_notifications_for_mentions(

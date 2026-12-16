@@ -88,6 +88,34 @@ class RouteTaskChangeTestCase(ApiDBTestCase):
             400,
         )
 
+    def test_the_edit_of_an_old_status_announces_no_change(self):
+        task_id = str(self.task.id)
+        path = f"/actions/tasks/{task_id}/comment"
+        old, last = [
+            self.post(
+                path,
+                {
+                    "task_status_id": self.wip_status_id,
+                    "comment": "note",
+                    "created_at": f"2026-01-0{day} 10:00:00",
+                },
+            )
+            for day in (1, 2)
+        ]
+        captured = self.capture_events("task:status-changed")
+        for comment in (old, last):
+            self.put(
+                f"/data/comments/{comment['id']}",
+                {"task_status_id": self.retake_status_id},
+            )
+        self.assertEqual(
+            [
+                (event["previous_task_status_id"], event["new_task_status_id"])
+                for event in captured
+            ],
+            [(self.wip_status_id, self.retake_status_id)],
+        )
+
     def test_retake_cap_lets_a_comment_keep_the_status(self):
         project_id = str(self.project.id)
         task_id = str(self.task.id)
