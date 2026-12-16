@@ -725,18 +725,37 @@ def create_tasks(task_type, entities):
         == entity_types_service.get_concept_type()["id"]
     )
 
-    tasks = []
-    for entity in entities:
-        if str(entity["id"]) not in existing_entity_ids:
-            tasks.append(
-                _build_task_no_commit(
-                    task_type, task_status, entity, current_user_id
-                )
-            )
-    Task.commit()
+    return _create_task_batch(
+        [
+            (task_type, entity)
+            for entity in entities
+            if str(entity["id"]) not in existing_entity_ids
+        ],
+        task_status,
+        current_user_id,
+    )
 
+
+def _create_task_batch(couples, task_status, current_user_id):
+    """
+    Create a task for each of the given (task type, entity) couples in one
+    commit, and return the new tasks. If another request creates some of these
+    tasks at the same time, create only the others.
+    """
+    tasks = [
+        _build_task_no_commit(task_type, task_status, entity, current_user_id)
+        for task_type, entity in couples
+    ]
+    try:
+        Task.commit()
+    except IntegrityError:
+        created_tasks = [
+            create_task(task_type, entity) for task_type, entity in couples
+        ]
+        return [task for task in created_tasks if task is not None]
     return [
-        _finalize_task_creation(task_type, task_status, task) for task in tasks
+        _finalize_task_creation(task_type, task_status, task)
+        for (task_type, _), task in zip(couples, tasks)
     ]
 
 
@@ -841,20 +860,15 @@ def create_tasks_for_entity(entity, task_types=None):
     except RuntimeError:
         pass
 
-    new_tasks = []
-    for task_type in task_types:
-        if str(task_type["id"]) in existing_type_ids:
-            continue
-        task = _build_task_no_commit(
-            task_type, task_status, entity, current_user_id
-        )
-        new_tasks.append((task_type, task))
-    Task.commit()
-
-    return [
-        _finalize_task_creation(task_type, task_status, task)
-        for task_type, task in new_tasks
-    ]
+    return _create_task_batch(
+        [
+            (task_type, entity)
+            for task_type in task_types
+            if str(task_type["id"]) not in existing_type_ids
+        ],
+        task_status,
+        current_user_id,
+    )
 
 
 def create_task(task_type, entity, name="main"):

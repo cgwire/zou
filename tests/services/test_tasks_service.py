@@ -44,6 +44,41 @@ class TaskCreationTestCase(TaskTestCase):
         self.assertEqual(task["project_id"], shot["project_id"])
         self.assertEqual(task["task_status_id"], status["id"])
 
+    def test_create_tasks_while_another_request_creates_some(self):
+        shot = self.shot.serialize()
+        shot_2 = self.generate_fixture_shot("S02").serialize()
+        task_type = self.task_type.serialize()
+        self.spare_fixtures_from_rollbacks()
+        build_task = tasks_service._build_task_no_commit
+        rival_tasks = []
+
+        def build_task_after_rival(task_type, status, entity, user_id):
+            if not rival_tasks:
+                rival_tasks.append(
+                    Task.create(
+                        name="main",
+                        project_id=shot["project_id"],
+                        task_type_id=task_type["id"],
+                        task_status_id=status["id"],
+                        entity_id=shot["id"],
+                    )
+                )
+                self.spare_fixtures_from_rollbacks()
+            return build_task(task_type, status, entity, user_id)
+
+        with mock.patch.object(
+            tasks_service, "_build_task_no_commit", build_task_after_rival
+        ):
+            tasks = tasks_service.create_tasks(task_type, [shot, shot_2])
+
+        self.assertEqual([task["entity_id"] for task in tasks], [shot_2["id"]])
+        self.assertEqual(
+            Task.query.filter_by(
+                entity_id=shot["id"], task_type_id=task_type["id"]
+            ).count(),
+            1,
+        )
+
     def test_create_tasks(self):
         shot = self.shot.serialize()
         shot_2 = self.generate_fixture_shot("S02").serialize()
