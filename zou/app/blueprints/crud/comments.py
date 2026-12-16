@@ -68,11 +68,20 @@ class CommentsResource(BaseModelsResource):
 class CommentResource(BaseModelResource):
     def __init__(self):
         BaseModelResource.__init__(self, Comment)
-        # The update check reads the task from the stored comment.
+        # The update check reads the task from the stored comment. The other
+        # fields have their own routes, with their own checks: a body could
+        # take the attachment of another comment, or write a reply in the
+        # name of someone else.
         self.protected_fields += [
-            "mentions",
+            "acknowledgements",
+            "attachment_files",
             "department_mentions",
+            "mentions",
             "object_id",
+            "object_type",
+            "preview_file_id",
+            "previews",
+            "replies",
         ]
 
     @jwt_required()
