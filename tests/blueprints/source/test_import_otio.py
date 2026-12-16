@@ -323,6 +323,18 @@ class ImportOTIOEdlTestCase(ApiDBTestCase):
             {str(episode.id)},
         )
 
+    def test_the_naming_convention_is_not_a_regular_expression(self):
+        result = self.upload_file(
+            f"/import/otio/projects/{self.project.id}",
+            self.get_fixture_file_path(os.path.join("edl", "no_offset.edl")),
+            code=400,
+            extra_fields={
+                "naming_convention": ".*${sequence_name}-${shot_name}"
+            },
+        )
+        self.assertIn("No matched value", result["message"])
+        self.assertEqual(shots_service.get_shots(), [])
+
     def test_import_edl_refuses_an_episode_of_another_project(self):
         """
         The episode route must not import into the episode of another
