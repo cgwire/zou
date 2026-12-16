@@ -1,5 +1,6 @@
 import logging
 import re
+import sys
 import uuid
 
 from babel.core import UnknownLocaleError
@@ -78,18 +79,23 @@ class RequestIdFilter(logging.Filter):
 
 def configure_logging():
     """
-    Write the logs of the LOG_LEVEL level and above to the standard error,
-    with the date, the level and the logger name. If the root logger
-    already has a handler (a test runner, a host that configures logging
-    itself), change nothing.
+    Write the logs of the LOG_LEVEL level and above with the date, the
+    level, the logger name and the request id: the warnings and errors
+    to the standard error, the other logs to the standard output. If the
+    root logger already has a handler (a test runner, a host that
+    configures logging itself), change nothing.
     """
     root = logging.getLogger()
     if root.handlers:
         return
-    handler = logging.StreamHandler()
-    handler.addFilter(RequestIdFilter())
-    handler.setFormatter(logging.Formatter(LOG_FORMAT))
-    root.addHandler(handler)
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.addFilter(lambda record: record.levelno < logging.WARNING)
+    stderr_handler = logging.StreamHandler(sys.stderr)
+    stderr_handler.setLevel(logging.WARNING)
+    for handler in (stdout_handler, stderr_handler):
+        handler.addFilter(RequestIdFilter())
+        handler.setFormatter(logging.Formatter(LOG_FORMAT))
+        root.addHandler(handler)
     root.setLevel(config.LOG_LEVEL)
 
 

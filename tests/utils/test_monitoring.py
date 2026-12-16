@@ -1,5 +1,7 @@
+import io
 import logging
 import os
+import sys
 import unittest
 from unittest import mock
 
@@ -117,13 +119,25 @@ class LoggingTestCase(unittest.TestCase):
         self.addCleanup(setattr, root, "handlers", root.handlers)
         self.addCleanup(root.setLevel, root.level)
 
-    def test_logs_go_to_stderr_at_the_configured_level(self):
+    def test_info_goes_to_stdout_and_warnings_to_stderr(self):
         root = logging.getLogger()
         root.handlers = []
-        with mock.patch.object(monitoring.config, "LOG_LEVEL", "INFO"):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(
+            monitoring.config, "LOG_LEVEL", "INFO"
+        ), mock.patch.object(sys, "stdout", stdout), mock.patch.object(
+            sys, "stderr", stderr
+        ):
             monitoring.configure_logging()
-        self.assertEqual(len(root.handlers), 1)
-        self.assertEqual(root.level, logging.INFO)
+        logger = logging.getLogger("zou.test")
+        logger.debug("hidden")
+        logger.info("journal")
+        logger.warning("careful")
+        self.assertIn("journal", stdout.getvalue())
+        self.assertNotIn("careful", stdout.getvalue())
+        self.assertIn("careful", stderr.getvalue())
+        self.assertNotIn("journal", stderr.getvalue())
+        self.assertNotIn("hidden", stdout.getvalue() + stderr.getvalue())
 
     def test_a_host_logging_setup_is_kept(self):
         root = logging.getLogger()
