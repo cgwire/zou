@@ -809,7 +809,7 @@ class EmailOTPResource(MethodView, ArgsMixin):
         if not person["active"] or not person["email_otp_enabled"]:
             return generic_response
 
-        auth_service.send_email_otp(person)
+        auth_service.send_login_email_otp(person)
         return generic_response
 
     @jwt_required()

@@ -64,6 +64,7 @@ from zou.app.utils.email_i18n import get_email_translation
 MAX_LOGIN_FAILED_ATTEMPS = 5
 LOGIN_LOCKOUT_DELAY = timedelta(minutes=1)
 APP_LOGIN_CODE_TTL = 60
+EMAIL_OTP_COOLDOWN = 60
 
 # The methods that replace the preferred method if it is disabled, in
 # order of preference.
@@ -797,16 +798,32 @@ def disable_email_otp(person_id):
     return True
 
 
+def send_login_email_otp(person):
+    """
+    Send the OTP of a login by email. Anyone can ask for it, without
+    authentication: if an email left a moment ago and its OTP is still valid,
+    send nothing.
+    """
+    sent_key = f"email-otp-sent-{person['email']}"
+    count_key = f"email-otp-count-{person['email']}"
+    if auth_tokens_store.get(sent_key) and auth_tokens_store.get(count_key):
+        return
+    auth_tokens_store.add(sent_key, "true", ttl=EMAIL_OTP_COOLDOWN)
+    send_email_otp(person)
+
+
 def send_email_otp(person):
     """
-    Send an email with an OTP, and store the OTP for a check later. The
-    email text uses the locale of the person.
+    Send an email with an OTP, and store the OTP for a check later. An OTP
+    that is still valid is sent again: a new one would refuse the code that
+    the person is typing. The email text uses the locale of the person.
     """
-    count = random.randint(0, 999999999999)
-    otp = pyotp.HOTP(person["email_otp_secret"]).at(count)
-    auth_tokens_store.add(
-        f"email-otp-count-{person['email']}", count, ttl=60 * 5
+    count_key = f"email-otp-count-{person['email']}"
+    count = int(
+        auth_tokens_store.get(count_key) or random.randint(1, 999999999999)
     )
+    otp = pyotp.HOTP(person["email_otp_secret"]).at(count)
+    auth_tokens_store.add(count_key, count, ttl=60 * 5)
     organisation = organisation_service.get_organisation()
     locale = person.get("locale") or config.DEFAULT_LOCALE
     if hasattr(locale, "language"):
