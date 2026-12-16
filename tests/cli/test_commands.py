@@ -225,14 +225,21 @@ class SetPersonAsActiveCommandTestCase(ApiDBTestCase):
 
 
 class SyncWithLdapServerCommandTestCase(ApiDBTestCase):
-    def test_the_sync_stops_at_the_user_limit(self):
+    def test_the_sync_runs_at_the_user_limit(self):
+        """
+        The sync also disables the persons who left: this is what frees
+        places when the limit is reached.
+        """
         self.addCleanup(setattr, config, "USER_LIMIT", config.USER_LIMIT)
         config.USER_LIMIT = persons_service.count_active_users()
 
-        with patch.object(commands, "sync_with_ldap_server"):
+        with patch.object(
+            commands, "sync_with_ldap_server", return_value=0
+        ) as sync:
             result = CliRunner().invoke(cli, ["sync-with-ldap-server"])
 
-        self.assertEqual(result.exit_code, 1)
+        sync.assert_called_once()
+        self.assertEqual(result.exit_code, 0)
 
 
 class RenormalizeMoviePreviewFilesTestCase(ApiDBTestCase):

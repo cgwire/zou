@@ -332,14 +332,14 @@ def create_admin(email, password):
     is empty. If a user with this email exists, give it the admin role and
     ignore --password.
     """
+    import logging
+
     from sqlalchemy.exc import IntegrityError
 
     from zou.app.exceptions import (
         IsUserLimitReachedException,
         PersonNotFoundException,
     )
-    import logging
-
     from zou.app.services import persons_service
     from zou.app.utils import auth
 
@@ -535,15 +535,8 @@ def sync_with_ldap_server():
     Exit with code 1 when Zou cannot create or update a user.
     """
     from zou.app.commands import commands_service as commands
-    from zou.app.services import persons_service
 
     with _get_app().app_context():
-        if persons_service.is_user_limit_reached():
-            limit = organisation_service.get_user_limit()
-            fail(
-                f"The user limit ({limit}) is reached. "
-                "Zou does not add new users."
-            )
         failures = commands.sync_with_ldap_server()
     if failures:
         fail(f"{failures} LDAP users are not synced. See the errors above.")
