@@ -218,3 +218,16 @@ class ImportShotgunTaskTestCase(ShotgunTestCase):
         task = tasks_service.get_task(tasks[0]["id"], relations=True)
         assignee = Person.get_by(shotgun_id=2)
         self.assertEqual(task["assignees"], [str(assignee.id)])
+
+    def test_a_task_with_an_unknown_link_is_skipped(self):
+        self.load_task()
+        for field, value in [
+            ("sg_status_list", "unknown"),
+            ("step", {"id": 999, "name": "Unknown", "type": "Step"}),
+            ("project", {"id": 999, "name": "Unknown", "type": "Project"}),
+            ("entity", {"id": 999, "name": "Unknown", "type": "Asset"}),
+        ]:
+            with self.subTest(field=field):
+                sg_task = {**self.sg_task, "id": 21, field: value}
+                tasks = self.post("/import/shotgun/tasks", [sg_task], 200)
+                self.assertEqual(tasks, [])

@@ -5,6 +5,9 @@ from zou.app.blueprints.source.shotgun.base import (
     BaseImportShotgunResource,
     ImportRemoveShotgunBaseResource,
 )
+from zou.app.blueprints.source.shotgun.exception import (
+    ShotgunEntryImportFailed,
+)
 from zou.app.models.person import Person
 from zou.app.models.project import Project
 from zou.app.models.task import Task
@@ -47,6 +50,16 @@ class ImportShotgunTasksResource(BaseImportShotgunResource):
         project_id = self.project_ids.get(sg_task["project"]["id"], None)
         task_type_id = self.task_type_ids.get(step_shotgun_id, None)
         assignees = self.extract_assignees(sg_task, self.person_ids)
+        for field, value in [
+            ("status", task_status_id),
+            ("type", task_type_id),
+            ("project", project_id),
+            ("entity", entity_id),
+        ]:
+            if value is None:
+                raise ShotgunEntryImportFailed(
+                    f"Task {sg_task['id']}: its {field} is not imported."
+                )
 
         return {
             "name": sg_task["cached_display_name"],
