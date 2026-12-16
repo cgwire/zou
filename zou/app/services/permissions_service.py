@@ -763,6 +763,29 @@ def check_entities_belong_to_project(entity_ids, project_id):
     return entities
 
 
+def check_playlist_entities(shots, playlist):
+    """
+    Raise a PermissionDenied exception if one of the given entries adds an
+    entity of another project to the playlist: the members of the playlist
+    project would read its previews and its comments. An asset shared
+    between the projects is accepted, and so are the entities that the
+    playlist already has. Entries are dicts that hold an entity_id (or id).
+    """
+    known_ids = {
+        str(shot.get("entity_id") or shot.get("id"))
+        for shot in playlist.get("shots") or []
+    }
+    entity_ids = {
+        str(shot.get("entity_id") or shot.get("id"))
+        for shot in shots
+        if isinstance(shot, dict)
+    } - known_ids
+    if entities_service.has_entities_out_of_project(
+        entity_ids, playlist["project_id"]
+    ):
+        raise permissions.PermissionDenied
+
+
 def check_metadata_descriptor_access(descriptor):
     """
     If the current user cannot read the given metadata descriptor with

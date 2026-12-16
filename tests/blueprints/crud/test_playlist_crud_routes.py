@@ -1,3 +1,5 @@
+import uuid
+
 from tests.base import ApiDBTestCase
 from zou.app import app
 from zou.app.models.person import Person
@@ -64,6 +66,33 @@ class PlaylistCrudTestCase(ApiDBTestCase):
         self.project.save()
         self.log_in_vendor()
         self.get("data/playlists", 403)
+
+    def test_a_playlist_takes_no_entity_of_another_production(self):
+        self.generate_fixture_asset()
+        self.generate_fixture_playlist("Mine")
+        self.generate_fixture_project_standard()
+        self.asset.update({"project_id": self.project_standard.id})
+        shot = {"entity_id": str(self.shot.id)}
+        foreign = {"entity_id": str(self.asset.id)}
+        path = f"data/playlists/{self.playlist.id}"
+        add_path = f"actions/playlists/{self.playlist.id}"
+        body = {
+            "name": "New",
+            "project_id": self.project_id,
+            "shots": [foreign],
+        }
+
+        self.post("data/playlists", body, 403)
+        self.put(path, {"shots": [shot, foreign]}, 403)
+        self.post(f"{add_path}/add-entity", foreign, 403)
+        self.post(f"{add_path}/add-entities", {"entities": [foreign]}, 403)
+        self.put(path, {"shots": [shot, {"entity_id": str(uuid.uuid4())}]})
+
+        self.asset.update({"is_shared": True})
+        self.put(path, {"shots": [shot, foreign]})
+        # An entry that is already there does not block the next changes.
+        self.asset.update({"is_shared": False})
+        self.put(path, {"shots": [foreign]})
 
     def join_two_productions(self, user, role=None):
         """

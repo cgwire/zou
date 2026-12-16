@@ -1011,3 +1011,23 @@ def get_linked_entities_with_tasks(entity_id, only_assigned=False):
                 task_map[task_id]["assignees"].append(str(person_id))
 
     return list(entity_map.values())
+
+
+def has_entities_out_of_project(entity_ids, project_id):
+    """
+    Tell if one of the given entities is part of another project and is not a
+    shared asset. Ignore the unknown IDs.
+    """
+    return db.session.query(
+        Entity.query.filter(
+            Entity.id.in_(
+                [
+                    entity_id
+                    for entity_id in entity_ids
+                    if fields.is_valid_id(entity_id)
+                ]
+            ),
+            Entity.project_id != project_id,
+            Entity.is_shared.isnot(True),
+        ).exists()
+    ).scalar()

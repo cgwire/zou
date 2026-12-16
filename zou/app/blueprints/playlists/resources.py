@@ -176,6 +176,9 @@ class PlaylistAddEntityResource(MethodView, ArgsMixin):
         permissions_service.check_playlist_update_access(playlist)
 
         body = validation.validate_request_body(AddEntityToPlaylistSchema)
+        permissions_service.check_playlist_entities(
+            [{"entity_id": body.entity_id}], playlist
+        )
         [entity] = preview_files_service.unpin_foreign_preview_files(
             [
                 {
@@ -206,6 +209,10 @@ class PlaylistAddEntitiesResource(MethodView, ArgsMixin):
         permissions_service.check_playlist_update_access(playlist)
 
         body = validation.validate_request_body(AddEntitiesToPlaylistSchema)
+        permissions_service.check_playlist_entities(
+            [{"entity_id": entity.entity_id} for entity in body.entities],
+            playlist,
+        )
         # If a preview belongs to another entity, use the latest preview of
         # this entity.
         entities = preview_files_service.unpin_foreign_preview_files(
