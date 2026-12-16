@@ -897,6 +897,23 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
         return output_file
 
 
+def check_instance_files_access(asset_instance, temporal_entity_id):
+    """
+    Check the access to the output files of an asset instance: the rule of
+    the files of its asset. A vendor also reaches them through the shot or
+    the scene where the instance is placed.
+    """
+    asset = entities_service.get_entity(asset_instance["asset_id"])
+    permissions_service.check_project_access(asset["project_id"])
+    permissions_service.block_access_to_client()
+    try:
+        permissions_service.check_vendor_asset_instance_access(
+            asset_instance, temporal_entity_id
+        )
+    except permissions.PermissionDenied:
+        permissions_service.check_file_download_access(asset["id"])
+
+
 class GetNextEntityOutputFileRevisionResource(MethodView, ArgsMixin):
 
     @jwt_required()
@@ -910,6 +927,7 @@ class GetNextEntityOutputFileRevisionResource(MethodView, ArgsMixin):
         output_type = files_service.get_output_type(body.output_type_id)
         task_type = task_types_service.get_task_type(body.task_type_id)
         permissions_service.check_project_access(entity["project_id"])
+        permissions_service.check_file_download_access(entity_id)
 
         next_revision_number = files_service.get_next_output_file_revision(
             entity["id"], output_type["id"], task_type["id"], body.name
@@ -934,7 +952,7 @@ class GetNextInstanceOutputFileRevisionResource(MethodView, ArgsMixin):
         asset = entities_service.get_entity(asset_instance["asset_id"])
         output_type = files_service.get_output_type(body.output_type_id)
         task_type = task_types_service.get_task_type(body.task_type_id)
-        permissions_service.check_project_access(asset["project_id"])
+        check_instance_files_access(asset_instance, temporal_entity_id)
         permissions_service.check_entities_belong_to_project(
             [temporal_entity_id], asset["project_id"]
         )
@@ -971,6 +989,7 @@ class LastEntityOutputFilesResource(MethodView, ArgsMixin):
 
         entity = entities_service.get_entity(entity_id)
         permissions_service.check_project_access(entity["project_id"])
+        permissions_service.check_file_download_access(entity_id)
 
         return files_service.get_last_output_files_for_entity(
             entity["id"],
@@ -1003,8 +1022,7 @@ class LastInstanceOutputFilesResource(MethodView, ArgsMixin):
         asset_instance = breakdown_service.get_asset_instance(
             asset_instance_id
         )
-        entity = entities_service.get_entity(asset_instance["asset_id"])
-        permissions_service.check_project_access(entity["project_id"])
+        check_instance_files_access(asset_instance, temporal_entity_id)
 
         return files_service.get_last_output_files_for_instance(
             asset_instance["id"],
@@ -1027,6 +1045,7 @@ class EntityOutputTypesResource(MethodView):
         """
         entity = entities_service.get_entity(entity_id)
         permissions_service.check_project_access(entity["project_id"])
+        permissions_service.check_file_download_access(entity_id)
         return files_service.get_output_types_for_entity(entity_id)
 
 
@@ -1041,8 +1060,7 @@ class InstanceOutputTypesResource(MethodView):
         asset_instance = breakdown_service.get_asset_instance(
             asset_instance_id
         )
-        entity = entities_service.get_entity(asset_instance["asset_id"])
-        permissions_service.check_project_access(entity["project_id"])
+        check_instance_files_access(asset_instance, temporal_entity_id)
         return files_service.get_output_types_for_instance(
             asset_instance_id, temporal_entity_id
         )
@@ -1061,6 +1079,7 @@ class EntityOutputTypeOutputFilesResource(MethodView, ArgsMixin):
         entity = entities_service.get_entity(entity_id)
         files_service.get_output_type(output_type_id)
         permissions_service.check_project_access(entity["project_id"])
+        permissions_service.check_file_download_access(entity_id)
         output_files = (
             files_service.get_output_files_for_output_type_and_entity(
                 entity_id, output_type_id, representation=representation
@@ -1083,8 +1102,7 @@ class InstanceOutputTypeOutputFilesResource(MethodView, ArgsMixin):
         asset_instance = breakdown_service.get_asset_instance(
             asset_instance_id
         )
-        asset = assets_service.get_asset(asset_instance["asset_id"])
-        permissions_service.check_project_access(asset["project_id"])
+        check_instance_files_access(asset_instance, temporal_entity_id)
 
         files_service.get_output_type(output_type_id)
         return (
@@ -1146,6 +1164,7 @@ class EntityOutputFilesResource(MethodView, ArgsMixin):
 
         entity = entities_service.get_entity(entity_id)
         permissions_service.check_project_access(entity["project_id"])
+        permissions_service.check_file_download_access(entity_id)
 
         return files_service.get_output_files_for_entity(
             entity["id"],
@@ -1179,8 +1198,7 @@ class InstanceOutputFilesResource(MethodView, ArgsMixin):
         asset_instance = breakdown_service.get_asset_instance(
             asset_instance_id
         )
-        asset = assets_service.get_asset(asset_instance["asset_id"])
-        permissions_service.check_project_access(asset["project_id"])
+        check_instance_files_access(asset_instance, args["temporal_entity_id"])
 
         return files_service.get_output_files_for_instance(
             asset_instance["id"],
@@ -1205,12 +1223,14 @@ class FileResource(MethodView):
             file_dict = files_service.get_working_file(file_id)
             task = tasks_service.get_task(file_dict["task_id"])
             project_id = task["project_id"]
+            entity_id = task["entity_id"]
         except WorkingFileNotFoundException:
             file_dict = files_service.get_output_file(file_id)
-            entity = entities_service.get_entity(file_dict["entity_id"])
-            project_id = entity["project_id"]
+            entity_id = file_dict["entity_id"]
+            project_id = entities_service.get_entity(entity_id)["project_id"]
 
         permissions_service.check_project_access(project_id)
+        permissions_service.check_file_download_access(entity_id)
         return file_dict
 
 
@@ -1233,8 +1253,7 @@ class EntityWorkingFilesResource(MethodView, ArgsMixin):
 
         entity = entities_service.get_entity(entity_id)
         permissions_service.check_project_access(entity["project_id"])
-        if permissions.has_vendor_permissions():
-            permissions_service.check_assigned_or_cast_entity_access(entity_id)
+        permissions_service.check_file_download_access(entity_id)
 
         return files_service.get_working_files_for_entity(
             entity_id,

@@ -677,6 +677,55 @@ class OutputFileListingTestCase(OutputFileTestCase):
         self.assertIn(self.output_file_render_1.serialize(), output_files)
         self.assertIn(self.output_file_render_2.serialize(), output_files)
 
+    def get_every_listing(self, code):
+        """
+        Read each route that names the files of the asset or of its
+        instance in the shot.
+        """
+        output_file = self.generate_fixture_output_file(
+            OutputType.get(self.cache_type_id)
+        )
+        self.generate_fixture_scene()
+        self.generate_fixture_scene_asset_instance()
+        self.generate_fixture_shot_asset_instance(
+            self.shot, self.asset_instance
+        )
+        entity = f"data/entities/{self.asset_id}"
+        instance = (
+            f"data/asset-instances/{self.asset_instance.id}/entities/"
+            f"{self.shot.id}"
+        )
+        for path in [
+            f"{entity}/output-files",
+            f"{entity}/output-files/last-revisions",
+            f"{entity}/output-types",
+            f"{entity}/output-types/{self.cache_type_id}/output-files",
+            f"{entity}/working-files",
+            f"{instance}/output-files/last-revisions",
+            f"{instance}/output-types",
+            f"{instance}/output-types/{self.cache_type_id}/output-files",
+            f"data/files/{output_file.id}",
+            f"data/files/{self.working_file_id}",
+        ]:
+            with self.subTest(path=path):
+                self.get(path, code)
+
+    def test_a_client_reads_no_file_listing(self):
+        self.log_in_team_member("client", task_id=self.task_id)
+        self.get_every_listing(403)
+
+    def test_a_vendor_without_a_task_reads_no_file_listing(self):
+        self.log_in_team_member("vendor")
+        self.get_every_listing(403)
+
+    def test_a_vendor_reads_the_file_listings_of_their_asset(self):
+        self.log_in_team_member("vendor", task_id=self.task_id)
+        self.get_every_listing(200)
+
+    def test_an_artist_reads_the_file_listings(self):
+        self.log_in_team_member()
+        self.get_every_listing(200)
+
     def test_get_entity_output_types(self):
         self.generate_output_files()
         alembic = self.generate_fixture_output_type("Alembic", "ab")
