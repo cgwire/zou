@@ -106,7 +106,7 @@ class AllProjectsResource(MethodView, ArgsMixin):
                 return [user_service.get_project_by_name(name)]
 
 
-class ProductionTeamResource(MethodView, ArgsMixin):
+class ProductionTeamResource(MethodView):
     """
     Manage the people of a production team.
     """
@@ -228,7 +228,7 @@ class ProductionPreviewAccountResource(MethodView):
         return "", 204
 
 
-class ProductionAssetTypeResource(MethodView, ArgsMixin):
+class ProductionAssetTypeResource(MethodView):
     """
     Add an asset type to a production.
     """
@@ -276,7 +276,7 @@ class ProductionAssetTypeWorkflowResource(MethodView):
         )
 
 
-class ProductionTaskTypesResource(MethodView, ArgsMixin):
+class ProductionTaskTypesResource(MethodView):
     """
     Return the task types linked to the production.
     """
@@ -291,7 +291,7 @@ class ProductionTaskTypesResource(MethodView, ArgsMixin):
         return projects_service.get_project_task_types(project_id)
 
 
-class ProductionTaskTypeResource(MethodView, ArgsMixin):
+class ProductionTaskTypeResource(MethodView):
     """
     Add a task type to a production.
     """
@@ -404,7 +404,7 @@ class ProductionTaskTypeSoftwareRemoveResource(MethodView):
         return "", 204
 
 
-class ProductionTaskStatusResource(MethodView, ArgsMixin):
+class ProductionTaskStatusResource(MethodView):
     """
     List or add the task statuses linked to a production.
     """
@@ -486,7 +486,7 @@ class ProductionSettingsBatchResource(MethodView):
         )
 
 
-class ProductionStatusAutomationResource(MethodView, ArgsMixin):
+class ProductionStatusAutomationResource(MethodView):
     """
     List or add the status automations linked to a production.
     """
@@ -533,7 +533,7 @@ class ProductionStatusAutomationRemoveResource(MethodView):
         return "", 204
 
 
-class ProductionPreviewBackgroundFileResource(MethodView, ArgsMixin):
+class ProductionPreviewBackgroundFileResource(MethodView):
     """
     List or add the preview background files linked to a production.
     """
@@ -582,7 +582,7 @@ class ProductionPreviewBackgroundFileRemoveResource(MethodView):
         return "", 204
 
 
-class ProductionMetadataDescriptorsResource(MethodView, ArgsMixin):
+class ProductionMetadataDescriptorsResource(MethodView):
     """
     Get and create metadata descriptors. A descriptor describes an extra field
     of the data attribute of the entities.
@@ -663,7 +663,7 @@ class ProductionMetadataDescriptorsResource(MethodView, ArgsMixin):
         )
 
 
-class ProductionMetadataDescriptorResource(MethodView, ArgsMixin):
+class ProductionMetadataDescriptorResource(MethodView):
     """
     Get, update or delete a metadata descriptor. A descriptor describes an
     extra field of the data attribute of the entities.
@@ -742,7 +742,7 @@ class ProductionMetadataDescriptorResource(MethodView, ArgsMixin):
         return "", 204
 
 
-class ProductionMetadataDescriptorsReorderResource(MethodView, ArgsMixin):
+class ProductionMetadataDescriptorsReorderResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["ProductionMetadataDescriptorsReorderResource_post"])
@@ -1248,9 +1248,7 @@ class ProductionScheduleVersionTaskLinksResource(MethodView, ArgsMixin):
         )
 
 
-class ProductionScheduleVersionSetTaskLinksFromTasksResource(
-    MethodView, ArgsMixin
-):
+class ProductionScheduleVersionSetTaskLinksFromTasksResource(MethodView):
 
     @jwt_required()
     @swag_from(
@@ -1274,9 +1272,7 @@ class ProductionScheduleVersionSetTaskLinksFromTasksResource(
         )
 
 
-class ProductionScheduleVersionApplyToProductionResource(
-    MethodView, ArgsMixin
-):
+class ProductionScheduleVersionApplyToProductionResource(MethodView):
 
     @jwt_required()
     @swag_from(
@@ -1303,7 +1299,7 @@ class ProductionScheduleVersionApplyToProductionResource(
 
 
 class ProductionScheduleVersionSetTaskLinksFromProductionScheduleVersionResource(
-    MethodView, ArgsMixin
+    MethodView
 ):
 
     @jwt_required()

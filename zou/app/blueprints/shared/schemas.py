@@ -7,9 +7,10 @@ its field, and the routes work as the other routes of the codebase do.
 from typing import Any, List, Optional
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import Field
 
-from zou.app.utils.validation import BaseSchema
+from zou.app.blueprints.comments.schemas import ChecklistItem
+from zou.app.utils.validation import BaseSchema, OptionalUUID
 
 
 class CreateGuestSchema(BaseSchema):
@@ -26,20 +27,13 @@ class CreateGuestSchema(BaseSchema):
         "",
         description="Last name of the guest reviewer",
     )
-    guest_id: Optional[UUID] = Field(
+    guest_id: OptionalUUID = Field(
         None,
         description=(
-            "Existing guest identifier — when provided the server "
+            "Existing guest identifier: when provided the server "
             "looks the guest up instead of creating a new one"
         ),
     )
-
-    @field_validator("guest_id", mode="before")
-    @classmethod
-    def coerce_empty_to_none(cls, v):
-        if v == "":
-            return None
-        return v
 
 
 class CreateGuestCommentSchema(BaseSchema):
@@ -60,7 +54,7 @@ class CreateGuestCommentSchema(BaseSchema):
         "",
         description="Comment body",
     )
-    checklist: Optional[List[Any]] = Field(
+    checklist: Optional[List[ChecklistItem]] = Field(
         None,
         description="Optional checklist entries attached to the comment",
     )
@@ -77,13 +71,13 @@ class EditGuestCommentSchema(BaseSchema):
 
     guest_id: UUID = Field(..., description="Guest unique identifier")
     text: Optional[str] = Field(None, description="New comment body")
-    checklist: Optional[List[Any]] = Field(
+    checklist: Optional[List[ChecklistItem]] = Field(
         None, description="New checklist entries"
     )
     task_status_id: Optional[UUID] = Field(
         None,
         description=(
-            "New task status — must be flagged is_client_allowed, "
+            "New task status: must be flagged is_client_allowed, "
             "enforced server-side"
         ),
     )

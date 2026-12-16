@@ -9,6 +9,7 @@ from zou.app.blueprints.crud.base import (
     BaseModelResource,
     BaseModelsResource,
     build_db_error_message,
+    get_json_object,
 )
 from zou.app.exceptions import WrongParameterException
 from zou.app.models.entity import ENTITY_STATUSES, Entity
@@ -246,7 +247,7 @@ class EntityResource(BaseModelResource, EntityEventMixin):
         Update entity
         """
         try:
-            data = self.get_arguments()
+            data = get_json_object()
             entity = self.get_model_or_404(instance_id)
             entity_dict = entity.serialize()
             self.check_update_permissions(entity_dict, data)

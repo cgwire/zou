@@ -71,11 +71,11 @@ class StatusAutomation(db.Model, BaseMixin, SerializerMixin):
     archived = db.Column(db.Boolean(), default=False)
 
     @classmethod
-    def create_from_import(cls, data):
+    def prepare_import_data(cls, data):
         # If the instance is older than the trigger groups, its sync sends only
         # the legacy columns.
         if data.get("in_conditions") is None:
             data["in_conditions"] = build_simple_trigger(
                 data.get("in_task_type_id"), data.get("in_task_status_id")
             )
-        return super().create_from_import(data)
+        return super().prepare_import_data(data)

@@ -1,30 +1,27 @@
-from zou.app.blueprints.source.csv.base import (
-    BaseCsvProjectImportResource,
-    RowException,
+from zou.app.blueprints.source.csv.base import RowException
+from zou.app.blueprints.source.csv.entities import (
+    BaseCsvEntityImportResource,
 )
 from zou.app.services import (
     entities_service,
     entity_types_service,
     index_service,
-    persons_service,
-    projects_service,
     shots_service,
 )
-from zou.app.services.task_types_service import (
-    get_task_statuses,
-    get_task_type,
-)
-from zou.app.services.tasks_service import (
-    create_task,
-    create_tasks,
-    get_tasks_for_shot,
-)
+from zou.app.services.tasks_service import get_tasks_for_shot
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
 
 
-class ShotsCsvImportResource(BaseCsvProjectImportResource):
+class ShotsCsvImportResource(BaseCsvEntityImportResource):
+    """
+    The base gives the preparation and the task changes. A shot also has a
+    sequence, created on the fly, and frame fields.
+    """
+
+    entity_type_name = "Shot"
+
     @swag_from(SPECS["ShotsCsvImportResource_post"])
     def post(self, project_id):
         """
@@ -32,57 +29,15 @@ class ShotsCsvImportResource(BaseCsvProjectImportResource):
         """
         return super().post(project_id)
 
+    def get_entity_type(self):
+        return entity_types_service.get_shot_type()
+
+    def get_tasks(self, entity_id):
+        return get_tasks_for_shot(entity_id, relations=True)
+
     def prepare_import(self, project_id):
-        self.episodes = {}
+        super().prepare_import(project_id)
         self.sequences = {}
-        self.descriptor_fields = self.get_descriptor_field_map(
-            project_id, "Shot"
-        )
-        project = projects_service.get_project(project_id)
-        self.is_tv_show = projects_service.is_tv_show(project)
-        # Serialized once: otherwise a query would run again for each row, and
-        # each row commit would expire the active records.
-        self.task_types_in_project_for_shots = [
-            task_type.serialize()
-            for task_type in projects_service.get_project_task_types_raw(
-                project_id, "Shot"
-            )
-        ]
-        self.task_statuses = {
-            status["id"]: [status[n].lower() for n in ("name", "short_name")]
-            for status in get_task_statuses()
-        }
-        self.current_user_id = persons_service.get_current_user()["id"]
-
-    def create_and_update_tasks(
-        self, tasks_update, entity, shot_creation=False
-    ):
-        if tasks_update:
-            if shot_creation:
-                tasks_map = {
-                    task_type["id"]: create_task(task_type, entity.serialize())
-                    for task_type in self.task_types_in_project_for_shots
-                }
-            else:
-                tasks_map = {
-                    task["task_type_id"]: task
-                    for task in get_tasks_for_shot(
-                        str(entity.id), relations=True
-                    )
-                }
-
-            for task_update in tasks_update:
-                if task_update["task_type_id"] not in tasks_map:
-                    tasks_map[task_update["task_type_id"]] = create_task(
-                        get_task_type(task_update["task_type_id"]),
-                        entity.serialize(),
-                    )
-                task = tasks_map[task_update["task_type_id"]]
-                # None: another request created the task meanwhile.
-                if task is not None:
-                    self.apply_task_update(task, task_update)
-        elif shot_creation:
-            self.created_shots.append(entity.serialize())
 
     def import_row(self, row, project_id):
         # An empty cell would create a sequence or a shot named "", from a
@@ -94,47 +49,28 @@ class ShotsCsvImportResource(BaseCsvProjectImportResource):
             if not (row[column] or "").strip():
                 raise RowException(f"{column} cannot be empty")
 
-        if self.is_tv_show:
-            episode_name = row["Episode"]
+        episode_name = row["Episode"] if self.is_tv_show else None
         sequence_name = row["Sequence"]
         shot_name = row["Name"]
 
-        if self.is_tv_show:
-            episode_key = f"{project_id}-{episode_name}"
-            if episode_key not in self.episodes:
-                self.episodes[episode_key] = self.get_or_create_episode(
-                    project_id, episode_name
-                )
-
-            sequence_key = f"{project_id}-{episode_name}-{sequence_name}"
-        else:
-            sequence_key = f"{project_id}-{sequence_name}"
-
+        sequence_key = (episode_name, sequence_name)
         if sequence_key not in self.sequences:
+            episode_id = None
             if self.is_tv_show:
-                episode = self.episodes[episode_key]
-                self.sequences[sequence_key] = shots_service.create_sequence(
-                    project_id,
-                    episode["id"],
-                    sequence_name,
-                    created_by=self.current_user_id,
-                )
-            else:
-                self.sequences[sequence_key] = shots_service.create_sequence(
-                    project_id,
-                    None,
-                    sequence_name,
-                    created_by=self.current_user_id,
-                )
-        sequence_id = self.get_id_from_cache(self.sequences, sequence_key)
-
-        shot_type = entity_types_service.get_shot_type()
+                episode_id = self.get_episode_id(episode_name, project_id)
+            self.sequences[sequence_key] = shots_service.create_sequence(
+                project_id,
+                episode_id,
+                sequence_name,
+                created_by=self.current_user_id,
+            )
+        sequence_id = self.sequences[sequence_key]["id"]
 
         shot_values = {
             "name": shot_name,
             "project_id": project_id,
             "parent_id": sequence_id,
-            "entity_type_id": shot_type["id"],
+            "entity_type_id": self.entity_type_id,
         }
 
         entity = entities_service.find_entity_raw(**shot_values)
@@ -202,9 +138,7 @@ class ShotsCsvImportResource(BaseCsvProjectImportResource):
             row, shot_new_values["data"]
         )
 
-        tasks_update = self.get_tasks_update(
-            row, self.task_types_in_project_for_shots
-        )
+        tasks_update = self.get_tasks_update(row, self.task_types)
 
         if entity is None:
             shot = shots_service.create_shot(
@@ -220,9 +154,7 @@ class ShotsCsvImportResource(BaseCsvProjectImportResource):
             entity = entities_service.get_entity_raw(shot["id"])
             self.shot_ids_to_index.append(entity.id)
 
-            self.create_and_update_tasks(
-                tasks_update, entity, shot_creation=True
-            )
+            self.create_and_update_tasks(tasks_update, entity, creation=True)
 
         elif self.is_update:
             shots_service.update_shot(
@@ -230,16 +162,11 @@ class ShotsCsvImportResource(BaseCsvProjectImportResource):
             )
             self.shot_ids_to_index.append(entity.id)
 
-            self.create_and_update_tasks(
-                tasks_update, entity, shot_creation=False
-            )
+            self.create_and_update_tasks(tasks_update, entity)
 
         return entity.serialize()
 
     def run_import(self, file_path, project_id):
-        # Set before the import: prepare_import can fail before it does.
-        self.created_shots = []
-        self.task_types_in_project_for_shots = []
         self.shot_ids_to_index = []
         try:
             return super().run_import(file_path, project_id)
@@ -247,7 +174,3 @@ class ShotsCsvImportResource(BaseCsvProjectImportResource):
             # Index at the end, so that each row does not wait for the indexer.
             # The index also gets the rows committed before a failing row.
             index_service.index_shots(self.shot_ids_to_index)
-            # The shots created before a failing line stay imported, and a
-            # new import would not create their tasks: they get them here.
-            for task_type in self.task_types_in_project_for_shots:
-                create_tasks(task_type, self.created_shots)

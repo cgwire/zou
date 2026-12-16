@@ -3,21 +3,11 @@ Pydantic schemas that validate the request bodies of the concepts
 blueprint.
 """
 
-from typing import Annotated, List, Optional
+from typing import List, Optional
 
-from pydantic import AfterValidator, Field
+from pydantic import Field
 
-from zou.app.utils import fields
-from zou.app.utils.validation import BaseSchema
-
-
-def _check_id(value):
-    if not fields.is_valid_id(value):
-        raise ValueError("must be a valid UUID")
-    return value
-
-
-IdStr = Annotated[str, AfterValidator(_check_id)]
+from zou.app.utils.validation import BaseSchema, IdStr
 
 
 class NewConceptSchema(BaseSchema):

@@ -4,12 +4,11 @@ from unittest.mock import patch
 
 from sqlalchemy import text
 
-from tests.services.cases import DeletionTestCase, FilesTestCase
+from tests.services.cases import DeletionTestCase
 from zou.app import db
 from zou.app.exceptions import (
     CommentNotFoundException,
     ModelWithRelationsDeletionException,
-    PreviewBackgroundFileNotFoundException,
     PreviewFileNotFoundException,
 )
 from zou.app.models.attachment_file import AttachmentFile
@@ -406,10 +405,6 @@ class RemovePreviewFileTestCase(DeletionTestCase):
     def test_remove_preview_file_by_id_not_found(self):
         with self.assertRaises(PreviewFileNotFoundException):
             deletion_service.remove_preview_file_by_id(UNKNOWN)
-
-    def test_remove_preview_background_file_not_found(self):
-        with self.assertRaises(PreviewBackgroundFileNotFoundException):
-            deletion_service.remove_preview_background_file_by_id(UNKNOWN)
 
 
 class RestoreMainPreviewTestCase(DeletionTestCase):
@@ -832,11 +827,3 @@ class RemoveProjectTestCase(DeletionTestCase):
         self.assertIsNone(OutputFile.get(output_file_id))
         self.assertIsNotNone(OutputFile.get(other_output_id))
         self.assertIsNone(PreviewFile.get(preview_file.id).source_file_id)
-
-
-class PreviewFileRowRemovalTestCase(FilesTestCase):
-    def test_a_removed_preview_is_announced(self):
-        self.generate_fixture_preview_file()
-        captured = self.capture_events("preview-file:delete")
-        deletion_service.remove_preview_file_row(self.preview_file.id)
-        self.assertEqual(len(captured), 1)

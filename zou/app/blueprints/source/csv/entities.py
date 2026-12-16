@@ -8,10 +8,7 @@ from zou.app.services import (
     projects_service,
     shots_service,
 )
-from zou.app.services.task_types_service import (
-    get_task_statuses,
-    get_task_type,
-)
+from zou.app.services.task_types_service import get_task_statuses
 from zou.app.services.tasks_service import (
     create_task,
     create_tasks,
@@ -21,9 +18,9 @@ from zou.app.services.tasks_service import (
 class BaseCsvEntityImportResource(BaseCsvProjectImportResource):
     """
     Base resource for the import of the entities that have a name, a
-    description, metadata and tasks: edits, sequences and episodes. In a TV
-    show, an edit or a sequence is under an episode. A subclass gives its
-    entity type. It also tells how to create and update an entity, and how to
+    description, metadata and tasks: edits, sequences, episodes and shots.
+    In a TV show, an edit or a sequence is under an episode. A subclass gives
+    its entity type. The shot import has its own import_row. It also tells how to create and update an entity, and how to
     list its tasks.
     """
 
@@ -105,17 +102,7 @@ class BaseCsvEntityImportResource(BaseCsvProjectImportResource):
                     task["task_type_id"]: task
                     for task in self.get_tasks(str(entity.id))
                 }
-
-            for task_update in tasks_update:
-                if task_update["task_type_id"] not in tasks_map:
-                    tasks_map[task_update["task_type_id"]] = create_task(
-                        get_task_type(task_update["task_type_id"]),
-                        entity.serialize(),
-                    )
-                task = tasks_map[task_update["task_type_id"]]
-                # None: another request created the task meanwhile.
-                if task is not None:
-                    self.apply_task_update(task, task_update)
+            self.apply_tasks_update(tasks_map, tasks_update, entity)
         elif creation:
             self.created_entities.append(entity.serialize())
 

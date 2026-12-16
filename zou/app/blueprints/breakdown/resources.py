@@ -210,7 +210,7 @@ class AssetTypeCastingResource(MethodView):
         )
 
 
-class ShotAssetInstancesResource(MethodView, ArgsMixin):
+class ShotAssetInstancesResource(MethodView):
     @jwt_required()
     @swag_from(SPECS["ShotAssetInstancesResource_get"])
     def get(self, shot_id):
@@ -238,7 +238,7 @@ class ShotAssetInstancesResource(MethodView, ArgsMixin):
         return shot, 201
 
 
-class RemoveShotAssetInstanceResource(MethodView, ArgsMixin):
+class RemoveShotAssetInstanceResource(MethodView):
     @jwt_required()
     @swag_from(SPECS["RemoveShotAssetInstanceResource_delete"])
     def delete(self, shot_id, asset_instance_id):
@@ -253,7 +253,7 @@ class RemoveShotAssetInstanceResource(MethodView, ArgsMixin):
         return "", 204
 
 
-class SceneAssetInstancesResource(MethodView, ArgsMixin):
+class SceneAssetInstancesResource(MethodView):
     @jwt_required()
     @swag_from(SPECS["SceneAssetInstancesResource_get"])
     def get(self, scene_id):

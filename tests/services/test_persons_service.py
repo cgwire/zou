@@ -47,7 +47,7 @@ class PersonReadTestCase(PersonsTestCase):
     def test_get_person_hides_the_credentials(self):
         """
         Everything that authenticates a person is stripped unless the
-        caller asks for the unsafe form, which only the account owner's
+        caller serializes the raw person, which only the account owner's
         own routes do.
         """
         self.person.update({"totp_secret": "a-secret", "jti": "a-token-id"})
@@ -56,7 +56,7 @@ class PersonReadTestCase(PersonsTestCase):
         for field in ("password", "totp_secret", "jti", "otp_recovery_codes"):
             self.assertNotIn(field, safe)
 
-        unsafe = persons_service.get_person(self.person_id, unsafe=True)
+        unsafe = persons_service.get_person_raw(self.person_id).serialize()
         self.assertEqual(unsafe["totp_secret"], "a-secret")
 
     def test_get_person_by_email(self):
@@ -239,13 +239,6 @@ class PersonListTestCase(PersonsTestCase):
             str(guest.id),
             [person["id"] for person in persons_service.get_persons()],
         )
-        self.assertIn(
-            str(guest.id),
-            [
-                person["id"]
-                for person in persons_service.get_persons(include_guests=True)
-            ],
-        )
 
     def test_get_active_persons(self):
         # Created last and sorting first, so the order is the query's and
@@ -412,7 +405,7 @@ class PersonWriteTestCase(PersonsTestCase):
         self.assertNotIn("login_failed_attemps", person)
         self.assertNotIn("last_login_failed", person)
 
-        person = persons_service.get_person(self.person_id, unsafe=True)
+        person = persons_service.get_person_raw(self.person_id).serialize()
         self.assertIn("login_failed_attemps", person)
 
     def test_create_person(self):
@@ -555,6 +548,49 @@ class PersonWriteTestCase(PersonsTestCase):
             self.person_id,
             {"expiration_date": "2020-01-01"},
         )
+
+    def test_update_person_keeps_the_past_date_of_an_expired_person(self):
+        """
+        As on the CRUD route: a request that sends again the date of an
+        expired person works, or nobody can edit expired accounts.
+        """
+        self.person.update({"expiration_date": datetime.date(2020, 1, 1)})
+        person = persons_service.update_person(
+            self.person_id,
+            {"expiration_date": "2020-01-01", "first_name": "Expired"},
+        )
+        self.assertEqual(person["first_name"], "Expired")
+
+    def test_update_person_with_an_unknown_role(self):
+        self.assertRaises(
+            WrongParameterException,
+            persons_service.update_person,
+            self.person_id,
+            {"role": "emperor"},
+        )
+
+    def test_check_expiration_date(self):
+        self.assertIsNone(persons_service.check_expiration_date(None))
+        self.assertEqual(
+            persons_service.check_expiration_date("2100-01-02"),
+            datetime.date(2100, 1, 2),
+        )
+        self.assertEqual(
+            persons_service.check_expiration_date(
+                datetime.datetime(2100, 1, 2, 10)
+            ),
+            datetime.date(2100, 1, 2),
+        )
+        past = datetime.date(2020, 1, 1)
+        self.assertEqual(
+            persons_service.check_expiration_date("2020-01-01", past), past
+        )
+        for value in ["2020-01-01", "02/01/2100", 20200101]:
+            self.assertRaises(
+                WrongParameterException,
+                persons_service.check_expiration_date,
+                value,
+            )
 
     def test_update_person_with_an_unreadable_expiration_date(self):
         self.assertRaises(

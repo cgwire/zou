@@ -209,7 +209,7 @@ def create_notifications_for_task_and_reply(task, comment, reply):
                 recipient_id, comment, author_id, task["project_id"]
             ):
                 emails_service.send_reply_notification(
-                    recipient_id, author_id, comment, task, reply
+                    recipient_id, author_id, task, reply
                 )
             _emit_notification(notification, recipient_id, task["project_id"])
         except PersonNotFoundException:

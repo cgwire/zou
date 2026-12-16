@@ -1099,15 +1099,7 @@ def get_preview_files_for_task(task_id):
     return fields.serialize_models(previews)
 
 
-def create_preview_file_raw(
-    name,
-    revision,
-    task_id,
-    person_id,
-    source="webgui",
-    extension="mp4",
-    position=1,
-):
+def create_preview_file_raw(name, revision, task_id, person_id, position=1):
     """
     Insert a preview file row and return the active record. Do not emit
     an event and do not update the task: the callers do these steps.
@@ -1115,30 +1107,13 @@ def create_preview_file_raw(
     return PreviewFile.create(
         name=name,
         revision=revision,
-        source=source,
+        source="webgui",
         task_id=task_id,
         person_id=person_id,
-        extension=extension,
+        extension="mp4",
         position=position,
         status="processing",
     )
-
-
-def create_preview_file(
-    name,
-    revision,
-    task_id,
-    person_id,
-    source="webgui",
-    extension="mp4",
-    position=1,
-):
-    """
-    Same as create_preview_file_raw, but return the serialized dict.
-    """
-    return create_preview_file_raw(
-        name, revision, task_id, person_id, source, extension, position
-    ).serialize()
 
 
 def update_working_file(working_file_id, data):
@@ -1362,14 +1337,14 @@ def update_preview_background_file(preview_background_file_id, data):
     return preview_background_file.serialize()
 
 
-def remove_quietly(remove_from_store, prefix, file_id, force=False):
+def remove_quietly(remove_from_store, prefix, file_id):
     """
     Mark a stored file as deleted, and ignore a failure. The database row
     is already deleted. An object that stays in the store must not make
     the deletion fail.
     """
     try:
-        remove_from_store(prefix, file_id, force=force)
+        remove_from_store(prefix, file_id)
     except Exception:
         logger.warning(
             f"Stored file {prefix}-{file_id} could not be removed.", exc_info=1

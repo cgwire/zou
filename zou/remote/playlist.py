@@ -104,7 +104,10 @@ def main():
 
         output_movie_path = os.path.join(tmpdir, config["output_filename"])
         result = build_playlist_movie(
-            input_paths, output_movie_path, **enc_params._asdict()
+            input_paths,
+            output_movie_path,
+            width=enc_params.width,
+            height=enc_params.height,
         )
 
         if result["success"]:

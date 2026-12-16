@@ -49,55 +49,75 @@ def check_criterion_id_format(
             )
 
 
-def apply_criterions_to_db_query(model, db_query, criterions):
+def build_filters(model, criterions, allowed_columns=None):
     """
-    Apply the criterions of the HTTP request to the SQLAlchemy query object.
+    Turn the criterions of the HTTP request into filters on the model. Return
+    the many-to-many filters, the list filters, the name filters and the
+    equality filters (a dict of column name to cast value). If
+    allowed_columns is given, a model column out of it is refused. Names
+    that are not columns are ignored, because resources read their own
+    parameters.
     """
-
     many_join_filter = []
     in_filter = []
     name_filter = []
-    eq_filter = []
+    eq_filter = {}
 
-    column_names = inspect(model).all_orm_descriptors.keys()
+    model_column_names = inspect(model).all_orm_descriptors.keys()
+    if allowed_columns is None:
+        allowed_columns = model_column_names
     for key, value in criterions.items():
-        if key not in ["page", "relations"] and key in column_names:
-            field_key = getattr(model, key)
+        if key in ["page", "relations", "fields"]:
+            continue
 
-            is_many_to_many_field = hasattr(
-                field_key, "property"
-            ) and isinstance(
-                field_key.property, orm.properties.RelationshipProperty
-            )
-            value_is_list = (
-                hasattr(value, "__len__")
-                and len(value) > 0
-                and value[0] == "["
-            )
-
-            if key == "name":
-                name_filter.append(value)
-
-            elif is_many_to_many_field:
-                many_join_filter.append((key, value))
-
-            elif value_is_list:
-                try:
-                    value_array = json.loads(value)
-                except ValueError:
-                    raise WrongParameterException(
-                        f"Malformed list filter for field {key}."
-                    )
-                in_filter.append(
-                    field_key.in_(
-                        [cast_value(value, field_key) for value in value_array]
-                    )
+        if key not in allowed_columns:
+            # Refuse a column that is not in the filter set. Do not ignore
+            # it: the query then answers a wider question than the request.
+            # A client that reads the first row as the match (gazu's
+            # fetch_first) then gets a random record, not an error.
+            if key in model_column_names:
+                raise WrongParameterException(
+                    f"Filtering on {key} is not allowed."
                 )
-            else:
-                eq_filter.append(field_key == cast_value(value, field_key))
+            continue
 
-    for filter_clause in eq_filter:
-        db_query = db_query.filter(filter_clause)
+        field_key = getattr(model, key)
+        is_many_to_many_field = hasattr(field_key, "property") and isinstance(
+            field_key.property, orm.properties.RelationshipProperty
+        )
+        value_is_list = (
+            hasattr(value, "__len__") and len(value) > 0 and value[0] == "["
+        )
+
+        if key == "name":
+            name_filter.append(value)
+        elif is_many_to_many_field:
+            many_join_filter.append((key, value))
+        elif value_is_list:
+            try:
+                value_array = json.loads(value)
+            except ValueError:
+                raise WrongParameterException(
+                    f"Malformed list filter for field {key}."
+                )
+            in_filter.append(
+                field_key.in_(
+                    [cast_value(item, field_key) for item in value_array]
+                )
+            )
+        else:
+            eq_filter[key] = cast_value(value, field_key)
+
+    return many_join_filter, in_filter, name_filter, eq_filter
+
+
+def apply_filters(model, db_query, filters):
+    """
+    Apply the filters returned by build_filters to the SQLAlchemy query.
+    """
+    many_join_filter, in_filter, name_filter, eq_filter = filters
+    for key, value in eq_filter.items():
+        db_query = db_query.filter(getattr(model, key) == value)
 
     for value in name_filter:
         db_query = db_query.filter(model.name.ilike(value))
@@ -109,6 +129,13 @@ def apply_criterions_to_db_query(model, db_query, criterions):
         db_query = db_query.filter(getattr(model, key).any(id=value))
 
     return db_query
+
+
+def apply_criterions_to_db_query(model, db_query, criterions):
+    """
+    Apply the criterions of the HTTP request to the SQLAlchemy query object.
+    """
+    return apply_filters(model, db_query, build_filters(model, criterions))
 
 
 def apply_cursor(query, cursor_id=None, limit=None):

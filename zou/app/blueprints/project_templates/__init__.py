@@ -16,9 +16,9 @@ from zou.app.blueprints.project_templates.resources import (
     ProjectTemplateTaskStatusesResource,
     ProjectTemplateTaskStatusResource,
     ProjectTemplateTaskTypeResource,
-    ProjectTemplateTaskTypeTaskStatusesResource,
     ProjectTemplateTaskTypesReorderResource,
     ProjectTemplateTaskTypesResource,
+    ProjectTemplateTaskTypeTaskStatusesResource,
 )
 from zou.app.utils.api import configure_api_from_blueprint
 

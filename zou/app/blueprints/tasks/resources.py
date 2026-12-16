@@ -54,7 +54,7 @@ from zou.app.utils.openapi import load_specs, swag_from
 SPECS = load_specs(__file__, "openapi.yml")
 
 
-class AddPreviewResource(MethodView, ArgsMixin):
+class AddPreviewResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["AddPreviewResource_post"])
@@ -410,7 +410,7 @@ class CreateEditTasksResource(MethodView):
         return tasks, 201
 
 
-class ClearAssignationResource(MethodView, ArgsMixin):
+class ClearAssignationResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["ClearAssignationResource_put"])
@@ -438,7 +438,7 @@ class ClearAssignationResource(MethodView, ArgsMixin):
         return tasks
 
 
-class SetTasksPriorityResource(MethodView, ArgsMixin):
+class SetTasksPriorityResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["SetTasksPriorityResource_put"])
@@ -463,7 +463,7 @@ class SetTasksPriorityResource(MethodView, ArgsMixin):
         return tasks
 
 
-class TasksAssignResource(MethodView, ArgsMixin):
+class TasksAssignResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["TasksAssignResource_put"])
@@ -503,7 +503,7 @@ class TasksAssignResource(MethodView, ArgsMixin):
         return tasks
 
 
-class TaskAssignResource(MethodView, ArgsMixin):
+class TaskAssignResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["TaskAssignResource_put"])
@@ -576,7 +576,7 @@ class TaskForEntityResource(MethodView):
         )
 
 
-class SetTimeSpentResource(MethodView, ArgsMixin):
+class SetTimeSpentResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["SetTimeSpentResource_post"])
@@ -623,7 +623,7 @@ class SetTimeSpentResource(MethodView, ArgsMixin):
             raise WrongParameterException("Wrong date format.")
 
 
-class AddTimeSpentResource(MethodView, ArgsMixin):
+class AddTimeSpentResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["AddTimeSpentResource_post"])
@@ -985,7 +985,6 @@ class OpenTasksResource(MethodView, ArgsMixin):
                 ("start_date", None, False, str),
                 ("due_date", None, False, str),
                 ("priority", None, False, int),
-                ("group_by", None, False, str),
                 ("page", None, False, int),
                 ("limit", 100, False, int),
             ]
@@ -999,7 +998,7 @@ class OpenTasksResource(MethodView, ArgsMixin):
         )
 
 
-class OpenTasksStatsResource(MethodView, ArgsMixin):
+class OpenTasksStatsResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["OpenTasksStatsResource_get"])

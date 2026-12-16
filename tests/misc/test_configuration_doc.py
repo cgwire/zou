@@ -15,7 +15,7 @@ def variables_read_by_config():
     source = CONFIG.read_text()
     return set(
         re.findall(
-            r"(?:os\.getenv|envtobool|env_with_semicolon_to_list"
+            r"(?:os\.getenv|envtobool|env_to_list"
             r'|os\.environ\.get)\(\s*"([A-Z0-9_]+)"',
             source,
         )

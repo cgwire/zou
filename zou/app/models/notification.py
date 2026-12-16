@@ -83,15 +83,12 @@ class Notification(db.Model, BaseMixin, SerializerMixin):
         return obj_dict
 
     @classmethod
-    def create_from_import(cls, data):
+    def prepare_import_data(cls, data):
+        # The API sends the type column as notification_type, and the model
+        # name as type.
         notification_type = ""
         if "notification_type" in data:
             notification_type = data.get("notification_type", "")
             del data["notification_type"]
         data["type"] = notification_type
-        previous_data = cls.get(data["id"])
-        if previous_data is None:
-            return (cls.create(**data), False)
-        else:
-            previous_data.update(data)
-            return (previous_data, True)
+        return data

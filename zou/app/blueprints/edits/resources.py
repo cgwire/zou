@@ -71,7 +71,7 @@ class EditTaskTypesResource(MethodView):
         edit = edits_service.get_edit(edit_id)
         permissions_service.check_project_access(edit["project_id"])
         permissions_service.check_entity_access(edit["id"])
-        return tasks_service.get_task_types_for_edit(edit_id)
+        return tasks_service.get_task_types_for_entity(edit_id)
 
 
 class EditTasksResource(MethodView, ArgsMixin):

@@ -2,7 +2,6 @@ from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
 from zou.app.blueprints.search.schemas import SearchSchema
-from zou.app.mixin import ArgsMixin
 from zou.app.services import (
     index_service,
     permissions_service,
@@ -15,7 +14,7 @@ from zou.app.utils.openapi import load_specs, swag_from
 SPECS = load_specs(__file__, "openapi.yml")
 
 
-class SearchResource(MethodView, ArgsMixin):
+class SearchResource(MethodView):
     def scope_to_vendor(self, entity_type, entities):
         """
         Limit a search result to the data that a vendor can read. Keep the

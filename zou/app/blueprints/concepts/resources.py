@@ -84,7 +84,7 @@ class ConceptTaskTypesResource(MethodView):
         permissions_service.check_entity_access(concept["id"])
         if permissions.has_client_permissions():
             raise permissions.PermissionDenied
-        return tasks_service.get_task_types_for_concept(concept_id)
+        return tasks_service.get_task_types_for_entity(concept_id)
 
 
 class ConceptTasksResource(MethodView, ArgsMixin):

@@ -13,6 +13,7 @@ from zou.app.services import (
     cascade_deletion_service,
     entity_types_service,
 )
+from zou.app.utils import events
 
 
 class AssetListTestCase(AssetsTestCase):
@@ -337,6 +338,20 @@ class SharedAssetTestCase(AssetsTestCase):
         self.assertFalse(
             assets_service.get_asset(str(elsewhere.id))["is_shared"]
         )
+
+    def test_set_shared_assets_tells_the_clients(self):
+        character = self.a_character()
+        character_id = str(character.id)
+        received = []
+
+        class Handler:
+            def handle_event(self, data=None):
+                received.append(data["asset_id"])
+
+        events.unregister_all()
+        events.register("asset:update", Handler.__name__, Handler())
+        assets_service.set_shared_assets(asset_ids=[character_id])
+        self.assertEqual(received, [character_id])
 
     def test_unset_shared_assets_of_a_list(self):
         tree_id = str(self.asset.id)

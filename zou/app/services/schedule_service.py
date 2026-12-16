@@ -43,9 +43,6 @@ def clear_production_schedule_version_cache(production_schedule_version_id):
     cache.cache.delete_memoized(
         get_production_schedule_version, production_schedule_version_id
     )
-    cache.cache.delete_memoized(
-        get_production_schedule_version, production_schedule_version_id, True
-    )
 
 
 def get_schedule_items(project_id):
@@ -408,16 +405,14 @@ def get_production_schedule_version_raw(production_schedule_version_id):
 
 
 @cache.memoize_function(120)
-def get_production_schedule_version(
-    production_schedule_version_id, relations=False
-):
+def get_production_schedule_version(production_schedule_version_id):
     """
     Return the production schedule version that has the given ID as a
     dict.
     """
     return get_production_schedule_version_raw(
         production_schedule_version_id
-    ).serialize(relations=relations)
+    ).serialize()
 
 
 def get_production_schedule_version_task_links(

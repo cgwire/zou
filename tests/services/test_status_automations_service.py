@@ -7,10 +7,7 @@ from sqlalchemy import text
 
 from tests.base import ApiDBTestCase
 from zou.app import db
-from zou.app.exceptions import (
-    StatusAutomationNotFoundException,
-    WrongParameterException,
-)
+from zou.app.exceptions import WrongParameterException
 from zou.app.models.comment import Comment
 from zou.app.models.entity import Entity
 from zou.app.models.entity_type import EntityType
@@ -191,20 +188,6 @@ class StatusAutomationsServiceTestCase(ApiDBTestCase):
         )
         status_automations_service.guard_task_type_deletion(
             self.task_type_animation.serialize()
-        )
-
-    def test_get_status_automation_raw(self):
-        automation = status_automations_service.get_status_automations()[0]
-        self.assertEqual(
-            status_automations_service.get_status_automation_raw(
-                automation["id"]
-            ).id,
-            StatusAutomation.get(automation["id"]).id,
-        )
-        self.assertRaises(
-            StatusAutomationNotFoundException,
-            status_automations_service.get_status_automation_raw,
-            fields.gen_uuid(),
         )
 
     def test_status_automation_to_status(self):
@@ -1496,7 +1479,7 @@ class StatusAutomationRunnerTestCase(ApiDBTestCase):
             fx_id: [{"id": "fx-1", "task_status_id": ""}],
         }
         fx_task = {"id": "fx-1", "task_type_id": fx_id}
-        get_source = comments_service._get_revision_source_task_id
+        get_source = status_automations_service.get_revision_source_task_id
 
         self.assertEqual(
             get_source(
@@ -1689,7 +1672,7 @@ class StatusAutomationRunnerTestCase(ApiDBTestCase):
 
         self.spare_fixtures_from_rollbacks()
         with mock.patch.object(
-            comments_service,
+            status_automations_service,
             "_get_condition_tasks",
             side_effect=fail_in_the_database,
         ), self.assertLogs(current_app.logger, level="ERROR") as logs:

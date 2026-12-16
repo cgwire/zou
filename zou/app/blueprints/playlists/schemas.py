@@ -9,9 +9,9 @@ clear validation errors (400 with messages per field).
 from typing import List, Optional
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import Field
 
-from zou.app.utils.validation import BaseSchema
+from zou.app.utils.validation import BaseSchema, OptionalStr, OptionalUUID
 
 
 class AddEntityToPlaylistSchema(BaseSchema):
@@ -20,17 +20,10 @@ class AddEntityToPlaylistSchema(BaseSchema):
     """
 
     entity_id: UUID = Field(..., description="Entity unique identifier to add")
-    preview_file_id: Optional[UUID] = Field(
+    preview_file_id: OptionalUUID = Field(
         None,
         description="Optional preview file identifier associated to the entity",
     )
-
-    @field_validator("preview_file_id", mode="before")
-    @classmethod
-    def coerce_empty_to_none(cls, v):
-        if v == "":
-            return None
-        return v
 
 
 class PlaylistEntitySchema(BaseSchema):
@@ -41,18 +34,11 @@ class PlaylistEntitySchema(BaseSchema):
     """
 
     entity_id: UUID = Field(..., description="Entity unique identifier to add")
-    preview_file_id: Optional[UUID] = Field(
+    preview_file_id: OptionalUUID = Field(
         None,
         description="Optional preview file identifier for this entity. When "
         "omitted, the latest preview for the playlist task type is used.",
     )
-
-    @field_validator("preview_file_id", mode="before")
-    @classmethod
-    def coerce_empty_to_none(cls, v):
-        if v == "":
-            return None
-        return v
 
 
 class AddEntitiesToPlaylistSchema(BaseSchema):
@@ -89,21 +75,14 @@ class NotifyClientsPlaylistSchema(BaseSchema):
     Optional body to notify clients that a playlist is ready.
     """
 
-    studio_id: Optional[UUID] = Field(
+    studio_id: OptionalUUID = Field(
         None,
         description="Studio unique identifier to notify",
     )
-    department_id: Optional[UUID] = Field(
+    department_id: OptionalUUID = Field(
         None,
         description="Department unique identifier to notify",
     )
-
-    @field_validator("studio_id", "department_id", mode="before")
-    @classmethod
-    def coerce_empty_to_none(cls, v):
-        if v == "":
-            return None
-        return v
 
 
 class CreatePlaylistShareLinkSchema(BaseSchema):
@@ -111,7 +90,7 @@ class CreatePlaylistShareLinkSchema(BaseSchema):
     Body to create a playlist share link.
     """
 
-    expiration_date: Optional[str] = Field(
+    expiration_date: OptionalStr = Field(
         None,
         description="Optional ISO 8601 date after which the link expires",
     )
@@ -123,17 +102,10 @@ class CreatePlaylistShareLinkSchema(BaseSchema):
         False,
         description="Whether guests can download the playlist as a ZIP file",
     )
-    password: Optional[str] = Field(
+    password: OptionalStr = Field(
         None,
         description="Optional password required to access the link",
     )
-
-    @field_validator("expiration_date", "password", mode="before")
-    @classmethod
-    def coerce_empty_to_none(cls, v):
-        if v == "":
-            return None
-        return v
 
 
 class InviteShareLinkSchema(BaseSchema):
@@ -148,18 +120,11 @@ class InviteShareLinkSchema(BaseSchema):
     person_ids: Optional[List[UUID]] = Field(
         default_factory=list,
         description=(
-            "Existing Person identifiers — their email is looked up "
+            "Existing Person identifiers: their email is looked up "
             "server-side"
         ),
     )
-    message: Optional[str] = Field(
+    message: OptionalStr = Field(
         None,
         description="Optional custom message included in the email body",
     )
-
-    @field_validator("message", mode="before")
-    @classmethod
-    def coerce_empty_message(cls, v):
-        if v == "":
-            return None
-        return v

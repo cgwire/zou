@@ -65,12 +65,12 @@ _PLAYLIST_LIST_ATTRS = (
 )
 
 
-def _apply_playlist_pagination(query, page, sort_by, model=Playlist):
+def _apply_playlist_pagination(query, page, sort_by):
     """
     Apply the sort to the query, normalize the page, and apply the limit
     and the offset to the query.
     """
-    query = query_utils.apply_sort_by(model, query, sort_by)
+    query = query_utils.apply_sort_by(Playlist, query, sort_by)
     if page < 1:
         page = 1
     offset = (page - 1) * PLAYLISTS_PAGE_SIZE
@@ -393,21 +393,18 @@ def set_preview_files_for_entities(playlist_dict, with_annotations=True):
     # - the function builds each preview file dict with serialized values.
     # A second serialize_value() pass on the full (large) structure only
     # walks and copies it again, for no result.
-    return (playlist_dict, preview_file_map)
+    return playlist_dict, preview_file_map
 
 
-def get_entity_previews_by_task_type(entity_id, with_annotations=True):
+def get_entity_previews_by_task_type(entity_id):
     """
-    Return all the preview files of the given entity, as a dict. The keys
-    are task type IDs. The values are preview lists grouped by revision.
-
-    If with_annotations is False, the previews come without their
-    annotations, the heaviest part of them. The web client loads the
-    annotations of the preview it shows.
+    Return all the preview files of the given entity, with their
+    annotations, as a dict. The keys are task type IDs. The values are
+    preview lists grouped by revision.
     """
-    return get_entities_previews_by_task_type(
-        [entity_id], with_annotations=with_annotations
-    ).get(str(entity_id), {})
+    return get_entities_previews_by_task_type([entity_id]).get(
+        str(entity_id), {}
+    )
 
 
 def get_entities_previews_by_task_type(entity_ids, with_annotations=True):
@@ -830,19 +827,6 @@ def get_playlist_task_id_for_entity(entity_id):
         .first()
     )
     return str(task.id) if task is not None else None
-
-
-def generate_playlisted_entity_from_task(
-    task_id, task_type_links, with_annotations=False
-):
-    """
-    Make the data structure of a playlist shot for the given task. It does
-    not save anything. The entry comes without annotations, unless
-    with_annotations is True.
-    """
-    return generate_playlisted_entities_from_tasks(
-        [task_id], task_type_links, [task_id] if with_annotations else ()
-    )[0]
 
 
 def generate_playlisted_entities_from_tasks(

@@ -80,17 +80,6 @@ class EmailsServiceTestCase(ApiDBTestCase):
             f"https://localhost:8080/productions/{self.project.id}/shots/tasks/{self.shot_task.id}",
         )
 
-    def test_send_notification_uses_the_locale_it_is_given(self):
-        # An English speaker, written to in French because the caller asked:
-        # the argument comes before the person's own locale.
-        person = self.a_person("Jean", "en_US")
-
-        html_body = self.send_and_read_the_email(
-            str(person.id), locale="fr_FR"
-        )
-
-        self.assertIn("Cordialement", html_body)
-
     def test_send_notification_falls_back_on_the_person_locale(self):
         person = self.a_person("Juan", "fr_FR")
 
@@ -216,11 +205,25 @@ class EmailsServiceTestCase(ApiDBTestCase):
 
     def test_build_messages_carries_the_production_name(self):
         messages = emails_service._build_messages(
-            "email", "slack", "discord", self.project.serialize()
+            "email",
+            lambda link: f"See {link}.",
+            "https://kitsu/t",
+            "Task",
+            self.project.serialize(),
         )
 
         self.assertEqual(
             messages["mattermost_message"]["project_name"], self.project.name
+        )
+        self.assertEqual(
+            messages["slack_message"], "See <https://kitsu/t|Task>."
+        )
+        self.assertEqual(
+            messages["mattermost_message"]["message"],
+            messages["slack_message"],
+        )
+        self.assertEqual(
+            messages["discord_message"], "See [Task](https://kitsu/t)."
         )
 
 
@@ -431,7 +434,7 @@ class SenderTestCase(EmailsServiceTestCase):
                 )
             ),
             "reply": lambda: emails_service.send_reply_notification(
-                person_id, author_id, self.comment, self.task_dict, self.reply
+                person_id, author_id, self.task_dict, self.reply
             ),
             "comment": lambda: emails_service.send_comment_notification(
                 person_id, author_id, self.comment, self.task_dict

@@ -16,13 +16,14 @@ def envtobool(key, default=False):
         )
 
 
-def env_with_semicolon_to_list(key, default=None):
+def env_to_list(key, default=None, separator=";"):
     """
-    Convert an environment variable to a list.
-    A semicolon separates the items.
+    Convert an environment variable to a list. The separator splits the
+    items. Spaces around an item and empty items are removed.
     """
     env_value = os.getenv(key, None)
     if env_value is None:
         return default if default is not None else []
-    else:
-        return env_value.split(";")
+    return [
+        item.strip() for item in env_value.split(separator) if item.strip()
+    ]

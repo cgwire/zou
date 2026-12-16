@@ -1042,6 +1042,7 @@ class EmailOTPTestCase(ApiDBTestCase):
         self.assertEqual(response.status_code, 400)
         data = json.loads(response.data.decode("utf-8"))
         self.assertTrue(data["wrong_OTP"])
+        self.assertEqual(data["message"], "OTP by email verification failed.")
 
     def test_enable_email_otp_needs_an_existing_factor(self):
         """
@@ -1424,6 +1425,7 @@ class TOTPTestCase(ApiDBTestCase):
             "post", "auth/totp", headers, "000000", status=400
         )
         self.assertTrue(data["wrong_OTP"])
+        self.assertEqual(data["message"], "TOTP verification failed.")
 
     def test_enable_totp_already_enabled(self):
         """
@@ -1440,6 +1442,7 @@ class TOTPTestCase(ApiDBTestCase):
             status=400,
         )
         self.assertTrue(data["error"])
+        self.assertEqual(data["message"], "TOTP already enabled.")
 
     def test_enable_totp_needs_an_existing_factor(self):
         """

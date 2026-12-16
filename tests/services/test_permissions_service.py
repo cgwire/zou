@@ -1038,6 +1038,93 @@ class DepartmentAccessTestCase(PermissionsTestCase):
                         entity, {"data": data}
                     )
 
+    def test_metadata_access_of_the_roles_above_supervisor(self):
+        entity = entities_service.get_entity(str(self.asset.id))
+        self.join_team(self.a_user("manager"))
+        artist = self.join_team(self.a_user("artist"))
+        own_entity = {**entity, "created_by": artist["id"]}
+
+        with self.as_role("admin"):
+            self.assertTrue(
+                permissions_service.check_metadata_department_access(
+                    entity, {"name": "x"}
+                )
+            )
+        with self.as_role("manager"):
+            self.assertTrue(
+                permissions_service.check_metadata_department_access(
+                    entity, {"name": "x"}
+                )
+            )
+        with self.as_role("artist"):
+            # The creator of the entity writes any column.
+            self.assertTrue(
+                permissions_service.check_metadata_department_access(
+                    own_entity, {"name": "x"}
+                )
+            )
+            with self.denied():
+                permissions_service.check_metadata_department_access(
+                    entity, {"data": {}}
+                )
+
+    def test_a_supervisor_out_of_the_team_writes_no_metadata(self):
+        self.a_user("supervisor")
+        entity = entities_service.get_entity(str(self.asset.id))
+
+        with self.as_role("supervisor"):
+            with self.denied():
+                permissions_service.check_metadata_department_access(
+                    entity, {"data": {"contractor": "Studio A"}}
+                )
+
+    def test_a_supervisor_of_no_department_writes_any_metadata(self):
+        self.a_supervisor()
+        entity = entities_service.get_entity(str(self.asset.id))
+
+        with self.as_role("supervisor"):
+            for data in [{}, {"data": {"unknown": "x"}}, {"data": None}]:
+                self.assertTrue(
+                    permissions_service.check_metadata_department_access(
+                        entity, data
+                    )
+                )
+            with self.denied():
+                permissions_service.check_metadata_department_access(
+                    entity, {"name": "x"}
+                )
+
+    def test_a_supervisor_writes_only_the_metadata_of_their_departments(
+        self,
+    ):
+        self.a_supervisor(department=self.own_department)
+        for name, department in [
+            ("Contractor", self.own_department),
+            ("Budget", self.other_department),
+        ]:
+            metadata_descriptors_service.add_metadata_descriptor(
+                self.project_id,
+                "Asset",
+                name,
+                "string",
+                [],
+                False,
+                departments=[department],
+            )
+        entity = entities_service.get_entity(str(self.asset.id))
+
+        with self.as_role("supervisor"):
+            for data in [
+                {"data": {"contractor": "Studio A", "budget": "10"}},
+                {"data": {}},
+                {"data": None},
+                {"data": {"contractor": "Studio A"}, "name": "x"},
+            ]:
+                with self.denied():
+                    permissions_service.check_metadata_department_access(
+                        entity, data
+                    )
+
     def test_a_manager_of_the_team_writes_any_column(self):
         self.join_team(self.a_user("manager"))
 

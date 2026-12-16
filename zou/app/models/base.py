@@ -308,19 +308,19 @@ class BaseMixin(object):
             resolved[key] = values
         return resolved
 
-    def set_links(self, ids, LinkTable, field_left, field_right):
+    def set_links(self, ids, link_model, field_left, field_right):
         """
-        Link this instance to the given IDs through a link table, and add the
-        rows that are missing. Do not change or remove the links that exist.
-        Thus this method adds to the set, it does not replace it. Commit at the
-        end.
+        Link this instance to the given IDs through the link model
+        `link_model`, and add the rows that are missing. Do not change or
+        remove the links that exist. Thus this method adds to the set, it does
+        not replace it. Commit at the end.
         """
         for id in ids:
-            link = LinkTable.query.filter_by(
+            link = link_model.query.filter_by(
                 **{field_left: self.id, field_right: id}
             ).first()
             if link is None:
-                link = LinkTable(**{field_left: self.id, field_right: id})
+                link = link_model(**{field_left: self.id, field_right: id})
                 db.session.add(link)
         self.commit()
 
@@ -335,14 +335,23 @@ class BaseMixin(object):
         Zou API. Return ``(instance, is_update)``. ``is_update`` is True if the
         method updated a row that exists, and False if it created a row.
         """
-        if "type" in data:
-            del data["type"]
+        data = cls.prepare_import_data(data)
         previous_data = cls.get(data["id"])
         if previous_data is None:
             return cls.create(**data), False
         else:
             previous_data.update(data)
             return previous_data, True
+
+    @classmethod
+    def prepare_import_data(cls, data):
+        """
+        Return the data that create_from_import stores, from the data that
+        comes from the Zou API. Remove the model name that the API adds as
+        ``type``. Override this method to remove or change other fields.
+        """
+        data.pop("type", None)
+        return data
 
     @classmethod
     def create_from_import_list(cls, data_list):

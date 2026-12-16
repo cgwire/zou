@@ -40,7 +40,7 @@ def get_weighted_quotas(
     go WIP, the work occurred on that end date. The statistics also
     contain the shot count and the number of seconds.
 
-    If the `feedback` flag is True, use the feedback date (real_end_date).
+    If the `feedback` flag is True, use the feedback date (end_date).
     If the `feedback` flag is False, use the approval date (done_date).
     """
     fps = projects_service.get_project_fps(project_id)
@@ -49,7 +49,6 @@ def get_weighted_quotas(
     quotas = {}
     query = (
         Task.query.filter(Entity.entity_type_id == shot_type["id"])
-        .filter(Task.project_id == project_id)
         # If the duration is 0 or null after time was logged, there is
         # nothing to divide the shot by.
         .filter(Task.duration > 0)
@@ -63,9 +62,8 @@ def get_weighted_quotas(
             TimeSpent.person_id,
         )
     )
-
-    if task_type_id is not None:
-        query = query.filter(Task.task_type_id == task_type_id)
+    query = _filter_on_scope(query, project_id, task_type_id, studio_id)
+    query = _filter_on_end_date(query, feedback)
 
     person = None
     if person_id is not None:
@@ -81,16 +79,6 @@ def get_weighted_quotas(
                 )
             )
         )
-
-    if feedback:
-        query = query.filter(Task.end_date != None)
-    else:
-        query = query.filter(Task.done_date != None)
-
-    if studio_id is not None:
-        # One EXISTS on the assignees: a studio without members matches
-        # nothing.
-        query = query.filter(Task.assignees.any(Person.studio_id == studio_id))
     result = query.all()
 
     # The time spents of a task divide its frames together, for all the
@@ -129,8 +117,7 @@ def get_weighted_quotas(
                     )
 
     query = (
-        Task.query.filter(Task.project_id == project_id)
-        .filter(Entity.entity_type_id == shot_type["id"])
+        Task.query.filter(Entity.entity_type_id == shot_type["id"])
         .filter(TimeSpent.id == None)
         .join(Entity, Entity.id == Task.entity_id)
         .join(Project, Project.id == Task.project_id)
@@ -138,24 +125,13 @@ def get_weighted_quotas(
         .join(Task.assignees)
         .add_columns(Entity.nb_frames, Person.id)
     )
-
-    if task_type_id is not None:
-        query = query.filter(Task.task_type_id == task_type_id)
+    query = _filter_on_scope(query, project_id, task_type_id, studio_id)
+    query = _filter_on_end_date(query, feedback)
 
     if person is not None:
         # On the assignee the query joins: contains() joins the assignees
         # again and keeps a row for each of them.
         query = query.filter(Person.id == person.id)
-
-    if feedback:
-        query = query.filter(Task.end_date != None)
-    else:
-        query = query.filter(Task.done_date != None)
-
-    if studio_id is not None:
-        # One EXISTS on the assignees: a studio without members matches
-        # nothing.
-        query = query.filter(Task.assignees.any(Person.studio_id == studio_id))
     result = query.all()
 
     tasks_in_total = set()
@@ -233,32 +209,20 @@ def get_raw_quotas(
     shot_type = entity_types_service.get_shot_type()
     quotas = {}
     query = (
-        Task.query.filter(Task.project_id == project_id)
-        .filter(Entity.entity_type_id == shot_type["id"])
+        Task.query.filter(Entity.entity_type_id == shot_type["id"])
         .join(Entity, Entity.id == Task.entity_id)
         .join(Project, Project.id == Task.project_id)
         .join(Task.assignees)
         .add_columns(Entity.nb_frames, Person.id)
     )
-
-    if task_type_id is not None:
-        query = query.filter(Task.task_type_id == task_type_id)
+    query = _filter_on_scope(query, project_id, task_type_id, studio_id)
+    query = _filter_on_end_date(query, feedback)
 
     if person_id is not None:
         person = persons_service.get_person_raw(person_id)
         # On the assignee the query joins: contains() joins the assignees
         # again and keeps a row for each of them.
         query = query.filter(Person.id == person.id)
-
-    if feedback:
-        query = query.filter(Task.end_date != None)
-    else:
-        query = query.filter(Task.done_date != None)
-
-    if studio_id is not None:
-        # One EXISTS on the assignees: a studio without members matches
-        # nothing.
-        query = query.filter(Task.assignees.any(Person.studio_id == studio_id))
 
     result = query.all()
 
@@ -527,26 +491,16 @@ def get_month_quota_shots(
     given person and month.
     """
     start, end = date_helpers.get_month_interval(year, month)
-    if weighted:
-        return get_weighted_quota_shots_between(
-            person_id,
-            start,
-            end,
-            project_id=project_id,
-            task_type_id=task_type_id,
-            feedback=feedback,
-            timezone=timezone,
-        )
-    else:
-        return get_raw_quota_shots_between(
-            person_id,
-            start,
-            end,
-            project_id=project_id,
-            task_type_id=task_type_id,
-            feedback=feedback,
-            timezone=timezone,
-        )
+    return get_quota_shots_between(
+        person_id,
+        start,
+        end,
+        weighted,
+        project_id=project_id,
+        task_type_id=task_type_id,
+        feedback=feedback,
+        timezone=timezone,
+    )
 
 
 def get_week_quota_shots(
@@ -564,26 +518,16 @@ def get_week_quota_shots(
     given person and week.
     """
     start, end = date_helpers.get_week_interval(year, week)
-    if weighted:
-        return get_weighted_quota_shots_between(
-            person_id,
-            start,
-            end,
-            project_id=project_id,
-            task_type_id=task_type_id,
-            feedback=feedback,
-            timezone=timezone,
-        )
-    else:
-        return get_raw_quota_shots_between(
-            person_id,
-            start,
-            end,
-            project_id=project_id,
-            task_type_id=task_type_id,
-            feedback=feedback,
-            timezone=timezone,
-        )
+    return get_quota_shots_between(
+        person_id,
+        start,
+        end,
+        weighted,
+        project_id=project_id,
+        task_type_id=task_type_id,
+        feedback=feedback,
+        timezone=timezone,
+    )
 
 
 def get_day_quota_shots(
@@ -602,26 +546,46 @@ def get_day_quota_shots(
     given person and day.
     """
     start, end = date_helpers.get_day_interval(year, month, day)
-    if weighted:
-        return get_weighted_quota_shots_between(
-            person_id,
-            start,
-            end,
-            project_id=project_id,
-            task_type_id=task_type_id,
-            feedback=feedback,
-            timezone=timezone,
-        )
-    else:
-        return get_raw_quota_shots_between(
-            person_id,
-            start,
-            end,
-            project_id=project_id,
-            task_type_id=task_type_id,
-            feedback=feedback,
-            timezone=timezone,
-        )
+    return get_quota_shots_between(
+        person_id,
+        start,
+        end,
+        weighted,
+        project_id=project_id,
+        task_type_id=task_type_id,
+        feedback=feedback,
+        timezone=timezone,
+    )
+
+
+def get_quota_shots_between(
+    person_id,
+    start,
+    end,
+    weighted=True,
+    project_id=None,
+    task_type_id=None,
+    feedback=True,
+    timezone=None,
+):
+    """
+    Return the shots that are included in the quota computation for the
+    given person and period, weighted or raw.
+    """
+    get_shots = (
+        get_weighted_quota_shots_between
+        if weighted
+        else get_raw_quota_shots_between
+    )
+    return get_shots(
+        person_id,
+        start,
+        end,
+        project_id=project_id,
+        task_type_id=task_type_id,
+        feedback=feedback,
+        timezone=timezone,
+    )
 
 
 def get_weighted_quota_shots_between(
@@ -679,12 +643,7 @@ def get_weighted_quota_shots_between(
     )
 
     query = _filter_on_scope(query, project_id, task_type_id)
-
-    if feedback:
-        query = query.filter(Task.end_date != None)
-    else:
-        query = query.filter(Task.done_date != None)
-
+    query = _filter_on_end_date(query, feedback)
     query_shots = query.all()
     for entity, task_duration, duration, _ in query_shots:
         shot = _get_listed_shot(shots, entity)
@@ -825,16 +784,32 @@ def get_raw_quota_shots_between(
     return sorted(shots.values(), key=itemgetter("full_name"))
 
 
-def _filter_on_scope(query, project_id=None, task_type_id=None):
+def _filter_on_scope(
+    query, project_id=None, task_type_id=None, studio_id=None
+):
     """
-    Filter a query of quota shots on a production and a task type, only
+    Filter a quota query on a production, a task type and a studio, only
     if they are given. The view of a person includes all of them.
     """
     if project_id is not None:
         query = query.filter(Task.project_id == project_id)
     if task_type_id is not None:
         query = query.filter(Task.task_type_id == task_type_id)
+    if studio_id is not None:
+        # One EXISTS on the assignees: a studio without members matches
+        # nothing.
+        query = query.filter(Task.assignees.any(Person.studio_id == studio_id))
     return query
+
+
+def _filter_on_end_date(query, feedback=True):
+    """
+    Keep the tasks that have a feedback date, or an approval date if
+    `feedback` is False.
+    """
+    if feedback:
+        return query.filter(Task.end_date != None)
+    return query.filter(Task.done_date != None)
 
 
 def _get_timezoned_interval(start, end, timezone=None):

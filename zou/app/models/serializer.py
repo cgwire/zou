@@ -34,9 +34,6 @@ class SerializerMixin(object):
             cls._serializable_attrs_cache = cached
         return cached
 
-    def is_join(self, attr):
-        return self._is_join_attr(attr)
-
     def serialize(
         self,
         obj_type=None,

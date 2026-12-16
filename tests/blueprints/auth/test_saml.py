@@ -421,3 +421,16 @@ class SamlRoutesTestCase(ApiDBTestCase):
             self._post_sso("needs2fa@example.com", JANE)
         additional_claims = create_tokens.call_args.args[1]
         self.assertTrue(additional_claims.get("requires_2fa_setup"))
+
+    def test_skip_2fa_bypasses_the_setup_gate(self):
+        config.ENFORCE_2FA = True
+        config.SAML_SKIP_2FA = True
+        with mock.patch.object(
+            auth_service,
+            "create_auth_tokens",
+            wraps=auth_service.create_auth_tokens,
+        ) as create_tokens:
+            self._post_sso("skip2fa@example.com", JANE)
+        additional_claims = create_tokens.call_args.args[1]
+        self.assertNotIn("requires_2fa_setup", additional_claims)
+        self.assertTrue(additional_claims.get("skip_2fa_setup"))

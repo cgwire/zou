@@ -582,12 +582,11 @@ def set_shared_assets(
     project_id=None,
     asset_type_id=None,
     asset_ids=None,
-    with_events=False,
 ):
     """
     Set is_shared on the assets that match the given project, asset type
-    and asset IDs, and drop their cache. If with_events is set, emit an
-    asset:update event for each asset.
+    and asset IDs, drop their cache and emit an asset:update event for
+    each asset.
     """
 
     query = Entity.query.filter(entity_types_service.build_asset_type_filter())
@@ -611,12 +610,11 @@ def set_shared_assets(
     for asset in assets:
         asset_id = str(asset.id)
         clear_asset_cache(asset_id)
-        if with_events:
-            events.emit(
-                "asset:update",
-                {"asset_id": asset_id},
-                project_id=project_id,
-            )
+        events.emit(
+            "asset:update",
+            {"asset_id": asset_id, "data": {"is_shared": is_shared}},
+            project_id=str(asset.project_id),
+        )
 
     return Entity.serialize_list(assets, obj_type="Asset")
 

@@ -101,7 +101,7 @@ def get_preview_file_dimensions(project, entity=None):
         width = None
         height = 1080
 
-    return (width, height)
+    return width, height
 
 
 def get_preview_file_fps(project, entity=None):
@@ -169,7 +169,7 @@ def update_preview_file(preview_file_id, data, silent=False):
         except OperationalError:
             time.sleep(5)
             preview_file = files_service.get_preview_file_raw(preview_file_id)
-    return update_preview_file_raw(preview_file, data, silent=silent)
+    return update_loaded_preview_file(preview_file, data, silent=silent)
 
 
 TRIM_KEYS = ("handle_in", "handle_out")
@@ -201,11 +201,11 @@ def update_preview_file_trim(preview_file_id, trim):
             for key, value in {**data, **trim}.items()
             if key not in trim or value is not None
         }
-        update_preview_file_raw(preview_file, {"data": data})
+        update_loaded_preview_file(preview_file, {"data": data})
     return {"id": str(preview_file.id), **get_preview_file_trim(data)}
 
 
-def update_preview_file_raw(preview_file, data, silent=False):
+def update_loaded_preview_file(preview_file, data, silent=False):
     """
     Do the same as update_preview_file, on an active record that is already
     loaded.
@@ -415,7 +415,7 @@ def dispatch_movie_processing(
                 normalize,
                 add_source_to_file_store,
             ),
-            job_timeout=int(config.JOB_QUEUE_TIMEOUT),
+            job_timeout=config.JOB_QUEUE_TIMEOUT,
             on_failure=mark_broken_on_job_failure,
         )
     else:
@@ -510,7 +510,7 @@ def dispatch_picture_processing(
         queue_store.job_queue.enqueue(
             prepare_and_store_picture,
             args=(preview_file_id, original_picture_path),
-            job_timeout=int(config.JOB_QUEUE_TIMEOUT),
+            job_timeout=config.JOB_QUEUE_TIMEOUT,
             on_failure=mark_broken_on_job_failure,
         )
         return True
@@ -666,7 +666,7 @@ def _process_movie(
         preview_file_id, stored_movie_prefixes, remote_handles_thumbnails
     )
     preview_file_raw = files_service.get_preview_file_raw(preview_file_id)
-    preview_file = update_preview_file_raw(
+    preview_file = update_loaded_preview_file(
         preview_file_raw,
         {
             "status": "ready",
@@ -694,7 +694,7 @@ def _record_original_metadata(preview_file_id, uploaded_movie_path):
             uploaded_movie_path
         )
         preview_file_raw = files_service.get_preview_file_raw(preview_file_id)
-        update_preview_file_raw(
+        update_loaded_preview_file(
             preview_file_raw,
             {
                 "data": {
@@ -1348,7 +1348,7 @@ def dispatch_frame_extraction(preview_file, frame_number, no_job=False):
         queue_store.job_queue.enqueue(
             replace_extracted_frame_for_preview_file,
             args=(preview_file, frame_number),
-            job_timeout=int(config.JOB_QUEUE_TIMEOUT),
+            job_timeout=config.JOB_QUEUE_TIMEOUT,
         )
         return True
     replace_extracted_frame_for_preview_file(preview_file, frame_number)
@@ -1620,3 +1620,142 @@ def get_preview_file_name(preview_file_id):
     if (preview_file.get("position", 0) or 0) > 1:
         name = f"{name}-{preview_file['position']}"
     return f"{name}.{preview_file['extension']}"
+
+
+def copy_preview_file_in_another_one(
+    original_preview_file_id, preview_file_to_update_id
+):
+    """
+    Copy the data and the files of one preview file to another preview file. If
+    the target preview belongs to a comment, emit comment:update and
+    preview-file:add-file. Return the updated preview file as a dict.
+    """
+    original_preview_file = files_service.get_preview_file(
+        original_preview_file_id
+    )
+    is_movie = original_preview_file["extension"] == "mp4"
+    is_picture = original_preview_file["extension"] == "png"
+
+    stored_movie_prefixes = []
+    copied_files = {}
+    if is_movie:
+        # Copy the source too. If the normalization is skipped, the source is
+        # the only stored movie, and the preview routes serve it.
+        for prefix in files_service.MOVIE_PREFIXES:
+            copied = copy_preview_file_on_storage(
+                "movies",
+                file_store.get_local_movie_path,
+                file_store.exists_movie,
+                file_store.copy_movie,
+                prefix,
+                original_preview_file_id,
+                preview_file_to_update_id,
+            )
+            if copied:
+                stored_movie_prefixes.append(prefix)
+                copied_files[("movies", prefix)] = (
+                    preview_file_states_service.OK
+                )
+
+    if is_movie or is_picture:
+        prefixes = [
+            "previews",
+            "original",
+            "thumbnails",
+            "thumbnails-square",
+        ]
+        if is_movie:
+            prefixes.append("tiles")
+
+        for prefix in prefixes:
+            copied = copy_preview_file_on_storage(
+                "pictures",
+                file_store.get_local_picture_path,
+                file_store.exists_picture,
+                file_store.copy_picture,
+                prefix,
+                original_preview_file_id,
+                preview_file_to_update_id,
+            )
+            if copied:
+                copied_files[("pictures", prefix)] = (
+                    preview_file_states_service.OK
+                )
+    else:
+        copied = copy_preview_file_on_storage(
+            "files",
+            file_store.get_local_file_path,
+            file_store.exists_file,
+            file_store.copy_file,
+            "previews",
+            original_preview_file_id,
+            preview_file_to_update_id,
+        )
+        if copied:
+            copied_files[("files", "previews")] = (
+                preview_file_states_service.OK
+            )
+
+    preview_file_states_service.record_file_states(
+        preview_file_to_update_id, copied_files
+    )
+
+    data = {
+        "extension": original_preview_file["extension"],
+        "original_name": original_preview_file["original_name"],
+        "status": original_preview_file["status"],
+        "file_size": original_preview_file["file_size"],
+        "width": original_preview_file["width"],
+        "height": original_preview_file["height"],
+        "duration": original_preview_file["duration"],
+    }
+    if is_movie:
+        # The copy knows which movie versions it found. Record them, so that
+        # the movie routes do not examine the storage again.
+        target_preview_file = files_service.get_preview_file_raw(
+            preview_file_to_update_id
+        )
+        data["data"] = {
+            **files_service.get_preview_file_data(target_preview_file),
+            files_service.MOVIE_PREFIXES_KEY: stored_movie_prefixes,
+        }
+    preview_file_to_update = update_preview_file(
+        preview_file_to_update_id, data
+    )
+    tasks_service.update_preview_file_info(preview_file_to_update)
+    announce_preview_file_added(preview_file_to_update)
+    return preview_file_to_update
+
+
+def announce_preview_file_added(preview_file):
+    """
+    If the given preview file (a dict) belongs to a comment, clear the news
+    cache of that comment and emit comment:update and preview-file:add-file.
+    """
+    comment = tasks_service.get_comment_by_preview_file_id(preview_file["id"])
+    if comment is None:
+        return
+    task = tasks_service.get_task(preview_file["task_id"])
+    news_service.clear_comment_news_cache(comment["id"], task["project_id"])
+    events.emit(
+        "comment:update",
+        {
+            "comment_id": comment["id"],
+            "task_id": comment["object_id"],
+            "person_id": comment["person_id"],
+            "for_client": comment["for_client"],
+        },
+        project_id=task["project_id"],
+    )
+    events.emit(
+        "preview-file:add-file",
+        {
+            "comment_id": comment["id"],
+            "task_id": preview_file["task_id"],
+            "preview_file_id": preview_file["id"],
+            "revision": preview_file["revision"],
+            "extension": preview_file["extension"],
+            "status": preview_file["status"],
+        },
+        project_id=task["project_id"],
+    )

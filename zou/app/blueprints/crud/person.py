@@ -5,11 +5,8 @@ from flask_jwt_extended import jwt_required
 from sqlalchemy.inspection import inspect
 
 from zou.app.models.person import (
-    CONTRACT_TYPES,
     DISPLAY_DATE_FORMATS,
-    ROLE_TYPES,
     SENSITIVE_FIELDS,
-    TWO_FACTOR_AUTHENTICATION_TYPES,
     TWO_FACTOR_FIELDS,
     Person,
     normalize_country,
@@ -77,7 +74,7 @@ from zou.app.services import (
     persons_service,
     user_service,
 )
-from zou.app.utils import auth, date_helpers, permissions, validation
+from zou.app.utils import auth, permissions, validation
 from zou.app.utils.fields import serialize_value
 
 # Only preview_accounts_service sets these fields. Through CRUD, they would
@@ -291,41 +288,13 @@ class PersonsResource(BaseModelsResource):
         return True
 
     def check_creation_integrity(self, data):
-        if "role" in data and data["role"] not in [
-            role for role, _ in ROLE_TYPES
-        ]:
-            raise WrongParameterException("Invalid role")
-        if "contract_type" in data and data["contract_type"] not in [
-            contract_type for contract_type, _ in CONTRACT_TYPES
-        ]:
-            raise WrongParameterException("Invalid contract_type")
+        persons_service.check_person_enums(data)
         check_country(data)
         check_locale(data)
         check_display_date_format(data)
         check_first_day_of_week(data)
-        if "two_factor_authentication" in data and data[
-            "two_factor_authentication"
-        ] not in [
-            two_factor_authentication
-            for two_factor_authentication, _ in TWO_FACTOR_AUTHENTICATION_TYPES
-        ]:
-            raise WrongParameterException("Invalid two_factor_authentication")
 
-        if "expiration_date" in data and data["expiration_date"] is not None:
-            try:
-                if (
-                    date_helpers.get_date_from_string(
-                        data["expiration_date"]
-                    ).date()
-                    < datetime.date.today()
-                ):
-                    raise WrongParameterException(
-                        "Expiration date can't be in the past."
-                    )
-            except WrongParameterException:
-                raise
-            except Exception:
-                raise WrongParameterException("Expiration date is not valid.")
+        persons_service.check_expiration_date(data.get("expiration_date"))
 
         if "email" in data:
             data["email"] = check_email(data["email"])
@@ -418,47 +387,17 @@ class PersonResource(BaseModelResource, ArgsMixin):
             data.pop("last_presence", None)
             data.pop("studio_id", None)
 
-        if "role" in data and data["role"] not in [
-            role for role, _ in ROLE_TYPES
-        ]:
-            raise WrongParameterException("Invalid role")
-        if "contract_type" in data and data["contract_type"] not in [
-            contract_type for contract_type, _ in CONTRACT_TYPES
-        ]:
-            raise WrongParameterException("Invalid contract_type")
+        persons_service.check_person_enums(data)
         check_country(data)
         check_locale(data)
         check_display_date_format(data)
         check_first_day_of_week(data)
-        if "two_factor_authentication" in data and data[
-            "two_factor_authentication"
-        ] not in [
-            two_factor_authentication
-            for two_factor_authentication, _ in TWO_FACTOR_AUTHENTICATION_TYPES
-        ]:
-            raise WrongParameterException("Invalid two_factor_authentication")
 
-        if "expiration_date" in data and data["expiration_date"] is not None:
-            try:
-                new_expiration_date = datetime.datetime.strptime(
-                    data["expiration_date"], "%Y-%m-%d"
-                ).date()
-            except Exception:
-                raise WrongParameterException("Expiration date is not valid.")
-
-            # Reject a past date only if the date changes. A request that sends
-            # again the date of an expired person (for example, to disable a
-            # bot) must work. If not, nobody can edit expired accounts.
-            current_expiration_date = persons_service.get_person_raw(
-                instance_id
-            ).expiration_date
-            if (
-                new_expiration_date != current_expiration_date
-                and new_expiration_date < datetime.date.today()
-            ):
-                raise WrongParameterException(
-                    "Expiration date can't be in the past."
-                )
+        if data.get("expiration_date") is not None:
+            persons_service.check_expiration_date(
+                data["expiration_date"],
+                persons_service.get_person_raw(instance_id).expiration_date,
+            )
 
         if "email" in data:
             data["email"] = check_email(data["email"])

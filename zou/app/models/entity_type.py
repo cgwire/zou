@@ -67,4 +67,4 @@ class EntityType(db.Model, BaseMixin, SerializerMixin):
                 if task_type is not None:
                     entity_type.task_types.append(task_type)
             entity_type.save()
-        return (entity_type, is_update)
+        return entity_type, is_update

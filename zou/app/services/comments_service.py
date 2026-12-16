@@ -14,8 +14,6 @@ from zou.app.exceptions import (
     PreviewFileNotFoundException,
     PreviewRevisionLockTimeoutException,
     ReplyNotFoundException,
-    TaskStatusNotFoundException,
-    TaskTypeNotFoundException,
     TooManyPreviewFilesException,
     WrongParameterException,
 )
@@ -46,14 +44,13 @@ from zou.app.services import (
     news_service,
     notifications_service,
     persons_service,
-    preview_file_states_service,
     preview_files_service,
     projects_service,
     status_automations_service,
     task_types_service,
     tasks_service,
 )
-from zou.app.stores import file_store, redis_lock
+from zou.app.stores import redis_lock
 from zou.app.utils import (
     cache,
     date_helpers,
@@ -61,11 +58,6 @@ from zou.app.utils import (
     fields,
     query as query_utils,
 )
-
-# A chain of status automations stops after this number of nested automation
-# comments. This stops a cycle that the fired set does not find, or a chain
-# that does not end.
-MAX_AUTOMATION_DEPTH = 10
 
 # Raster image types that are safe to show inline. With the global
 # X-Content-Type-Options: nosniff header, the browser uses the declared type.
@@ -378,23 +370,8 @@ def _run_status_automations(
     if str(task["task_status_id"]) == previous_task_status_id:
         return
     try:
-        candidates = []
-        for automation in projects_service.get_project_status_automations(
-            task["project_id"]
-        ):
-            trigger = None
-            if not automation["archived"]:
-                trigger = status_automations_service.get_trigger(automation)
-            if trigger is not None and any(
-                condition["task_type_id"] == task["task_type_id"]
-                for condition in trigger["conditions"]
-            ):
-                candidates.append((automation, trigger))
-        if len(candidates) == 0:
-            return
-
-        fired = _get_fired_status_automations(
-            candidates, task, previous_task_status_id, depth
+        fired = status_automations_service.get_fired_status_automations(
+            task, previous_task_status_id, depth
         )
     except Exception:
         db.session.rollback()
@@ -429,76 +406,6 @@ def _run_status_automations(
             )
 
 
-def _is_automation_for_entity_type(automation, entity_type):
-    wanted = (automation.get("entity_type") or "").lower()
-    if wanted == "asset":
-        return entity_types_service.is_asset_type(entity_type)
-    return entity_type["name"].lower() == wanted
-
-
-def _get_fired_status_automations(
-    candidates, task, previous_task_status_id, depth
-):
-    """
-    Return the candidate automations that the status change of the given task
-    fires. Each automation comes with its conditions, as the runner reads them,
-    and with the tasks of its decision. These tasks are read one time, as the
-    change leaves them. "before" puts back the previous status of the task.
-    """
-    entity = entities_service.get_entity(task["entity_id"])
-    entity_type = entity_types_service.get_entity_type(
-        entity["entity_type_id"]
-    )
-    candidates = [
-        (automation, trigger)
-        for automation, trigger in candidates
-        if _is_automation_for_entity_type(automation, entity_type)
-    ]
-    if len(candidates) == 0:
-        return []
-    priority_maps = {}
-    triggered = []
-    for automation, trigger in candidates:
-        conditions = _get_effective_conditions(
-            automation,
-            trigger,
-            _get_priority_map(task["project_id"], automation, priority_maps),
-        )
-        if any(
-            condition["is_trigger"]
-            and condition["task_type_id"] == task["task_type_id"]
-            for condition in conditions
-        ):
-            triggered.append((automation, trigger, conditions))
-    if len(triggered) == 0:
-        return []
-
-    tasks_by_type = _get_condition_tasks(
-        task["entity_id"],
-        [
-            condition
-            for _, _, conditions in triggered
-            for condition in conditions
-        ],
-    )
-    previous_statuses = {task["id"]: previous_task_status_id}
-    fired = [
-        (automation, trigger, conditions, tasks_by_type)
-        for automation, trigger, conditions in triggered
-        if _is_trigger_met(trigger["operator"], conditions, tasks_by_type, {})
-        and not _is_trigger_met(
-            trigger["operator"], conditions, tasks_by_type, previous_statuses
-        )
-    ]
-    if len(fired) > 0 and depth >= MAX_AUTOMATION_DEPTH:
-        current_app.logger.warning(
-            f"Status automations stopped on task {task['id']}: "
-            f"{MAX_AUTOMATION_DEPTH} chained automation comments reached."
-        )
-        return []
-    return fired
-
-
 def _apply_status_automation(
     automation,
     trigger,
@@ -525,7 +432,9 @@ def _apply_status_automation(
             depth,
         )
     elif automation["out_field_type"] == "ready_for":
-        if _record_fire(automation, task, fired_automations):
+        if status_automations_service.record_fire(
+            automation, task, fired_automations
+        ):
             try:
                 asset = assets_service.update_asset(
                     task["entity_id"],
@@ -534,139 +443,6 @@ def _apply_status_automation(
                 breakdown_service.refresh_casting_stats(asset)
             except AssetNotFoundException:
                 pass
-
-
-def _record_fire(automation, task, fired_automations):
-    """
-    Record that the given automation applies its change on the entity of the
-    task. If it already did for this user action, return False: this is a
-    cycle, and it stops there.
-    """
-    fired_key = (automation["id"], task["entity_id"])
-    if fired_key in fired_automations:
-        current_app.logger.warning(
-            f"Status automation {automation['id']} already fired on entity "
-            f"{task['entity_id']} for this action: cycle stopped."
-        )
-        return False
-    fired_automations.add(fired_key)
-    return True
-
-
-def _get_effective_conditions(automation, trigger, priorities):
-    """
-    Return the conditions of a trigger as the runner reads them.
-
-    With a status output, a condition can be on a task type that comes after
-    the output in the production: a strictly higher priority, where a missing
-    priority counts as 0. This condition never fires the automation, to prevent
-    change cycles. Under "and", the condition must still be met. Under "or", it
-    is removed: when it is met, it keeps the trigger met and blocks all other
-    changes. If a task type does not exist anymore, its condition is false. If
-    a status does not exist anymore, it is removed from its condition.
-    """
-    is_status_output = automation["out_field_type"] != "ready_for"
-    out_priority = priorities.get(automation["out_task_type_id"], 0) or 0
-    conditions = []
-    for condition in trigger["conditions"]:
-        task_type_id = condition["task_type_id"]
-        is_guard_only = (
-            is_status_output
-            and (priorities.get(task_type_id, 0) or 0) > out_priority
-        )
-        if not is_guard_only or trigger["operator"] == "and":
-            conditions.append(
-                {
-                    "task_type_id": task_type_id,
-                    "task_status_ids": {
-                        task_status_id
-                        for task_status_id in condition["task_status_ids"]
-                        if _is_task_status(task_status_id)
-                    },
-                    "is_known": _is_task_type(task_type_id),
-                    "is_trigger": not is_guard_only,
-                }
-            )
-    return conditions
-
-
-def _get_priority_map(project_id, automation, priority_maps):
-    """
-    Return the task type priorities that the given automation reads, as the
-    single-condition runner did: the priorities of the task types for its
-    entity type. An old row that names an asset type ("props") finds no
-    priority. Thus it fires whatever the priorities are. ``priority_maps``
-    keeps the maps that were already read.
-    """
-    for_entity = automation["entity_type"].capitalize()
-    if for_entity not in priority_maps:
-        priority_maps[for_entity] = (
-            projects_service.get_task_type_priority_map(project_id, for_entity)
-        )
-    return priority_maps[for_entity]
-
-
-def _is_task_type(task_type_id):
-    try:
-        task_types_service.get_task_type(task_type_id)
-        return True
-    except TaskTypeNotFoundException:
-        return False
-
-
-def _is_task_status(task_status_id):
-    try:
-        task_types_service.get_task_status(task_status_id)
-        return True
-    except TaskStatusNotFoundException:
-        return False
-
-
-def _get_condition_tasks(entity_id, conditions):
-    """
-    Return the tasks of the given entity for the task types of the conditions,
-    grouped by task type and sorted by name.
-    """
-    task_type_ids = {
-        condition["task_type_id"]
-        for condition in conditions
-        if condition["is_known"]
-    }
-    tasks_by_type = {}
-    for task in (
-        Task.query.filter(Task.entity_id == entity_id)
-        .filter(Task.task_type_id.in_(task_type_ids))
-        .order_by(Task.name)
-    ):
-        tasks_by_type.setdefault(str(task.task_type_id), []).append(
-            {"id": str(task.id), "task_status_id": str(task.task_status_id)}
-        )
-    return tasks_by_type
-
-
-def _is_trigger_met(operator, conditions, tasks_by_type, status_overrides):
-    """
-    Return True if a trigger is met. A condition is met when all tasks of its
-    task type have one of its statuses. If the entity has no task of the task
-    type of a condition, ignore that condition. If no condition is left, the
-    trigger is not met.
-    """
-    values = []
-    for condition in conditions:
-        tasks = tasks_by_type.get(condition["task_type_id"], [])
-        if not condition["is_known"]:
-            values.append(False)
-        elif len(tasks) > 0:
-            values.append(
-                all(
-                    status_overrides.get(task["id"], task["task_status_id"])
-                    in condition["task_status_ids"]
-                    for task in tasks
-                )
-            )
-    if len(values) == 0:
-        return False
-    return all(values) if operator == "and" else any(values)
 
 
 def _apply_status_change(
@@ -693,15 +469,21 @@ def _apply_status_change(
     if len(tasks_to_update) == 0:
         return
     task_to_update = tasks_to_update[0]
-    if not _is_target_status_allowed(automation, task_to_update):
+    if not status_automations_service.is_target_status_allowed(
+        automation, task_to_update
+    ):
         return
-    if not _record_fire(automation, task, fired_automations):
+    if not status_automations_service.record_fire(
+        automation, task, fired_automations
+    ):
         return
     new_comment = create_comment(
         person_id,
         task_to_update["id"],
         automation["out_task_status_id"],
-        _get_automation_comment_text(trigger, conditions, task, tasks_by_type),
+        status_automations_service.get_automation_comment_text(
+            trigger, conditions, task, tasks_by_type
+        ),
         [],
         {},
         None,
@@ -710,84 +492,12 @@ def _apply_status_change(
     )
     if automation["import_last_revision"]:
         _import_last_revision(
-            _get_revision_source_task_id(
+            status_automations_service.get_revision_source_task_id(
                 trigger, conditions, task, tasks_by_type
             ),
             new_comment,
             task_to_update["id"],
         )
-
-
-def _is_target_status_allowed(automation, task):
-    """
-    Return True if the target guard of an automation lets its change apply. If
-    the guard lists statuses, the change applies only to a target task in one
-    of them. Thus an automation does not overwrite the work in progress. A
-    guard that is not a list counts as no guard, as Kitsu shows it and as a
-    write reads it. Only a direct write can store such a guard.
-    """
-    allowed_task_status_ids = automation.get("out_only_if_task_status_ids")
-    if allowed_task_status_ids is None:
-        return True
-    if not isinstance(allowed_task_status_ids, list):
-        current_app.logger.warning(
-            f"Status automation {automation['id']} has a malformed target "
-            f"guard, read as none: {allowed_task_status_ids}"
-        )
-        return True
-    allowed_ids = {
-        str(task_status_id) for task_status_id in allowed_task_status_ids
-    }
-    return len(allowed_ids) == 0 or str(task["task_status_id"]) in allowed_ids
-
-
-def _get_automation_comment_text(trigger, conditions, task, tasks_by_type):
-    """
-    Name the change that fired the automation. If all of several conditions
-    must be met, name each condition that the entity has, in their order. Use
-    the commented task for its own condition, and the first task by name for
-    the other conditions.
-    """
-    if trigger["operator"] == "and" and len(trigger["conditions"]) > 1:
-        changes = [
-            _describe_status(
-                condition["task_type_id"],
-                (
-                    task
-                    if condition["task_type_id"] == task["task_type_id"]
-                    else tasks[0]
-                ),
-            )
-            for condition in conditions
-            for tasks in [tasks_by_type.get(condition["task_type_id"], [])]
-            if len(tasks) > 0
-        ]
-    else:
-        changes = [_describe_status(task["task_type_id"], task)]
-    return f"Change triggered by {' and '.join(changes)}"
-
-
-def _describe_status(task_type_id, task):
-    task_type = task_types_service.get_task_type(task_type_id)
-    task_status = task_types_service.get_task_status(task["task_status_id"])
-    return f"{task_type['name']} set to {task_status['name']}"
-
-
-def _get_revision_source_task_id(trigger, conditions, task, tasks_by_type):
-    """
-    Return the task whose last revision the automation imports. Under "and",
-    return the task of the first condition that the entity has. If the
-    commented task is of that type, return the commented task. Under "or",
-    return the commented task.
-    """
-    if trigger["operator"] == "and":
-        for condition in conditions:
-            tasks = tasks_by_type.get(condition["task_type_id"], [])
-            if len(tasks) > 0:
-                if condition["task_type_id"] == task["task_type_id"]:
-                    return task["id"]
-                return tasks[0]["id"]
-    return task["id"]
 
 
 def _import_last_revision(source_task_id, new_comment, task_id):
@@ -802,7 +512,7 @@ def _import_last_revision(source_task_id, new_comment, task_id):
         new_preview_file = add_preview_file_to_comment(
             new_comment["id"], new_comment["person_id"], task_id
         )
-        copy_preview_file_in_another_one(
+        preview_files_service.copy_preview_file_in_another_one(
             revision_file["id"], new_preview_file["id"]
         )
 
@@ -1775,141 +1485,6 @@ def add_preview_file_to_comment(comment_id, person_id, task_id, revision=None):
         project_id=project_id,
     )
     return preview_file.serialize(relations=True)
-
-
-def copy_preview_file_in_another_one(
-    original_preview_file_id, preview_file_to_update_id
-):
-    """
-    Copy the data and the files of one preview file to another preview file. If
-    the target preview belongs to a comment, emit comment:update and
-    preview-file:add-file. Return the updated preview file as a dict.
-    """
-    original_preview_file = files_service.get_preview_file(
-        original_preview_file_id
-    )
-    is_movie = original_preview_file["extension"] == "mp4"
-    is_picture = original_preview_file["extension"] == "png"
-
-    stored_movie_prefixes = []
-    copied_files = {}
-    if is_movie:
-        # Copy the source too. If the normalization is skipped, the source is
-        # the only stored movie, and the preview routes serve it.
-        for prefix in files_service.MOVIE_PREFIXES:
-            copied = preview_files_service.copy_preview_file_on_storage(
-                "movies",
-                file_store.get_local_movie_path,
-                file_store.exists_movie,
-                file_store.copy_movie,
-                prefix,
-                original_preview_file_id,
-                preview_file_to_update_id,
-            )
-            if copied:
-                stored_movie_prefixes.append(prefix)
-                copied_files[("movies", prefix)] = (
-                    preview_file_states_service.OK
-                )
-
-    if is_movie or is_picture:
-        prefixes = [
-            "previews",
-            "original",
-            "thumbnails",
-            "thumbnails-square",
-        ]
-        if is_movie:
-            prefixes.append("tiles")
-
-        for prefix in prefixes:
-            copied = preview_files_service.copy_preview_file_on_storage(
-                "pictures",
-                file_store.get_local_picture_path,
-                file_store.exists_picture,
-                file_store.copy_picture,
-                prefix,
-                original_preview_file_id,
-                preview_file_to_update_id,
-            )
-            if copied:
-                copied_files[("pictures", prefix)] = (
-                    preview_file_states_service.OK
-                )
-    else:
-        copied = preview_files_service.copy_preview_file_on_storage(
-            "files",
-            file_store.get_local_file_path,
-            file_store.exists_file,
-            file_store.copy_file,
-            "previews",
-            original_preview_file_id,
-            preview_file_to_update_id,
-        )
-        if copied:
-            copied_files[("files", "previews")] = (
-                preview_file_states_service.OK
-            )
-
-    preview_file_states_service.record_file_states(
-        preview_file_to_update_id, copied_files
-    )
-
-    data = {
-        "extension": original_preview_file["extension"],
-        "original_name": original_preview_file["original_name"],
-        "status": original_preview_file["status"],
-        "file_size": original_preview_file["file_size"],
-        "width": original_preview_file["width"],
-        "height": original_preview_file["height"],
-        "duration": original_preview_file["duration"],
-    }
-    if is_movie:
-        # The copy knows which movie versions it found. Record them, so that
-        # the movie routes do not examine the storage again.
-        target_preview_file = files_service.get_preview_file_raw(
-            preview_file_to_update_id
-        )
-        data["data"] = {
-            **files_service.get_preview_file_data(target_preview_file),
-            files_service.MOVIE_PREFIXES_KEY: stored_movie_prefixes,
-        }
-    preview_file_to_update = preview_files_service.update_preview_file(
-        preview_file_to_update_id, data
-    )
-    tasks_service.update_preview_file_info(preview_file_to_update)
-    comment = tasks_service.get_comment_by_preview_file_id(
-        preview_file_to_update_id
-    )
-    task = tasks_service.get_task(preview_file_to_update["task_id"])
-    comment_id = None
-    if comment is not None:
-        comment_id = comment["id"]
-        news_service.clear_comment_news_cache(comment_id, task["project_id"])
-        events.emit(
-            "comment:update",
-            {
-                "comment_id": comment_id,
-                "task_id": comment["object_id"],
-                "person_id": comment["person_id"],
-                "for_client": comment["for_client"],
-            },
-            project_id=task["project_id"],
-        )
-        events.emit(
-            "preview-file:add-file",
-            {
-                "comment_id": comment_id,
-                "task_id": preview_file_to_update["task_id"],
-                "preview_file_id": preview_file_to_update["id"],
-                "revision": preview_file_to_update["revision"],
-                "extension": preview_file_to_update["extension"],
-                "status": preview_file_to_update["status"],
-            },
-            project_id=task["project_id"],
-        )
-
-    return preview_file_to_update
 
 
 def get_last_client_comments(project_id, task_ids):

@@ -12,7 +12,6 @@ from zou.app.exceptions import (
     TaskNotFoundException,
     WrongParameterException,
 )
-from zou.app.mixin import ArgsMixin
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.build_job import BuildJob
 from zou.app.models.comment import Comment
@@ -67,7 +66,7 @@ def _project_id_from_attachment(entry):
         return None
 
 
-class BaseImportKitsuResource(MethodView, ArgsMixin):
+class BaseImportKitsuResource(MethodView):
     def __init__(self, model):
         MethodView.__init__(self)
         self.model = model
