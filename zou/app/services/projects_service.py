@@ -676,6 +676,7 @@ def remove_asset_type_setting(project_id, asset_type_id):
     project, with its project workflow.
     """
     _check_setting_id(asset_type_id)
+    get_project_raw(project_id)
     ProjectAssetTypeTaskTypeLink.query.filter_by(
         project_id=project_id, asset_type_id=asset_type_id
     ).delete()
@@ -884,6 +885,7 @@ def remove_task_type_setting(project_id, task_type_id):
     its asset type then uses the studio workflow again.
     """
     _check_setting_id(task_type_id)
+    get_project_raw(project_id)
     ProjectAssetTypeTaskTypeLink.query.filter_by(
         project_id=project_id, task_type_id=task_type_id
     ).delete()
@@ -912,6 +914,7 @@ def remove_task_status_setting(project_id, task_status_id):
     available for it again.
     """
     _check_setting_id(task_status_id)
+    get_project_raw(project_id)
     ProjectTaskTypeTaskStatusLink.query.filter_by(
         project_id=project_id, task_status_id=task_status_id
     ).delete()

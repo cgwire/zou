@@ -1087,6 +1087,15 @@ class ProjectAssetTypeWorkflowTestCase(ApiDBTestCase):
         self.put(self.route, {"task_type_ids": []})
         self.assertEqual(self.workflows(), {})
 
+    def test_settings_of_an_unknown_project_are_not_found(self):
+        for path in [
+            f"asset-types/{self.asset_type_id}",
+            f"task-types/{self.shaders_id}",
+            f"task-status/{self.task_status.id}",
+        ]:
+            with self.subTest(path=path):
+                self.delete(f"/data/projects/not-an-id/settings/{path}", 404)
+
     def test_set_workflow_refuses_invalid_ids(self):
         self.put(self.route, {"task_type_ids": ["not-a-task-type"]}, 400)
         other_type = TaskType.create(
