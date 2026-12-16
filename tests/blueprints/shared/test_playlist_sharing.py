@@ -24,6 +24,7 @@ from zou.app.models.task import Task
 from zou.app.models.task_status import TaskStatus
 from zou.app.services import (
     comments_service,
+    files_service,
     playlist_sharing_service,
     preview_file_states_service as states_service,
     projects_service,
@@ -1473,11 +1474,7 @@ class SharedFileServingTestCase(PlaylistSharingTestCase):
         matched ``.mp4`` and 404'd for every other extension.
         """
         preview_file, payload = self._attach_zip_preview_to_playlist()
-        link = self.post(
-            self.share_path(),
-            {},
-            201,
-        )
+        link = self.post(self.share_path(), {"can_download": True}, 201)
         self.log_out()
         response = self.app.get(
             self.shared_path(
@@ -1511,13 +1508,37 @@ class SharedFileServingTestCase(PlaylistSharingTestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_a_single_file_download_needs_the_link_setting(self):
+        preview_file, _ = self._attach_zip_preview_to_playlist()
+        link = self.post(self.share_path(), {}, 201)
+        self.log_out()
+        for suffix in (
+            f"/preview-files/{preview_file.id}/download",
+            f"/pictures/originals/preview-files/{preview_file.id}.zip",
+        ):
+            with self.subTest(suffix=suffix):
+                response = self.app.get(
+                    self.shared_path(link["token"], suffix)
+                )
+                self.assertEqual(response.status_code, 403)
+
+        # The page shows the pictures and the sounds from this route.
+        preview_file.update({"extension": "wav"})
+        files_service.clear_preview_file_cache(str(preview_file.id))
+        response = self.app.get(
+            self.shared_path(
+                link["token"], f"/preview-files/{preview_file.id}/download"
+            )
+        )
+        self.assertEqual(response.status_code, 200)
+
     def test_a_preview_the_playlist_does_not_carry_is_refused(self):
         """
         A valid share token opens the playlist, not the production behind
         it: a preview file the playlist does not carry stays out, whichever
         route asks for it.
         """
-        link = self.post(self.share_path(), {}, 201)
+        link = self.post(self.share_path(), {"can_download": True}, 201)
         self.log_out()
         cases = {
             "the download route": (
@@ -1573,11 +1594,7 @@ class SharedFileServingTestCase(PlaylistSharingTestCase):
             file_store.remove_file, "previews", str(sibling.id), force=True
         )
 
-        link = self.post(
-            self.share_path(),
-            {},
-            201,
-        )
+        link = self.post(self.share_path(), {"can_download": True}, 201)
         self.log_out()
         response = self.app.get(
             self.shared_path(
@@ -1601,11 +1618,7 @@ class SharedFileServingTestCase(PlaylistSharingTestCase):
             task_id=positioned.task_id,
             person_id=self.person.id,
         )
-        link = self.post(
-            self.share_path(),
-            {},
-            201,
-        )
+        link = self.post(self.share_path(), {"can_download": True}, 201)
         self.log_out()
         response = self.app.get(
             self.shared_path(
