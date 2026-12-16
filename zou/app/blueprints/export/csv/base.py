@@ -90,8 +90,11 @@ class EntityCsvExportMixin:
         for _, field_name, data_type in metadata_infos:
             result_metadata = result_data.get(field_name, "")
             if data_type == "boolean":
+                # A script can store a real boolean or null.
                 row.append(
-                    "true" if result_metadata.lower() == "true" else "false"
+                    "true"
+                    if str(result_metadata).lower() == "true"
+                    else "false"
                 )
             else:
                 row.append(result_metadata)
