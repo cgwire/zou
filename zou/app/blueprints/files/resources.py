@@ -232,13 +232,11 @@ class WorkingFilePathResource(MethodView, ArgsMixin):
         """
         Generate working file path
         """
-        (
-            name,
-            mode,
-            software_id,
-            revision,
-            separator,
-        ) = self.get_arguments()
+        body = validation.validate_request_body(WorkingFilePathSchema)
+        name = body.name
+        mode = body.mode
+        software_id = body.software_id
+        revision = body.revision
 
         try:
             task = tasks_service.get_task(task_id)
@@ -260,7 +258,7 @@ class WorkingFilePathResource(MethodView, ArgsMixin):
                 mode=mode,
                 software=software,
                 name=name,
-                sep=separator,
+                sep=body.sep,
                 revision=revision,
             )
             file_name = file_tree_service.get_working_file_name(
@@ -278,16 +276,6 @@ class WorkingFilePathResource(MethodView, ArgsMixin):
 
         return {"path": file_path, "name": file_name}, 200
 
-    def get_arguments(self):
-        body = validation.validate_request_body(WorkingFilePathSchema)
-        return (
-            body.name,
-            body.mode,
-            body.software_id,
-            body.revision,
-            body.sep,
-        )
-
 
 class EntityOutputFilePathResource(MethodView, ArgsMixin):
 
@@ -297,41 +285,41 @@ class EntityOutputFilePathResource(MethodView, ArgsMixin):
         """
         Generate entity output file path
         """
-        args = self.get_arguments()
+        body = validation.validate_request_body(OutputFilePathSchema)
         try:
             entity = entities_service.get_entity(entity_id)
             permissions_service.check_project_access(entity["project_id"])
             permissions_service.check_entity_access(entity_id)
-            output_type = files_service.get_output_type(args["output_type_id"])
-            task_type = task_types_service.get_task_type(args["task_type_id"])
-            is_revision_set_by_user = args["revision"] != 0
+            output_type = files_service.get_output_type(body.output_type_id)
+            task_type = task_types_service.get_task_type(body.task_type_id)
+            is_revision_set_by_user = body.revision != 0
             if not is_revision_set_by_user:
                 revision = files_service.get_next_output_file_revision(
                     entity_id,
-                    args["output_type_id"],
-                    args["task_type_id"],
-                    args["name"],
+                    body.output_type_id,
+                    body.task_type_id,
+                    body.name,
                 )
             else:
-                revision = args["revision"]
+                revision = body.revision
 
             folder_path = file_tree_service.get_output_folder_path(
                 entity,
-                mode=args["mode"],
+                mode=body.mode,
                 output_type=output_type,
                 task_type=task_type,
-                name=args["name"],
-                representation=args["representation"],
-                sep=args["separator"],
+                name=body.name,
+                representation=body.representation,
+                sep=body.separator,
                 revision=revision,
             )
             file_name = file_tree_service.get_output_file_name(
                 entity,
-                mode=args["mode"],
+                mode=body.mode,
                 revision=revision,
                 output_type=output_type,
                 task_type=task_type,
-                name=args["name"],
+                name=body.name,
             )
         except MalformedFileTreeException as exception:
             return (
@@ -340,10 +328,6 @@ class EntityOutputFilePathResource(MethodView, ArgsMixin):
             )
 
         return {"folder_path": folder_path, "file_name": file_name}, 200
-
-    def get_arguments(self):
-        body = validation.validate_request_body(OutputFilePathSchema)
-        return body.model_dump()
 
 
 class InstanceOutputFilePathResource(MethodView, ArgsMixin):
@@ -354,7 +338,7 @@ class InstanceOutputFilePathResource(MethodView, ArgsMixin):
         """
         Generate instance output file path
         """
-        args = self.get_arguments()
+        body = validation.validate_request_body(OutputFilePathSchema)
 
         try:
             asset_instance = breakdown_service.get_asset_instance(
@@ -362,8 +346,8 @@ class InstanceOutputFilePathResource(MethodView, ArgsMixin):
             )
             entity = entities_service.get_entity(temporal_entity_id)
             asset = assets_service.get_asset(asset_instance["asset_id"])
-            output_type = files_service.get_output_type(args["output_type_id"])
-            task_type = task_types_service.get_task_type(args["task_type_id"])
+            output_type = files_service.get_output_type(body.output_type_id)
+            task_type = task_types_service.get_task_type(body.task_type_id)
             permissions_service.check_project_access(asset["project_id"])
             permissions_service.check_entities_belong_to_project(
                 [entity["id"]], asset["project_id"]
@@ -375,20 +359,20 @@ class InstanceOutputFilePathResource(MethodView, ArgsMixin):
                 entity,
                 output_type=output_type,
                 task_type=task_type,
-                mode=args["mode"],
-                name=args["name"],
-                representation=args["representation"],
-                revision=args["revision"],
-                sep=args["separator"],
+                mode=body.mode,
+                name=body.name,
+                representation=body.representation,
+                revision=body.revision,
+                sep=body.separator,
             )
             file_name = file_tree_service.get_instance_file_name(
                 asset_instance,
                 entity,
                 output_type=output_type,
                 task_type=task_type,
-                mode=args["mode"],
-                name=args["name"],
-                revision=args["revision"],
+                mode=body.mode,
+                name=body.name,
+                revision=body.revision,
             )
         except MalformedFileTreeException as exception:
             return (
@@ -397,10 +381,6 @@ class InstanceOutputFilePathResource(MethodView, ArgsMixin):
             )
 
         return {"folder_path": folder_path, "file_name": file_name}, 200
-
-    def get_arguments(self):
-        body = validation.validate_request_body(OutputFilePathSchema)
-        return body.model_dump()
 
 
 class LastWorkingFilesResource(MethodView):
@@ -439,16 +419,13 @@ class NewWorkingFileResource(MethodView, ArgsMixin):
         """
         Create new working file
         """
-        (
-            name,
-            mode,
-            description,
-            comment,
-            person_id,
-            software_id,
-            revision,
-            sep,
-        ) = self.get_arguments()
+        body = validation.validate_request_body(NewWorkingFileSchema)
+        name = body.name
+        mode = body.mode
+        person_id = body.person_id or persons_service.get_current_user()["id"]
+        software_id = body.software_id
+        revision = body.revision
+        sep = body.sep
 
         try:
             task = tasks_service.get_task(task_id)
@@ -481,9 +458,9 @@ class NewWorkingFileResource(MethodView, ArgsMixin):
                 software_id,
                 name=name,
                 path=path,
-                comment=comment,
+                comment=body.comment,
                 revision=revision,
-                description=description,
+                description=body.description,
             )
         except EntryAlreadyExistsException:
             return {"error": "The given working file already exists."}, 400
@@ -503,23 +480,6 @@ class NewWorkingFileResource(MethodView, ArgsMixin):
             task, name=name, software=software, revision=revision, mode=mode
         )
         return f"{folder_path}{sep}{file_name}"
-
-    def get_arguments(self):
-        person = persons_service.get_current_user()
-        body = validation.validate_request_body(NewWorkingFileSchema)
-
-        person_id = body.person_id if body.person_id else person["id"]
-
-        return (
-            body.name,
-            body.mode,
-            body.description,
-            body.comment,
-            person_id,
-            body.software_id,
-            body.revision,
-            body.sep,
-        )
 
 
 class ModifiedFileResource(MethodView):
@@ -564,14 +524,14 @@ class NewEntityOutputFileResource(MethodView, ArgsMixin):
         """
         Create new entity output file
         """
-        args = self.get_arguments()
+        body = validation.validate_request_body(NewOutputFileSchema)
 
         try:
-            revision = int(args["revision"])
+            revision = int(body.revision)
 
             try:
                 working_file = files_service.get_working_file(
-                    args["working_file_id"]
+                    body.working_file_id
                 )
                 working_file_id = working_file["id"]
             except WorkingFileNotFoundException:
@@ -588,24 +548,25 @@ class NewEntityOutputFileResource(MethodView, ArgsMixin):
                 raise WrongParameterException(
                     "The working file does not belong to this entity."
                 )
-            output_type = files_service.get_output_type(args["output_type_id"])
-            task_type = task_types_service.get_task_type(args["task_type_id"])
+            output_type = files_service.get_output_type(body.output_type_id)
+            task_type = task_types_service.get_task_type(body.task_type_id)
 
             # Only a manager of the project can create a file for another
             # person.
+            person_id = body.person_id
             if not permissions.has_manager_permissions():
-                args["person_id"] = None
-            if args["person_id"] is None:
+                person_id = None
+            if person_id is None:
                 person = persons_service.get_current_user()
             else:
-                person = persons_service.get_person(args["person_id"])
+                person = persons_service.get_person(person_id)
 
             path_args = {
                 "task_type": task_type,
-                "name": args["name"],
-                "representation": args["representation"],
-                "separator": args["sep"],
-                "nb_elements": int(args["nb_elements"]),
+                "name": body.name,
+                "representation": body.representation,
+                "separator": body.sep,
+                "nb_elements": int(body.nb_elements),
             }
             # Refuse a missing or wrong file tree before the file exists.
             self.get_path_info(1, "output", entity, output_type, **path_args)
@@ -614,14 +575,14 @@ class NewEntityOutputFileResource(MethodView, ArgsMixin):
                 working_file_id,
                 output_type["id"],
                 person["id"],
-                args["task_type_id"],
+                body.task_type_id,
                 revision=revision,
-                name=args["name"],
-                comment=args["comment"],
-                representation=args["representation"],
-                extension=args["extension"],
-                nb_elements=int(args["nb_elements"]),
-                file_status_id=args["file_status_id"],
+                name=body.name,
+                comment=body.comment,
+                representation=body.representation,
+                extension=body.extension,
+                nb_elements=int(body.nb_elements),
+                file_status_id=body.file_status_id,
             )
 
             output_file_dict = self.add_path_info(
@@ -629,7 +590,7 @@ class NewEntityOutputFileResource(MethodView, ArgsMixin):
                 "output",
                 entity,
                 output_type,
-                extension=args["extension"],
+                extension=body.extension,
                 **path_args,
             )
         except OutputTypeNotFoundException:
@@ -642,10 +603,6 @@ class NewEntityOutputFileResource(MethodView, ArgsMixin):
             return {"error": str(exception)}, 400
 
         return output_file_dict, 201
-
-    def get_arguments(self):
-        body = validation.validate_request_body(NewOutputFileSchema)
-        return body.model_dump()
 
     def get_path_info(
         self,
@@ -719,13 +676,13 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
         """
         Create new instance output file
         """
-        args = self.get_arguments()
+        body = validation.validate_request_body(NewOutputFileSchema)
 
         try:
-            revision = int(args["revision"])
+            revision = int(body.revision)
             try:
                 working_file = files_service.get_working_file(
-                    args["working_file_id"]
+                    body.working_file_id
                 )
                 working_file_id = working_file["id"]
             except WorkingFileNotFoundException:
@@ -757,22 +714,23 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
                     "instance."
                 )
 
-            output_type = files_service.get_output_type(args["output_type_id"])
-            task_type = task_types_service.get_task_type(args["task_type_id"])
+            output_type = files_service.get_output_type(body.output_type_id)
+            task_type = task_types_service.get_task_type(body.task_type_id)
             # Only a manager of the project can create a file for another
             # person.
+            person_id = body.person_id
             if not permissions.has_manager_permissions():
-                args["person_id"] = None
-            if args["person_id"] is None:
+                person_id = None
+            if person_id is None:
                 person = persons_service.get_current_user()
             else:
-                person = persons_service.get_person(args["person_id"])
+                person = persons_service.get_person(person_id)
 
             path_args = {
                 "task_type": task_type,
-                "name": args["name"],
-                "representation": args["representation"],
-                "separator": args["sep"],
+                "name": body.name,
+                "representation": body.representation,
+                "separator": body.sep,
             }
             # Refuse a missing or wrong file tree before the file exists.
             self.get_path_info(
@@ -792,12 +750,12 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
                 asset_instance_id=asset_instance["id"],
                 temporal_entity_id=temporal_entity_id,
                 revision=revision,
-                name=args["name"],
-                representation=args["representation"],
-                comment=args["comment"],
-                nb_elements=int(args["nb_elements"]),
-                extension=args["extension"],
-                file_status_id=args["file_status_id"],
+                name=body.name,
+                representation=body.representation,
+                comment=body.comment,
+                nb_elements=int(body.nb_elements),
+                extension=body.extension,
+                file_status_id=body.file_status_id,
             )
 
             output_file_dict = self.add_path_info(
@@ -806,7 +764,7 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
                 asset_instance,
                 temporal_entity,
                 output_type,
-                extension=args["extension"],
+                extension=body.extension,
                 **path_args,
             )
         except OutputTypeNotFoundException:
@@ -817,10 +775,6 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
             return {"message": "The given output file already exists."}, 400
 
         return output_file_dict, 201
-
-    def get_arguments(self):
-        body = validation.validate_request_body(NewOutputFileSchema)
-        return body.model_dump()
 
     def get_path_info(
         self,

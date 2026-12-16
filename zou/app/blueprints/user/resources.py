@@ -433,14 +433,6 @@ class NotificationsResource(MethodView, ArgsMixin):
         """
         Get notifications
         """
-        (
-            after,
-            before,
-            task_type_id,
-            task_status_id,
-            notification_type,
-        ) = self.get_arguments()
-
         read = None
         if request.args.get("read", None) is not None:
             read = self.get_bool_parameter("read")
@@ -448,24 +440,15 @@ class NotificationsResource(MethodView, ArgsMixin):
         if request.args.get("watching", None) is not None:
             watching = self.get_bool_parameter("watching")
         notifications = user_service.get_last_notifications(
-            after=after,
-            before=before,
-            task_type_id=task_type_id,
-            task_status_id=task_status_id,
-            notification_type=notification_type,
+            after=self.get_text_parameter("after"),
+            before=self.get_text_parameter("before"),
+            task_type_id=self.get_text_parameter("task_type_id"),
+            task_status_id=self.get_text_parameter("task_status_id"),
+            notification_type=self.get_text_parameter("type"),
             read=read,
             watching=watching,
         )
         return notifications
-
-    def get_arguments(self):
-        return (
-            self.get_text_parameter("after"),
-            self.get_text_parameter("before"),
-            self.get_text_parameter("task_type_id"),
-            self.get_text_parameter("task_status_id"),
-            self.get_text_parameter("type"),
-        )
 
 
 class NotificationResource(MethodView):

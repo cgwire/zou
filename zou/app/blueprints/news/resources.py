@@ -19,41 +19,6 @@ SPECS = load_specs(__file__, "openapi.yml")
 class NewsMixin(ArgsMixin):
 
     def get_news(self, project_ids=None):
-        (
-            only_preview,
-            task_type_id,
-            task_status_id,
-            episode_id,
-            person_id,
-            page,
-            limit,
-            after,
-            before,
-        ) = self.get_arguments()
-
-        current_user = persons_service.get_current_user_raw()
-
-        after = self.parse_date_parameter(after, "after")
-        before = self.parse_date_parameter(before, "before")
-        filters = news_service.NewsFilters(
-            project_ids=project_ids,
-            only_preview=only_preview,
-            task_type_id=task_type_id,
-            task_status_id=task_status_id,
-            episode_id=episode_id,
-            author_id=person_id,
-            after=after,
-            before=before,
-            current_user=current_user,
-        )
-        result = news_service.get_last_news_for_project(
-            filters, page=page, limit=limit
-        )
-        stats = news_service.get_news_stats_for_project(filters)
-        result["stats"] = stats
-        return result
-
-    def get_arguments(self):
         args = self.get_args(
             [
                 (
@@ -73,17 +38,28 @@ class NewsMixin(ArgsMixin):
                 "before",
             ],
         )
-        return (
-            args["only_preview"],
-            args["task_type_id"],
-            args["task_status_id"],
-            args["episode_id"],
-            args["person_id"],
-            args["page"],
-            args["limit"],
-            args["after"],
-            args["before"],
+
+        current_user = persons_service.get_current_user_raw()
+
+        after = self.parse_date_parameter(args["after"], "after")
+        before = self.parse_date_parameter(args["before"], "before")
+        filters = news_service.NewsFilters(
+            project_ids=project_ids,
+            only_preview=args["only_preview"],
+            task_type_id=args["task_type_id"],
+            task_status_id=args["task_status_id"],
+            episode_id=args["episode_id"],
+            author_id=args["person_id"],
+            after=after,
+            before=before,
+            current_user=current_user,
         )
+        result = news_service.get_last_news_for_project(
+            filters, page=args["page"], limit=args["limit"]
+        )
+        stats = news_service.get_news_stats_for_project(filters)
+        result["stats"] = stats
+        return result
 
 
 class ProjectNewsResource(MethodView, NewsMixin):

@@ -352,9 +352,6 @@ class BaseModelResource(MethodView, ArgsMixin):
     def check_delete_permissions(self, instance_dict):
         return permissions.check_admin_permissions()
 
-    def get_arguments(self):
-        return get_json_object()
-
     def update_data(self, data, instance_id):
         for field in self.protected_fields:
             if (data is not None) and field in data:
@@ -413,7 +410,7 @@ class BaseModelResource(MethodView, ArgsMixin):
         Update model
         """
         try:
-            data = self.get_arguments()
+            data = get_json_object()
             self.instance = self.get_model_or_404(instance_id)
             instance_dict = self.instance.serialize()
             self.check_update_permissions(instance_dict, data)
