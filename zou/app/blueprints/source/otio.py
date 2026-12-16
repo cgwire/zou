@@ -8,6 +8,7 @@ from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
 from zou.app import config
+from zou.app.blueprints.crud.base import build_db_error_message
 from zou.app.exceptions import WrongParameterException
 from zou.app.mixin import ArgsMixin
 from zou.app.services import (
@@ -118,7 +119,7 @@ class OTIOBaseResource(MethodView, ArgsMixin):
             )
             return {
                 "error": True,
-                "message": f"{type(e).__name__}: {str(e)}",
+                "message": f"{type(e).__name__}: {build_db_error_message(e)}",
             }, 400
         finally:
             os.remove(file_path)
@@ -364,6 +365,8 @@ class OTIOBaseResource(MethodView, ArgsMixin):
                             index=False,
                         )
                         result["created_shots"].append(shot)
+                        # A timeline can use the same shot many times.
+                        self.shot_map[name_to_search] = shot["id"]
                     else:
                         shot = shots_service.update_shot(
                             shot_id, future_shot_values, index=False

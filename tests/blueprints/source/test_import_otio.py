@@ -151,7 +151,7 @@ class ImportOTIOEdlTestCase(ApiDBTestCase):
                 result = self.import_edl("df_colon.edl", 400)
                 self.assertIn("drop frame", result["message"])
             with self.subTest(fps=fps, fcm="indented"):
-                result = self._upload_bad_file(".edl", indented_edl)
+                result = self._upload_content(".edl", indented_edl)
                 self.assertIn("drop frame", result["message"])
 
         self.assertEqual(shots_service.get_shots(), [])
@@ -173,21 +173,21 @@ class ImportOTIOEdlTestCase(ApiDBTestCase):
                     self.assertNotIn("drop frame", result["message"])
                     self.assertEqual(shots_service.get_shots(), [])
 
-    def _upload_bad_file(self, suffix, content):
+    def _upload_content(self, suffix, content, code=400):
         path = f"/import/otio/projects/{self.project.id}"
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=suffix, delete=False
         ) as bad_file:
             bad_file.write(content)
         try:
-            return self.upload_file(path, bad_file.name, code=400)
+            return self.upload_file(path, bad_file.name, code)
         finally:
             os.remove(bad_file.name)
 
     def test_import_unsupported_file_type(self):
         # A file OTIO has no adapter for (e.g. a csv) is a user error: clean
         # 400 with an explicit message, not a logged server error.
-        result = self._upload_bad_file(".csv", "shot;frame_in;frame_out\n")
+        result = self._upload_content(".csv", "shot;frame_in;frame_out\n")
         self.assertIn("Unsupported file type '.csv'", result["message"])
         self.assertIn("edl", result["message"])
 
@@ -230,8 +230,27 @@ class ImportOTIOEdlTestCase(ApiDBTestCase):
             [shot["name"] for shot in shots_service.get_shots()], ["sc010"]
         )
 
+    def test_a_clip_present_twice_creates_one_shot_and_one_task(self):
+        self.generate_fixture_department()
+        self.generate_fixture_task_type()
+        self.generate_fixture_task_status()
+        projects_service.create_project_task_type_link(
+            self.project.id, self.task_type_animation.id, 1
+        )
+        result = self._upload_content(
+            ".edl",
+            "TITLE: cut\n"
+            "001 AX V C 00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n"
+            "* FROM CLIP NAME: TestProject_SQ010-sc010.mov\n"
+            "002 AX V C 00:00:00:00 00:00:01:00 00:00:01:00 00:00:02:00\n"
+            "* FROM CLIP NAME: TestProject_SQ010-sc010.mov\n",
+            201,
+        )
+        self.assertEqual(len(result["created_shots"]), 1)
+        self.assertEqual(Task.query.count(), 1)
+
     def test_import_unparseable_file(self):
-        result = self._upload_bad_file(".edl", "this is not an edl\n")
+        result = self._upload_content(".edl", "this is not an edl\n")
         self.assertIn("Failed to parse OTIO file", result["message"])
 
     def test_import_ignores_uploaded_file_name(self):
