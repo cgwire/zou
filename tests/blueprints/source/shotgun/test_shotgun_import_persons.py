@@ -132,3 +132,16 @@ class ImportShotgunPersonTestCase(ShotgunTestCase):
         self.post("/import/shotgun/persons", [sg_person], 200)
         self.assertEqual(Person.get(person.id).shotgun_id, 3)
         self.assertEqual(len(self.get("data/persons")), 2)
+
+    def test_import_a_person_without_permission_group(self):
+        sg_person = {
+            "email": "james.doe@example.com",
+            "firstname": "James",
+            "lastname": "Doe",
+            "login": "james.doe",
+            "id": 3,
+            "permission_rule_set": None,
+            "type": "HumanUser",
+        }
+        self.post("/import/shotgun/persons", [sg_person], 200)
+        self.assertEqual(Person.get_by(shotgun_id=3).role.code, "user")

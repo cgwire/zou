@@ -36,7 +36,7 @@ class ImportShotgunPersonsResource(BaseImportShotgunResource):
         is_active = sg_person.get("sg_status_list", "act") == "act"
         role = "user"
 
-        rule_set = sg_person.get("permission_rule_set", {})
+        rule_set = sg_person.get("permission_rule_set") or {}
         permission_group = rule_set.get("name", "")
         if permission_group == "Manager":
             role = "manager"
