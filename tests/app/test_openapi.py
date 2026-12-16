@@ -9,3 +9,7 @@ class OpenApiTestCase(ApiTestCase):
         spec = self.get("/openapi.json")
         self.assertEqual(spec["openapi"], "3.0.2")
         self.assertTrue(len(spec["paths"]) > 0)
+
+    def test_no_swagger_ui(self):
+        self.get("/apidocs/", 404)
+        self.get("/docs/swagger-ui-bundle.js", 404)
