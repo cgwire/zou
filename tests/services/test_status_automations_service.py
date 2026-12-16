@@ -1867,8 +1867,10 @@ class StatusAutomationRunnerTestCase(ApiDBTestCase):
         self.comment(first_task, self.done)
 
         self.assertEqual(
-            [update["data"].get("ready_for") for update in updates],
-            [str(layout.id)],
+            [update["asset_id"] for update in updates], [str(self.asset.id)]
+        )
+        self.assertEqual(
+            str(Entity.get(self.asset.id).ready_for), str(layout.id)
         )
 
     def test_a_chain_stops_after_ten_automation_comments(self):
