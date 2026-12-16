@@ -76,6 +76,7 @@ class MilestoneResource(BaseModelResource):
     def check_read_permissions(self, milestone):
         permissions_service.check_project_access(milestone["project_id"])
         permissions_service.block_access_to_vendor()
+        permissions_service.block_access_to_client()
 
     @jwt_required()
     @swag_from(SPECS["MilestoneResource_get"])
