@@ -149,7 +149,7 @@ def remove_entities(project_id, entity_ids, force=False):
 def _remove_entity_dependents(entity_id):
     """
     Remove the rows that point to the given entity and that go with it:
-    tasks, versions, subscriptions, links and output files.
+    tasks, versions, subscriptions, links, output files and asset instances.
     All the entity removals use it, so that none of them forgets a table.
     """
     deletion_service.remove_tasks_for_entity(entity_id)
@@ -160,6 +160,7 @@ def _remove_entity_dependents(entity_id):
     EntityConceptLink.delete_all_by(entity_in_id=entity_id)
     EntityConceptLink.delete_all_by(entity_out_id=entity_id)
     deletion_service.remove_output_files_for_entity(entity_id)
+    deletion_service.remove_asset_instances([entity_id])
 
 
 def remove_episode(episode_id, force=False):

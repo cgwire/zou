@@ -656,6 +656,16 @@ class ShotRemovalTestCase(ShotsTestCase):
         with pytest.raises(SceneNotFoundException):
             shots_service.get_scene(scene_id)
 
+    def test_an_asset_with_instances_is_removed(self):
+        instance = self.generate_fixture_scene_asset_instance()
+        self.generate_fixture_shot_asset_instance(self.shot, instance)
+        asset_id = str(self.asset.id)
+
+        cascade_deletion_service.remove_asset(asset_id)
+
+        self.assertIsNone(Entity.get(asset_id))
+        self.assertEqual(Entity.get(self.shot.id).instance_casting, [])
+
     def test_an_edit_and_a_concept_with_an_output_file_are_removed(self):
         self.generate_shot_task()
         self.generate_fixture_output_type()

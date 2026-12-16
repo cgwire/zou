@@ -12,6 +12,7 @@ this module, so a module-level import here makes an import cycle.
 import datetime
 import logging
 
+from sqlalchemy import or_
 from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
 
 from zou.app import db
@@ -21,10 +22,9 @@ from zou.app.exceptions import (
     PreviewBackgroundFileNotFoundException,
     PreviewFileNotFoundException,
 )
+from zou.app.models.asset_instance import AssetInstance
 from zou.app.models.comment import Comment
-from zou.app.models.entity import (
-    Entity,
-)
+from zou.app.models.entity import AssetInstanceLink, Entity
 from zou.app.models.event import ApiEvent
 from zou.app.models.login_log import LoginLog
 from zou.app.models.news import News
@@ -275,14 +275,47 @@ def remove_working_file_content(working_file_id):
 def remove_output_files_for_entity(entity_id):
     """
     Remove all the OutputFile rows that reference the given entity
-    (entity_id). This prevents an FK violation when the entity is deleted.
-    Before the deletion of each OutputFile, clear the PreviewFile
-    source_file_id references to it.
+    (entity_id, or temporal_entity_id for the output files of an asset
+    instance). This prevents an FK violation when the entity is deleted.
     """
-    output_files = OutputFile.query.filter_by(entity_id=entity_id).all()
+    output_files = OutputFile.query.filter(
+        or_(
+            OutputFile.entity_id == entity_id,
+            OutputFile.temporal_entity_id == entity_id,
+        )
+    ).all()
     for output_file in output_files:
         _remove_output_file(output_file)
     return output_files
+
+
+def remove_asset_instances(entity_ids):
+    """
+    Remove the asset instances of the given entities (a list or a subquery
+    of IDs): the instances of an asset, and the instances in a scene, a shot
+    or a target asset. The output files of these instances stay.
+    """
+    instance_ids = [
+        row[0]
+        for row in AssetInstance.query.with_entities(AssetInstance.id).filter(
+            or_(
+                AssetInstance.asset_id.in_(entity_ids),
+                AssetInstance.scene_id.in_(entity_ids),
+                AssetInstance.target_asset_id.in_(entity_ids),
+                AssetInstance.entity_id.in_(entity_ids),
+            )
+        )
+    ]
+    OutputFile.query.filter(
+        OutputFile.asset_instance_id.in_(instance_ids)
+    ).update({"asset_instance_id": None}, synchronize_session=False)
+    AssetInstanceLink.query.filter(
+        or_(
+            AssetInstanceLink.entity_id.in_(entity_ids),
+            AssetInstanceLink.asset_instance_id.in_(instance_ids),
+        )
+    ).delete(synchronize_session=False)
+    AssetInstance.delete_all_by(AssetInstance.id.in_(instance_ids))
 
 
 def remove_output_files_for_project(project_id):
