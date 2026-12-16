@@ -784,7 +784,9 @@ def _encode_locally(
         raise PreviewProcessingFailedException(err)
     if high_def_path is not None:
         file_store.add_movie("previews", preview_file_id, high_def_path)
+        clear_variant_from_cache(preview_file_id, "previews", "mp4")
     file_store.add_movie("lowdef", preview_file_id, low_def_path)
+    clear_variant_from_cache(preview_file_id, "lowdef", "mp4")
     return high_def_path or low_def_path
 
 

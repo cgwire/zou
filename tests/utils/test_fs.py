@@ -1,3 +1,4 @@
+import datetime
 import os
 import tempfile
 import time
@@ -26,6 +27,30 @@ class MkdirTestCase(unittest.TestCase):
             self.assertTrue(os.path.exists(folder))
             fs.rm_rf(root)
             self.assertTrue(not os.path.exists(folder))
+
+
+class CacheFileTestCase(unittest.TestCase):
+    def test_a_copy_older_than_the_upload_is_removed(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = FakeConfig(tmp_dir)
+            path = fs.get_cache_file_path(config, "working", "some-id", "tmp")
+            now = datetime.datetime.now(tz=datetime.timezone.utc)
+            now = now.replace(tzinfo=None)
+            hour = datetime.timedelta(hours=1)
+            for uploaded_at, is_kept in [
+                (now - hour, True),
+                (now + hour, False),
+            ]:
+                with open(path, "w") as copy:
+                    copy.write("content")
+                fs.remove_stale_cache_file(
+                    config, "working", "some-id", "tmp", uploaded_at
+                )
+                self.assertEqual(os.path.exists(path), is_kept)
+            # No copy: nothing to do.
+            fs.remove_stale_cache_file(
+                config, "working", "some-id", "tmp", now
+            )
 
 
 class GetFilePathAndFileTestCase(unittest.TestCase):

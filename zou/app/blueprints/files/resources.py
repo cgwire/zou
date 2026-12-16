@@ -49,11 +49,13 @@ def send_storage_file(
     max_age=config.CLIENT_CACHE_MAX_AGE,
     last_modified=None,
     prefix="working",
+    uploaded_at=None,
 ):
     """
     Send a file from the storage. If the storage is not local, put the file
-    in a temporary cache folder before the send. The function accepts
-    conditional headers.
+    in a temporary cache folder before the send. If the cached copy is older
+    than uploaded_at, download it again. The function accepts conditional
+    headers.
     """
     extension = "tmp"
     get_local_path = file_store.get_local_file_path
@@ -67,6 +69,10 @@ def send_storage_file(
     try:
         # The lookup raises FileNotFound: it must be inside the try. Else a
         # missing binary gives a 500 and not a 404.
+        if uploaded_at is not None:
+            fs.remove_stale_cache_file(
+                config, prefix, working_file_id, extension, uploaded_at
+            )
         file_path = fs.get_file_path_and_file(
             config,
             get_local_path,
@@ -132,6 +138,9 @@ class WorkingFileFileResource(MethodView):
             last_modified=date_helpers.get_datetime_from_string(
                 working_file["updated_at"]
             ),
+            uploaded_at=files_service.get_working_file_raw(
+                working_file_id
+            ).uploaded_at,
         )
 
     @jwt_required()
@@ -191,6 +200,9 @@ class OutputFileFileResource(MethodView):
                 output_file["updated_at"]
             ),
             prefix="output",
+            uploaded_at=files_service.get_output_file_raw(
+                output_file_id
+            ).uploaded_at,
         )
 
     @jwt_required()

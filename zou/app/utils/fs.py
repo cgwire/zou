@@ -1,3 +1,4 @@
+import datetime
 import fcntl
 import glob
 import logging
@@ -160,6 +161,25 @@ def get_cache_file_path(config, prefix, instance_id, extension):
         config.TMP_DIR,
         f"cache-{prefix}-{instance_id}.{extension}",
     )
+
+
+def remove_stale_cache_file(
+    config, prefix, instance_id, extension, uploaded_at
+):
+    """
+    Remove the local copy of a file of a remote backend if the copy is older
+    than uploaded_at (a naive UTC datetime). Each host has its own copies, so
+    the host that stores a new content cannot remove all of them.
+    """
+    if config.FS_BACKEND == "local":
+        return
+    file_path = get_cache_file_path(config, prefix, instance_id, extension)
+    uploaded_at = uploaded_at.replace(tzinfo=datetime.timezone.utc)
+    try:
+        if os.path.getmtime(file_path) < uploaded_at.timestamp():
+            rm_file(file_path)
+    except FileNotFoundError:
+        pass
 
 
 def _remove_stale_parts(file_path):
