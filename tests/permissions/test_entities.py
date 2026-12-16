@@ -2,6 +2,7 @@ import json
 
 from tests.permissions.cases import DemotedRoleTestCase
 from zou.app.models.department import Department
+from zou.app.models.entity import EntityVersion
 from zou.app.services import metadata_descriptors_service, tasks_service
 
 
@@ -107,8 +108,17 @@ class HiddenMetadataTestCase(DemotedRoleTestCase):
             metadata_descriptors_service.add_metadata_descriptor(
                 self.project_id, entity_type, "Delivery", "string", [], True
             )
-            entity.update({"data": {"rig_notes": "secret", "delivery": "ok"}})
+            data = {"rig_notes": "secret", "delivery": "ok"}
+            entity.update({"data": data})
+            EntityVersion.create(
+                entity_id=entity.id, name=entity.name, data=data
+            )
         self.common_paths = [
+            f"data/tasks/{self.task.id}/full",
+            f"data/tasks/{self.shot_task.id}/full",
+            f"data/tasks/{self.edit_task.id}/full",
+            f"data/shots/{self.shot.id}/versions",
+            f"data/edits/{self.edit.id}/versions",
             f"data/assets/{self.asset.id}",
             f"data/shots/{self.shot.id}",
             f"data/edits/{self.edit.id}",

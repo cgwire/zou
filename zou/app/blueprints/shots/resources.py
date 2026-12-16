@@ -956,7 +956,11 @@ class ShotVersionsResource(MethodView):
         shot = shots_service.get_shot(shot_id)
         permissions_service.check_project_access(shot["project_id"])
         permissions_service.check_entity_access(shot["id"])
-        return shots_service.get_shot_versions(shot_id)
+        return permissions_service.mask_metadata(
+            "Shot",
+            shots_service.get_shot_versions(shot_id),
+            project_id=shot["project_id"],
+        )
 
 
 def get_quotas(resource, project_id, task_type_id=None, person_id=None):

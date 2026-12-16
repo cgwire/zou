@@ -565,6 +565,15 @@ class TaskFullResource(MethodView):
             minimal_persons=not permissions.has_admin_permissions(),
             with_emails=permissions.has_manager_permissions(),
         )
+        task["entity"] = permissions_service.mask_entity_metadata(
+            entities_service.get_for_entity_from_task(task), task["entity"]
+        )
+        for entity_type in ("Sequence", "Episode"):
+            key = entity_type.lower()
+            if key in task:
+                task[key] = permissions_service.mask_entity_metadata(
+                    entity_type, task[key]
+                )
         if permissions.has_client_permissions():
             task = entities_service.blank_task_for_client(task)
             task["persons"] = []

@@ -212,4 +212,8 @@ class EditVersionsResource(MethodView):
         edit = edits_service.get_edit(edit_id)
         permissions_service.check_project_access(edit["project_id"])
         permissions_service.check_entity_access(edit["id"])
-        return edits_service.get_edit_versions(edit_id)
+        return permissions_service.mask_metadata(
+            "Edit",
+            edits_service.get_edit_versions(edit_id),
+            project_id=edit["project_id"],
+        )
