@@ -16,19 +16,33 @@ SPECS = load_specs(__file__, "openapi.yml")
 
 
 class SearchResource(MethodView, ArgsMixin):
-    def scope_to_vendor(self, entity_type, entities):
+    def scope_to_role(self, entity_type, entities):
         """
-        Limit a search result to the data that a vendor can read. Keep the
-        entities that they have a task on, and remove the metadata that
-        only other departments can read.
+        Limit a search result to the data that the role of the user on each
+        project can read. Keep the entities that a vendor has a task on, and
+        remove the metadata that only other departments or the studio can
+        read.
 
         The listings apply these two rules already. The index does not know
         them, so it gives the whole production to all users who can access
         the project.
         """
-        return permissions_service.mask_metadata(
+        vendor_project_ids = user_service.get_project_ids_with_roles("vendor")
+        assigned = permissions_service.keep_assigned_entities(
+            [
+                entity
+                for entity in entities
+                if entity["project_id"] in vendor_project_ids
+            ]
+        )
+        return user_service.mask_metadata_by_project(
             entity_type,
-            permissions_service.keep_entities_a_vendor_reaches(entities),
+            [
+                entity
+                for entity in entities
+                if entity["project_id"] not in vendor_project_ids
+                or entity in assigned
+            ],
         )
 
     @jwt_required()
@@ -76,14 +90,14 @@ class SearchResource(MethodView, ArgsMixin):
                     minimal=not permissions.has_admin_permissions(),
                 )
         if "assets" in index_names:
-            results["assets"] = self.scope_to_vendor(
+            results["assets"] = self.scope_to_role(
                 "Asset",
                 index_service.search_assets(
                     query, project_ids, limit=limit, offset=offset
                 ),
             )
         if "shots" in index_names:
-            results["shots"] = self.scope_to_vendor(
+            results["shots"] = self.scope_to_role(
                 "Shot",
                 index_service.search_shots(
                     query, project_ids, limit=limit, offset=offset

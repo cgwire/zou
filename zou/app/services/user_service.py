@@ -58,12 +58,28 @@ def build_team_filter():
     return Project.team.contains(current_user)
 
 
-def build_related_projects_filter():
+def get_studio_projects():
+    """
+    Return the open projects whose team includes the user, without the ones
+    where the user is a client or a vendor. A route that names no project
+    finds no project role: it uses this list for the data that these roles do
+    not read.
+    """
+    outsider_project_ids = get_project_ids_with_roles("client", "vendor")
+    return [
+        project
+        for project in related_projects()
+        if project["id"] not in outsider_project_ids
+    ]
+
+
+def build_related_projects_filter(projects=None):
     """
     Return the query filter that keeps the open projects whose team
-    includes the user.
+    includes the user, or only the given projects.
     """
-    projects = related_projects()
+    if projects is None:
+        projects = related_projects()
     project_ids = [project["id"] for project in projects]
     if len(project_ids) > 0:
         return Project.id.in_(project_ids)
@@ -415,13 +431,6 @@ def get_projects(name=None):
     Return all the projects whose team includes the current user.
     """
     return serialize_projects(get_projects_query(name))
-
-
-def get_project_ids():
-    """
-    Return the ids of all the projects whose team includes the current user.
-    """
-    return [str(project.id) for project in get_projects_query()]
 
 
 def get_projects_query(name=None):

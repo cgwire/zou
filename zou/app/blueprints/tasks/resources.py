@@ -208,8 +208,9 @@ def get_person_tasks_projects(person_id):
     """
     Return the projects where the current user can list the tasks of the given
     person. An admin gets the open projects. The other roles get their own open
-    projects. Clients and vendors get none. A vendor can only ask about
-    themselves. If the person is a bot, raise PermissionDenied.
+    projects, without the ones where they are a client, or a vendor if the
+    person is not themselves. Clients and vendors get none. A vendor can only
+    ask about themselves. If the person is a bot, raise PermissionDenied.
     """
     permissions_service.check_person_is_not_bot(person_id)
     current_user = persons_service.get_current_user()
@@ -226,7 +227,14 @@ def get_person_tasks_projects(person_id):
         return []
     if permissions.has_admin_permissions():
         return projects_service.open_projects()
-    return user_service.related_projects()
+    if person_id != current_user["id"]:
+        return user_service.get_studio_projects()
+    client_project_ids = user_service.get_project_ids_with_roles("client")
+    return [
+        project
+        for project in user_service.related_projects()
+        if project["id"] not in client_project_ids
+    ]
 
 
 class PersonTasksResource(MethodView):

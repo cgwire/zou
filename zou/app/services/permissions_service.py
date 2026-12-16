@@ -378,6 +378,13 @@ def keep_entities_a_vendor_reaches(entities):
     """
     if not entities or not permissions.has_vendor_permissions():
         return entities
+    return keep_assigned_entities(entities)
+
+
+def keep_assigned_entities(entities):
+    """
+    Return the given entities that have a task of the current user.
+    """
     assigned = {
         str(entity_id)
         for (entity_id,) in Task.query.with_entities(Task.entity_id)

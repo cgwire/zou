@@ -120,6 +120,17 @@ class NewsResource(MethodView, NewsMixin):
                 raise permissions.PermissionDenied
             permissions_service.resolve_project_role(project_id)
             open_project_ids = [project_id]
+        else:
+            client_project_ids = user_service.get_project_ids_with_roles(
+                "client"
+            )
+            open_project_ids = [
+                open_project_id
+                for open_project_id in open_project_ids
+                if open_project_id not in client_project_ids
+            ]
+            if client_project_ids and not open_project_ids:
+                raise permissions.PermissionDenied
         permissions_service.block_access_to_client()
 
         return self.get_news(project_ids=open_project_ids)

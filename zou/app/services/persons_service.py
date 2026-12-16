@@ -8,7 +8,7 @@ from calendar import monthrange
 
 from dateutil import relativedelta
 from flask_jwt_extended import create_access_token, current_user, get_jti
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import selectinload
 
@@ -33,7 +33,14 @@ from zou.app.services import (
     templates_service,
 )
 from zou.app.stores import auth_tokens_store
-from zou.app.utils import cache, date_helpers, emails, events, fields
+from zou.app.utils import (
+    cache,
+    date_helpers,
+    emails,
+    events,
+    fields,
+    permissions,
+)
 from zou.app.utils.email_i18n import get_email_translation
 
 logger = logging.getLogger(__name__)
@@ -1127,20 +1134,29 @@ def create_access_token_for_raw_person(person):
     return access_token
 
 
-def build_team_exists_filter(project_id):
+def build_team_exists_filter(project_id, with_effective_role=False):
     """
     Return the query filter that keeps only the rows of the projects whose
     team includes the user. It uses EXISTS, so it never multiplies the
-    result rows.
+    result rows. If with_effective_role is True, do not keep the projects
+    where the user is a client or a vendor and the request runs with another
+    role: its response hides nothing of what these roles must not see.
     """
     current_user = get_current_user()
-    return (
-        ProjectPersonLink.query.filter(
-            ProjectPersonLink.project_id == project_id
+    query = ProjectPersonLink.query.filter(
+        ProjectPersonLink.project_id == project_id
+    ).filter(ProjectPersonLink.person_id == current_user["id"])
+    if with_effective_role:
+        hidden_roles = {"client", "vendor"} - {
+            permissions.get_effective_role()
+        }
+        query = query.filter(
+            or_(
+                ProjectPersonLink.role == None,
+                ProjectPersonLink.role.not_in(list(hidden_roles)),
+            )
         )
-        .filter(ProjectPersonLink.person_id == current_user["id"])
-        .exists()
-    )
+    return query.exists()
 
 
 def get_timezone():

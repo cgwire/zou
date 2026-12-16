@@ -126,7 +126,9 @@ def get_assets(
         query = query.filter(entities_service.build_assigned_task_filter())
     if only_user_projects:
         query = query.filter(
-            persons_service.build_team_exists_filter(Entity.project_id)
+            persons_service.build_team_exists_filter(
+                Entity.project_id, with_effective_role=True
+            )
         )
     if not query_utils.is_whole_list(page, limit, cursor_id):
         query = query.order_by(Entity.name)
@@ -189,7 +191,9 @@ def _apply_asset_and_tasks_criterions(
 
     if only_user_projects:
         query = query.filter(
-            persons_service.build_team_exists_filter(Entity.project_id)
+            persons_service.build_team_exists_filter(
+                Entity.project_id, with_effective_role=True
+            )
         )
 
     return query

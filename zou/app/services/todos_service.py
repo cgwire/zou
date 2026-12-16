@@ -462,7 +462,11 @@ def _apply_open_tasks_filters(query, filters):
     elif permissions.has_admin_permissions():
         query = query.filter(ProjectStatus.name == "Open")
     else:
-        query = query.filter(user_service.build_related_projects_filter())
+        query = query.filter(
+            user_service.build_related_projects_filter(
+                user_service.get_studio_projects()
+            )
+        )
 
     if filters.task_type_id is not None:
         query = query.filter(TaskType.id == filters.task_type_id)
@@ -784,7 +788,9 @@ def get_open_tasks_stats():
         query_stats = query_stats.filter(ProjectStatus.name == "Open")
     else:
         query_stats = query_stats.filter(
-            user_service.build_related_projects_filter()
+            user_service.build_related_projects_filter(
+                user_service.get_studio_projects()
+            )
         )
 
     stats_status = query_stats.all()
