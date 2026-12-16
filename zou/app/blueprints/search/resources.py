@@ -26,7 +26,7 @@ class SearchResource(MethodView, ArgsMixin):
         them, so it gives the whole production to all users who can access
         the project.
         """
-        return permissions_service.mask_metadata_for_vendor(
+        return permissions_service.mask_metadata(
             entity_type,
             permissions_service.keep_entities_a_vendor_reaches(entities),
         )

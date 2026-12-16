@@ -210,48 +210,49 @@ def block_access_to_client():
     return True
 
 
-def scope_criterions_to_vendor(criterions):
+def scope_criterions_to_role(criterions):
     """
-    Limit a listing, in place, to the data that a vendor can see. For all
-    other users, do not change the listing.
+    Limit a listing, in place, to the data that a vendor or a client can
+    see. For all other users, do not change the listing.
 
-    A vendor lists only the items assigned to them. The departments go
-    with the assignee. Thus the query can keep the tasks of their own
-    departments on the entities that they can access.
+    A vendor lists only the items assigned to them. The visibility of the
+    metadata goes with the criterions, because the listings with the tasks
+    mask the metadata while they build their rows.
     """
     if permissions.has_vendor_permissions():
         criterions["assigned_to"] = persons_service.get_current_user()["id"]
-        criterions["vendor_departments"] = get_vendor_departments()
+    criterions["descriptor_visibility"] = get_descriptor_visibility(
+        permissions.get_effective_role()
+    )
     return criterions
 
 
-def get_vendor_departments():
+def mask_metadata(entity_type, entities, project_id=None):
     """
-    Return the departments of the current user. If the user is not a
-    vendor, there is nothing to limit: return None.
-    """
-    if not permissions.has_vendor_permissions():
-        return None
-    return [
-        str(department.id)
-        for department in persons_service.get_current_user_raw().departments
-    ]
+    Hide, in place, the metadata that a vendor or a client must not see in
+    a listing or in a page of a listing. For all other users, do not change
+    it.
 
-
-def mask_metadata_for_vendor(entity_type, entities, project_id=None):
-    """
-    Hide, in place, the metadata that a vendor must not see in a listing
-    or in a page of a listing. For all other users, do not change it.
-
-    The listings built from criterions contain the departments. These
+    The listings built from criterions contain the visibility. These
     listings take no criterions. Thus read the scope here, in the layer
     that still knows the caller.
     """
     rows = entities["data"] if isinstance(entities, dict) else entities
-    metadata_descriptors_service.remove_not_allowed_metadata_for_vendor(
-        entity_type, get_vendor_departments(), rows, project_id
+    metadata_descriptors_service.remove_hidden_metadata(
+        entity_type,
+        get_descriptor_visibility(permissions.get_effective_role()),
+        rows,
+        project_id,
     )
     return entities
+
+
+def mask_entity_metadata(entity_type, entity):
+    """
+    Return a copy of the given entity without the metadata that a vendor or
+    a client must not see.
+    """
+    return mask_metadata(entity_type, [{**entity}])[0]
 
 
 def check_entity_access(entity_id):

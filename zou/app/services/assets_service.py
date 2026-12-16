@@ -137,9 +137,9 @@ def get_assets(
         cursor_id=cursor_id,
         serialize=lambda rows: Entity.serialize_list(rows, obj_type="Asset"),
     )
-    metadata_descriptors_service.remove_not_allowed_metadata_for_vendor(
+    metadata_descriptors_service.remove_hidden_metadata(
         "Asset",
-        criterions.get("vendor_departments"),
+        criterions.get("descriptor_visibility"),
         result["data"] if isinstance(result, dict) else result,
     )
     return result
@@ -307,21 +307,19 @@ def prepare_assets_and_tasks(
                 str(link.entity_in_id)
             )
 
-    not_allowed_map = None
-    if "vendor_departments" in criterions:
-        not_allowed_map = metadata_descriptors_service.get_not_allowed_descriptors_fields_for_vendor(
-            "Asset",
-            criterions["vendor_departments"],
-            set(row.project_id for row in asset_rows),
-        )
+    hidden_fields = metadata_descriptors_service.get_hidden_metadata_fields(
+        "Asset",
+        criterions.get("descriptor_visibility"),
+        set(row.project_id for row in asset_rows),
+    )
 
     def iterate():
         for row in asset_rows:
             asset_id = str(row.id)
             data = fields.serialize_value(row.data or {})
-            if not_allowed_map is not None:
-                data = metadata_descriptors_service.remove_not_allowed_fields_from_metadata(
-                    not_allowed_map[row.project_id], data
+            if hidden_fields:
+                data = metadata_descriptors_service.remove_metadata_fields(
+                    hidden_fields[row.project_id], data
                 )
             tasks = [
                 build_task(task_row)

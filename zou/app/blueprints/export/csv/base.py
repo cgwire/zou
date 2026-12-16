@@ -6,6 +6,7 @@ from flask_jwt_extended import jwt_required
 from zou.app.services import (
     metadata_descriptors_service,
     organisation_service,
+    permissions_service,
 )
 from zou.app.utils import csv_utils, permissions
 from zou.app.utils.openapi import load_specs, swag_from
@@ -144,7 +145,10 @@ class EntityCsvExportMixin:
         descriptors = [
             descriptor
             for descriptor in metadata_descriptors_service.get_metadata_descriptors(
-                project_id
+                project_id,
+                *permissions_service.get_descriptor_visibility(
+                    permissions.get_effective_role()
+                ),
             )
             if descriptor["entity_type"] == self.entity_type
         ]

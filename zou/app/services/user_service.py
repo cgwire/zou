@@ -27,6 +27,7 @@ from zou.app.services import (
     entities_service,
     entity_types_service,
     files_service,
+    metadata_descriptors_service,
     organisation_service,
     permissions_service,
     persons_service,
@@ -173,7 +174,9 @@ def get_assets_for_asset_type(project_id, asset_type_id):
         .filter(projects_service.build_open_project_filter())
     )
 
-    return Entity.serialize_list(query.all(), obj_type="Asset")
+    return mask_metadata_by_project(
+        "Asset", Entity.serialize_list(query.all(), obj_type="Asset")
+    )
 
 
 def get_asset_types_for_project(project_id):
@@ -217,7 +220,9 @@ def get_sequences_for_project(project_id):
         .filter(projects_service.build_open_project_filter())
     )
 
-    return Entity.serialize_list(query.all(), obj_type="Sequence")
+    return mask_metadata_by_project(
+        "Sequence", Entity.serialize_list(query.all(), obj_type="Sequence")
+    )
 
 
 def get_project_episodes(project_id):
@@ -245,7 +250,9 @@ def get_project_episodes(project_id):
         .filter(projects_service.build_open_project_filter())
     )
 
-    return Entity.serialize_list(query.all(), obj_type="Episode")
+    return mask_metadata_by_project(
+        "Episode", Entity.serialize_list(query.all(), obj_type="Episode")
+    )
 
 
 def get_shots_for_sequence(sequence_id):
@@ -265,7 +272,9 @@ def get_shots_for_sequence(sequence_id):
         .filter(projects_service.build_open_project_filter())
     )
 
-    return Entity.serialize_list(query.all(), obj_type="Shot")
+    return mask_metadata_by_project(
+        "Shot", Entity.serialize_list(query.all(), obj_type="Shot")
+    )
 
 
 def get_scenes_for_sequence(sequence_id):
@@ -285,7 +294,9 @@ def get_scenes_for_sequence(sequence_id):
         .filter(projects_service.build_open_project_filter())
     )
 
-    return Entity.serialize_list(query.all(), obj_type="Scene")
+    return mask_metadata_by_project(
+        "Scene", Entity.serialize_list(query.all(), obj_type="Scene")
+    )
 
 
 def get_open_projects(name=None):
@@ -355,6 +366,24 @@ def get_descriptor_visibilities(project_ids):
             (role_project_ids, for_client, vendor_departments)
         )
     return descriptor_visibilities
+
+
+def mask_metadata_by_project(entity_type, entities):
+    """
+    Hide, in place, the metadata that the current user must not see in a list
+    of entities of any project. Use the role of the user on each project.
+    """
+    entities_by_project = defaultdict(list)
+    for entity in entities:
+        entities_by_project[entity["project_id"]].append(entity)
+    for project_ids, *visibility in get_descriptor_visibilities(
+        list(entities_by_project)
+    ):
+        for project_id in project_ids:
+            metadata_descriptors_service.remove_hidden_metadata(
+                entity_type, visibility, entities_by_project[project_id]
+            )
+    return entities
 
 
 def get_open_project_ids():

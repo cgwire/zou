@@ -33,6 +33,7 @@ class AssetsCsvExport(EntityCsvExportMixin, MethodView):
         criterions = query.get_query_criterions_from_request(request)
         query.check_criterion_id_format(criterions, ["id", "episode_id"])
         criterions["project_id"] = project["id"]
+        permissions_service.scope_criterions_to_role(criterions)
 
         self.task_type_map = task_types_service.get_task_type_map()
         self.task_status_map = task_types_service.get_task_status_map()

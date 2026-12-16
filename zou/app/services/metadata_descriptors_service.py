@@ -647,55 +647,52 @@ def reorder_metadata_descriptors_on_projects(
     return updated
 
 
-def get_not_allowed_descriptors_fields_for_vendor(
-    entity_type="Asset", departments=None, projects_ids=None
-):
+def get_hidden_metadata_fields(entity_type, visibility, project_ids):
     """
-    Return, for each project, the metadata field names that a vendor of the
-    given departments must not see: the descriptors restricted to departments
-    that the vendor is not a member of.
+    Return, for each project, the metadata field names that the caller must
+    not see. The visibility is the (for_client, vendor_departments) pair that
+    permissions_service.get_descriptor_visibility returns. It hides from a
+    client the descriptors that are not published to clients. It hides from a
+    vendor the descriptors restricted to departments that the vendor is not a
+    member of. If it hides nothing, or if it is None, return an empty dict.
     """
-    if departments is None:
-        departments = []
-    if projects_ids is None:
-        projects_ids = []
-    not_allowed_descriptors_field_names = {}
-    for project_id in projects_ids:
-        not_allowed_descriptors_field_names[project_id] = [
+    for_client, vendor_departments = visibility or (False, None)
+    if not for_client and vendor_departments is None:
+        return {}
+
+    def is_hidden(descriptor):
+        if for_client:
+            return not descriptor["for_client"]
+        return descriptor["departments"] != [] and not set(
+            vendor_departments
+        ) & set(descriptor["departments"])
+
+    return {
+        project_id: [
             descriptor["field_name"]
             for descriptor in get_metadata_descriptors(project_id)
             if descriptor["entity_type"] == entity_type
-            and descriptor["departments"] != []
-            and len(set(departments) & set(descriptor["departments"])) == 0
+            and is_hidden(descriptor)
         ]
-    return not_allowed_descriptors_field_names
-
-
-def remove_not_allowed_fields_from_metadata(
-    not_allowed_descriptors_field_names=None, data=None
-):
-    """
-    Return the given metadata without the fields that the caller must not
-    see.
-    """
-    if not_allowed_descriptors_field_names is None:
-        not_allowed_descriptors_field_names = []
-    if data is None:
-        data = {}
-    return {
-        key: value
-        for key, value in data.items()
-        if key not in not_allowed_descriptors_field_names
+        for project_id in project_ids
     }
 
 
-def remove_not_allowed_metadata_for_vendor(
-    entity_type, departments, entities, project_id=None
-):
+def remove_metadata_fields(field_names, data):
     """
-    Remove from a serialized listing, in place, the metadata that a vendor of
-    the given departments must not see. If departments is None, remove
-    nothing.
+    Return the given metadata without the given fields.
+    """
+    return {
+        key: value
+        for key, value in (data or {}).items()
+        if key not in field_names
+    }
+
+
+def remove_hidden_metadata(entity_type, visibility, entities, project_id=None):
+    """
+    Remove from a serialized listing, in place, the metadata that the caller
+    must not see. See get_hidden_metadata_fields for the visibility.
 
     The listings that carry the tasks select their columns one by one and
     mask them while they build their rows. These listings return full
@@ -703,16 +700,15 @@ def remove_not_allowed_metadata_for_vendor(
     this function removes them. Some of these listings remove the project
     from the entities, thus the caller gives a default project_id.
     """
-    if departments is None:
-        return entities
-    not_allowed_map = get_not_allowed_descriptors_fields_for_vendor(
+    hidden_fields = get_hidden_metadata_fields(
         entity_type,
-        departments,
+        visibility,
         set(entity.get("project_id") or project_id for entity in entities),
     )
-    for entity in entities:
-        entity["data"] = remove_not_allowed_fields_from_metadata(
-            not_allowed_map[entity.get("project_id") or project_id],
-            entity["data"],
-        )
+    if hidden_fields:
+        for entity in entities:
+            entity["data"] = remove_metadata_fields(
+                hidden_fields[entity.get("project_id") or project_id],
+                entity["data"],
+            )
     return entities

@@ -138,6 +138,15 @@ class EntitiesResource(BaseModelsResource, EntityEventMixin):
             entity["type"] = entity_types_service.get_base_entity_type_name(
                 entity
             )
+        for entity_type in {entity["type"] for entity in entities}:
+            user_service.mask_metadata_by_project(
+                entity_type,
+                [
+                    entity
+                    for entity in entities
+                    if entity["type"] == entity_type
+                ],
+            )
         return entities
 
 
@@ -162,6 +171,9 @@ class EntityResource(BaseModelResource, EntityEventMixin):
     def check_read_permissions(self, entity):
         permissions_service.check_project_access(entity["project_id"])
         permissions_service.check_entity_access(entity["id"])
+
+    def clean_get_result(self, entity):
+        return permissions_service.mask_metadata(entity["type"], [entity])[0]
 
     def check_update_permissions(self, entity, data):
         return permissions_service.check_metadata_department_access(
@@ -334,7 +346,7 @@ class EntityResource(BaseModelResource, EntityEventMixin):
             self.clear_entity_type_cache(entity_dict)
 
             self.emit_update_event(entity_dict)
-            return entity_dict, 200
+            return self.clean_get_result(entity_dict), 200
 
         except StatementError as exception:
             # This block answers only malformed values. The application

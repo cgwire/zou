@@ -60,7 +60,11 @@ class EditsCsvExport(EntityCsvExportMixin, MethodView):
         permissions_service.block_access_to_vendor()
 
     def get_edits_data(self, project_id):
-        results = edits_service.get_edits_and_tasks({"project_id": project_id})
+        results = edits_service.get_edits_and_tasks(
+            permissions_service.scope_criterions_to_role(
+                {"project_id": project_id}
+            )
+        )
         return sorted(
             results,
             key=lambda edit: (edit["episode_name"], edit["name"]),
