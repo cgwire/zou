@@ -279,8 +279,11 @@ class AssetWriteTestCase(AssetsTestCase):
     def test_update_asset(self):
         asset_id = str(self.asset.id)
         assets_service.get_asset(asset_id)
+        events = self.capture_events("asset:update")
         asset = assets_service.update_asset(asset_id, {"name": "New name"})
         self.assertEqual(asset["name"], "New name")
+        # Every connected account gets this event: it gives no content.
+        self.assertNotIn("data", events[0])
         # Read back through the memoized path, which the update has to drop.
         self.assertEqual(
             assets_service.get_asset(asset_id)["name"], "New name"

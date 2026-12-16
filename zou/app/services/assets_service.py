@@ -571,7 +571,7 @@ def update_asset(asset_id, data, index=True):
         index_service.index_asset(asset)
     events.emit(
         "asset:update",
-        {"asset_id": asset_id, "data": data},
+        {"asset_id": asset_id},
         project_id=str(asset.project_id),
     )
     clear_asset_cache(asset_id)
