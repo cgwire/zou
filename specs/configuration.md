@@ -13,7 +13,7 @@ fails when one is added to the code and not here, or documented and no longer re
 | `DEBUG_PORT` | 5000 | Port of the development server |
 | `SECRET_KEY` | mysecretkey | Flask secret, also the JWT signing key. The HTTP server refuses to start with the default outside `DEBUG`; the CLI and the tests are exempt |
 | `DOMAIN_NAME` | localhost:8080 | Public host of the instance, used in the links of the emails and in the OIDC and SAML redirect URIs |
-| `DOMAIN_PROTOCOL` | https | Public scheme of the instance |
+| `DOMAIN_PROTOCOL` | https | Public scheme of the instance. Set it to `https` explicitly to make the session cookies `Secure`: the browsers then never send them over HTTP |
 | `CORS_ALLOWED_ORIGINS` | (none) | Semicolon-separated origins allowed to call the API from a browser; CORS is disabled when empty |
 | `CLIENT_CACHE_MAX_AGE` | 604800 | `Cache-Control: max-age` of the served pictures and movies, in seconds |
 | `MEDIA_MAX_CONCURRENT_REQUESTS` | 0 | Picture and movie downloads (`GET`/`HEAD` on `/pictures/` and `/movies/`) one worker process handles at once; the others wait, so a burst of thumbnails cannot starve the rest of the API. `0` disables the limit |

@@ -71,6 +71,11 @@ JWT_REFRESH_COOKIE_PATH = "/auth/refresh-token"
 JWT_COOKIE_CSRF_PROTECT = False
 JWT_SESSION_COOKIE = False
 JWT_COOKIE_SAMESITE = "Lax"
+# A browser sends a Secure cookie over HTTPS only. The code takes https when
+# DOMAIN_PROTOCOL is not set, but a studio that uses HTTP without setting it
+# could not log in any more. So only an explicit https counts here.
+JWT_COOKIE_SECURE = os.getenv("DOMAIN_PROTOCOL") == "https"
+SESSION_COOKIE_SECURE = JWT_COOKIE_SECURE
 JWT_IDENTITY_CLAIM = "sub"
 
 CORS_ALLOWED_ORIGINS = env_to_list("CORS_ALLOWED_ORIGINS")
