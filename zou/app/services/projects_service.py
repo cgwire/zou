@@ -726,14 +726,17 @@ def set_asset_type_workflow(project_id, asset_type_id, task_type_ids):
     again.
     """
     project = get_project_raw(project_id)
-    if asset_type_id not in {str(at.id) for at in project.asset_types}:
+    # A project that lists no asset type accepts all of them.
+    if project.asset_types and asset_type_id not in {
+        str(at.id) for at in project.asset_types
+    }:
         raise WrongParameterException(
             f"Asset type {asset_type_id} is not in project {project_id}."
         )
     asset_task_type_ids = {
         str(task_type.id)
         for task_type in project.task_types
-        if task_type.for_entity == "Asset"
+        if (task_type.for_entity or "Asset") == "Asset"
     }
     wanted_ids = set(task_type_ids)
     invalid_ids = wanted_ids - asset_task_type_ids

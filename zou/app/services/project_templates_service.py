@@ -494,14 +494,17 @@ def set_template_asset_type_workflow(
     removes the workflow, so the asset type uses the studio workflow again.
     """
     template = _ensure_template_exists(template_id)
-    if asset_type_id not in {str(at.id) for at in template.asset_types}:
+    # A template that lists no asset type accepts all of them.
+    if template.asset_types and asset_type_id not in {
+        str(at.id) for at in template.asset_types
+    }:
         raise WrongParameterException(
             f"Asset type {asset_type_id} is not in template {template_id}."
         )
     asset_task_type_ids = {
         str(task_type.id)
         for task_type in template.task_types
-        if task_type.for_entity == "Asset"
+        if (task_type.for_entity or "Asset") == "Asset"
     }
     wanted_ids = set(task_type_ids)
     invalid_ids = wanted_ids - asset_task_type_ids

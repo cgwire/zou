@@ -1087,6 +1087,16 @@ class ProjectAssetTypeWorkflowTestCase(ApiDBTestCase):
         self.put(self.route, {"task_type_ids": []})
         self.assertEqual(self.workflows(), {})
 
+    def test_a_project_without_asset_types_accepts_all_of_them(self):
+        projects_service.remove_asset_type_setting(
+            self.project_id, self.asset_type_id
+        )
+        TaskType.get(self.shaders_id).update({"for_entity": None})
+        self.put(self.route, {"task_type_ids": [self.shaders_id]})
+        self.assertEqual(
+            self.workflows(), {self.asset_type_id: [self.shaders_id]}
+        )
+
     def test_settings_of_an_unknown_project_are_not_found(self):
         for path in [
             f"asset-types/{self.asset_type_id}",
@@ -1106,6 +1116,10 @@ class ProjectAssetTypeWorkflowTestCase(ApiDBTestCase):
         )
         self.put(self.route, {"task_type_ids": [str(other_type.id)]}, 400)
         self.put(self.route, {}, 400)
+        self.generate_fixture_asset_types()
+        projects_service.add_asset_type_setting(
+            self.project_id, str(self.asset_type_character.id)
+        )
         projects_service.remove_asset_type_setting(
             self.project_id, self.asset_type_id
         )
