@@ -460,6 +460,25 @@ class CreateCommentTestCase(CommentsTestCase):
                 sibling_status_id,
             )
 
+    def test_an_error_in_a_copy_leaves_the_status_applied(self):
+        self.generate_fixture_shot_task(
+            name="main", task_type_id=self.task_type_modeling.id
+        )
+        wfa_status_id = str(self.wfa_status["id"])
+        with patch.object(
+            comments_service, "_handle_hashtags", side_effect=RuntimeError
+        ), self.assertRaises(RuntimeError):
+            comments_service.create_comment(
+                person_id=self.person_id,
+                task_id=str(self.task.id),
+                task_status_id=wfa_status_id,
+                text="Please check #modeling",
+            )
+        self.assertEqual(
+            tasks_service.get_task(str(self.task.id))["task_status_id"],
+            wfa_status_id,
+        )
+
     def test_the_hashtags_can_be_left_alone(self):
         modeling_task = self.generate_fixture_shot_task(
             name="main", task_type_id=self.task_type_modeling.id

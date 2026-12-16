@@ -167,9 +167,6 @@ def create_comment(
         for_client=for_client,
     )
 
-    if with_hashtags:
-        _handle_hashtags(author, task_type, task, text, posted_comments)
-
     # Read the value from the row: get_task is memoized, and a sync import
     # updates the row but does not remove that cache entry.
     previous_task_status_id = str(
@@ -177,6 +174,10 @@ def create_comment(
     )
     task, status_changed = _manage_status_change(task_status, task, comment)
     _manage_subscriptions(task, comment, status_changed)
+    # After the status: an error in a copy must not leave this comment without
+    # its status change.
+    if with_hashtags:
+        _handle_hashtags(author, task_type, task, text, posted_comments)
     comment["task_status"] = task_status
     # The author as the comment list gives it. A manager can post in the name
     # of another person and must not read their contract, phone, or salary.
