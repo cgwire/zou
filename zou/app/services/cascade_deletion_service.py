@@ -1,5 +1,6 @@
 import uuid
 
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -247,9 +248,14 @@ def remove_project(project_id):
         BudgetEntry.delete_all_by(budget_id=budget.id)
         budget.delete()
 
+    entity_ids = select(Entity.id).where(Entity.project_id == project_id)
+    # The shots of other projects that cast a shared asset of this one.
+    casting_shots = _get_shots_casting(entity_ids, project_id)
     EntityLink.query.filter(
-        EntityLink.entity_in_id == Entity.id,
-        Entity.project_id == project_id,
+        or_(
+            EntityLink.entity_in_id.in_(entity_ids),
+            EntityLink.entity_out_id.in_(entity_ids),
+        )
     ).delete()
     EntityConceptLink.query.filter(
         EntityConceptLink.entity_in_id == Entity.id,
@@ -269,6 +275,8 @@ def remove_project(project_id):
     ApiEvent.delete_all_by(project_id=project_id)
     deletion_service.remove_output_files_for_project(project_id)
     Entity.delete_all_by(project_id=project_id)
+    for shot in casting_shots:
+        breakdown_service.refresh_shot_casting_stats(shot)
 
     descriptors = MetadataDescriptor.query.filter_by(project_id=project_id)
     for descriptor in descriptors:
@@ -319,6 +327,25 @@ def remove_empty_project(project_id):
         remove_person(str(preview_account.id), force=True)
         persons_service.clear_person_cache()
     events.emit("project:delete", {"project_id": project_id})
+
+
+def _get_shots_casting(asset_ids, project_id):
+    """
+    Return the shots out of the given project that cast one of the given
+    assets.
+    """
+    return [
+        {"id": str(shot.id), "project_id": str(shot.project_id)}
+        for shot in Entity.query.join(
+            EntityLink, EntityLink.entity_in_id == Entity.id
+        )
+        .filter(EntityLink.entity_out_id.in_(asset_ids))
+        .filter(Entity.project_id != project_id)
+        .filter(
+            Entity.entity_type_id == entity_types_service.get_shot_type()["id"]
+        )
+        .distinct()
+    ]
 
 
 def remove_preview_account(project_id):
