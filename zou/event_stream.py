@@ -7,8 +7,9 @@ between processes through the Redis message_queue. BUT the state below
 (socket_tokens, socket_users, rooms_data, joined_rooms) is in the memory
 of this process.
 
-The API publishes its events to the whole /events namespace: each
-connected socket gets each event. If Redis is not available, the API
+The API publishes the events of a project to the sockets of its team and
+of the admins, and the other events to the whole /events namespace (see
+publisher_store.get_event_rooms). If Redis is not available, the API
 events do not get here, but the preview room events of this process
 still get to their room.
 
@@ -54,6 +55,8 @@ app = create_app()
 
 from zou.app.exceptions import WrongIdFormatException
 from zou.app.services.permissions_service import check_playlist_room_access
+from zou.app.stores.publisher_store import ADMIN_ROOM, get_person_room
+from zou.app.utils import permissions
 
 # The access token of the connections that sent it in the socket.io auth
 # payload, by socket id. The other connections use the handshake request.
@@ -293,6 +296,9 @@ def connected(auth):
         app.logger.info(f"New websocket client refused: {message}")
         raise ConnectionRefusedError(message)
     socket_users[request.sid] = _current_user_id()
+    join_room(get_person_room(_current_user_id()))
+    if permissions.has_admin_permissions():
+        join_room(ADMIN_ROOM)
     app.logger.info("New websocket client connected")
 
 
