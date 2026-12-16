@@ -2,7 +2,10 @@ from flask import abort
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
-from zou.app.services import metadata_descriptors_service
+from zou.app.services import (
+    metadata_descriptors_service,
+    organisation_service,
+)
 from zou.app.utils import csv_utils, permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
@@ -50,6 +53,7 @@ class EntityCsvExportMixin:
 
     entity_type = None
     entity_headers = []
+    hours_by_day = None
 
     def build_entity_columns(self, result):
         raise NotImplementedError
@@ -153,6 +157,16 @@ class EntityCsvExportMixin:
 
         return columns
 
+    def get_hours_by_day(self):
+        """
+        Return the length of a day for the organisation. Read it only once
+        for each export: the resource lives for one request.
+        """
+        if self.hours_by_day is None:
+            organisation = organisation_service.get_organisation()
+            self.hours_by_day = organisation["hours_by_day"] or 8
+        return self.hours_by_day
+
     def get_time_spent(self, result):
         time_spent = 0
         for task in result["tasks"]:
@@ -160,6 +174,6 @@ class EntityCsvExportMixin:
                 time_spent += task["duration"]
 
         if time_spent > 0:
-            time_spent = time_spent / 8.0 / 60.0
+            time_spent = time_spent / self.get_hours_by_day() / 60.0
 
         return f"{time_spent:.2f}"
