@@ -731,6 +731,7 @@ class NewInstanceOutputFileResource(MethodView):
                 "name": body.name,
                 "representation": body.representation,
                 "separator": body.sep,
+                "nb_elements": int(body.nb_elements),
             }
             # Refuse a missing or wrong file tree before the file exists.
             self.get_path_info(
@@ -786,6 +787,7 @@ class NewInstanceOutputFileResource(MethodView):
         task_type=None,
         name="main",
         representation="",
+        nb_elements=1,
         separator="/",
     ):
         folder_path = file_tree_service.get_instance_folder_path(
@@ -807,6 +809,7 @@ class NewInstanceOutputFileResource(MethodView):
             output_type=output_type,
             task_type=task_type,
             name=name,
+            nb_elements=nb_elements,
         )
         return folder_path, file_name
 
