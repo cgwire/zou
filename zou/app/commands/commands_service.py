@@ -555,10 +555,11 @@ def push_project_to_target(
 ):
     """
     Push the project named ``project_name`` from the local instance to
-    ``target`` through the /import/kitsu/* routes.
+    ``target`` through the /import/kitsu/* routes. Return the number of
+    rows that the target refused.
     """
     with app.app_context():
-        sync_service.push_project_data(
+        return sync_service.push_project_data(
             target,
             login,
             password,

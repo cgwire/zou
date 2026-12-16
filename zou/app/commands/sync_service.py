@@ -380,9 +380,9 @@ def push_project_data(
     /import/kitsu/* routes. The reference data (persons, departments, task
     types and statuses, asset types, studios) must already exist on the target
     with the same UUIDs. If not, the batches fail on a foreign-key violation.
-    If a batch fails, the function logs it and continues the push. If the
-    project does not exist locally, raise a ClickException. The CLI prints this
-    exception without a traceback.
+    If a batch fails, the function logs it and continues the push. Return the
+    number of failed rows. If the project does not exist locally, raise a
+    ClickException. The CLI prints this exception without a traceback.
 
     ``throttle`` is a pause (in seconds) between each batch POST. Use it to
     decrease the load on the target instance. If the default rate causes
@@ -404,9 +404,9 @@ def push_project_data(
     project_id = str(project.id)
     logger.info(f"Pushing {project.name} ({project_id}) to {target}...")
 
-    _push_project(project, silent=silent)
+    failed = _push_project(project, silent=silent)
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/metadata-descriptors",
         MetadataDescriptor.query.filter_by(project_id=project_id),
         batch_size=batch_size,
@@ -414,7 +414,7 @@ def push_project_data(
         silent=silent,
         relations=True,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/milestones",
         Milestone.query.filter_by(project_id=project_id),
         batch_size=batch_size,
@@ -434,7 +434,7 @@ def push_project_data(
         ("ConceptFolder", _build_type_filter("ConceptFolder")),
         ("Concept", _build_type_filter("Concept")),
     ):
-        _push_query(
+        failed += _push_query(
             "/import/kitsu/entities",
             Entity.query.filter(
                 Entity.project_id == project_id, entity_type_filter
@@ -445,14 +445,14 @@ def push_project_data(
             label=f"/import/kitsu/entities ({label})",
         )
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/schedule-items",
         ScheduleItem.query.filter_by(project_id=project_id),
         batch_size=batch_size,
         throttle=throttle,
         silent=silent,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/entity-links",
         EntityLink.query.join(
             Entity, EntityLink.entity_in_id == Entity.id
@@ -462,28 +462,28 @@ def push_project_data(
         silent=silent,
     )
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/tasks",
         Task.query.filter_by(project_id=project_id),
         batch_size=batch_size,
         throttle=throttle,
         silent=silent,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/subscriptions",
         Subscription.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
         throttle=throttle,
         silent=silent,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/notifications",
         Notification.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
         throttle=throttle,
         silent=silent,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/time-spents",
         TimeSpent.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
@@ -491,7 +491,7 @@ def push_project_data(
         silent=silent,
     )
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/comments",
         Comment.query.join(Task, Comment.object_id == Task.id).filter(
             Task.project_id == project_id
@@ -501,7 +501,7 @@ def push_project_data(
         silent=silent,
         relations=True,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/preview-files",
         PreviewFile.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
@@ -514,7 +514,7 @@ def push_project_data(
         strip_fields=["source_file_id"],
     )
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/attachment-files",
         AttachmentFile.query.join(Comment)
         .join(Task, Comment.object_id == Task.id)
@@ -523,7 +523,7 @@ def push_project_data(
         throttle=throttle,
         silent=silent,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/news",
         News.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
@@ -531,7 +531,7 @@ def push_project_data(
         silent=silent,
     )
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/playlists",
         Playlist.query.filter_by(project_id=project_id),
         batch_size=batch_size,
@@ -539,7 +539,7 @@ def push_project_data(
         silent=silent,
         relations=True,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/build-jobs",
         BuildJob.query.join(Playlist).filter(
             Playlist.project_id == project_id
@@ -550,6 +550,7 @@ def push_project_data(
     )
 
     logger.info(f"Push of {project.name} complete.")
+    return failed
 
 
 def _build_type_filter(name):
@@ -573,10 +574,11 @@ def _push_query(
 ):
     """
     Get the rows of a query page by page (offset+limit) and POST one batch at a
-    time. If a batch fails, log it and count it, but do not raise. The function
-    does not load the full table into memory before the first POST. This is
-    important on large tables (comments, preview-files), mostly when
-    ``relations=True`` adds joined lookups for each row.
+    time. If a batch fails, log it and count it, but do not raise. Return the
+    number of failed rows. The function does not load the full table into
+    memory before the first POST. This is important on large tables (comments,
+    preview-files), mostly when ``relations=True`` adds joined lookups for
+    each row.
 
     The function uses offset+limit, not ``yield_per``, because some models have
     eager loaders on their collections (joinedload/subqueryload), and
@@ -587,7 +589,7 @@ def _push_query(
     total_expected = query.count()
     if total_expected == 0:
         logger.info(f"  {display}: nothing to push")
-        return
+        return 0
 
     logger.info(f"  {display}: pushing {total_expected} rows...")
 
@@ -632,11 +634,13 @@ def _push_query(
         )
     else:
         logger.info(f"  {display}: pushed {total} rows")
+    return failed
 
 
 def _push_project(project, silent=True):
     """
-    POST the project itself to the target instance.
+    POST the project itself to the target instance. Return the number of
+    failed rows.
     """
     path = "/import/kitsu/projects"
     post_path = f"{path}?silent=true" if silent else path
@@ -644,8 +648,9 @@ def _push_project(project, silent=True):
         gazu.client.post(post_path, [project.serialize(relations=True)])
     except Exception:
         logger.error(f"  {path}: failed", exc_info=1)
-    else:
-        logger.info(f"  {path}: pushed")
+        return 1
+    logger.info(f"  {path}: pushed")
+    return 0
 
 
 def add_time_window(path, minutes):

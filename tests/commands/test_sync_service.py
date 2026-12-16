@@ -909,7 +909,7 @@ class PushProjectDataTestCase(ApiDBTestCase):
         ), mock.patch.object(sync_service.gazu, "log_in"), mock.patch.object(
             sync_service.gazu.client, "post"
         ) as post:
-            sync_service.push_project_data(
+            failed = sync_service.push_project_data(
                 "http://target", "login", "password", self.project.name
             )
             pushed = [
@@ -918,7 +918,13 @@ class PushProjectDataTestCase(ApiDBTestCase):
                 if call.args[0].startswith("/import/kitsu/entities")
                 for item in call.args[1]
             ]
+            post.side_effect = Exception("timeout")
+            all_failed = sync_service.push_project_data(
+                "http://target", "login", "password", self.project.name
+            )
         self.assertCountEqual(pushed, entity_ids)
+        self.assertEqual(failed, 0)
+        self.assertGreaterEqual(all_failed, len(entity_ids) + 1)
 
 
 class PushQueryTestCase(ApiDBTestCase):

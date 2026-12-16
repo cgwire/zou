@@ -755,7 +755,7 @@ def sync_push(target, project, batch_size, throttle, broadcast):
     from zou.app.commands import commands_service as commands
 
     login, password = _get_sync_credentials()
-    commands.push_project_to_target(
+    failed = commands.push_project_to_target(
         target,
         login,
         password,
@@ -764,6 +764,8 @@ def sync_push(target, project, batch_size, throttle, broadcast):
         throttle=throttle,
         silent=not broadcast,
     )
+    if failed:
+        fail(f"{failed} rows are not pushed, see the log above.")
 
 
 @cli.command()
