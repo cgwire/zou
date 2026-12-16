@@ -98,8 +98,12 @@ class MovieTestCase(unittest.TestCase):
         with open(self.video_only_path, "rb") as source:
             uploaded = FileStorage(source, filename="clip.webm")
             saved_path = movie.save_file(self.tmpdir, "abc", uploaded)
-        self.assertEqual(os.path.basename(saved_path), "abc.webm.tmp")
+            other_path = movie.save_file(self.tmpdir, "abc", uploaded)
+        self.assertRegex(
+            os.path.basename(saved_path), r"^abc_[0-9a-f]{32}\.webm\.tmp$"
+        )
         self.assertTrue(os.path.exists(saved_path))
+        self.assertNotEqual(saved_path, other_path)
 
     def test_empty_soundtrack_path_keeps_the_container(self):
         # A four letter extension used to be read as "tmp" then as the

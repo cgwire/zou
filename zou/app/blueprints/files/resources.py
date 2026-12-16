@@ -1,4 +1,5 @@
 import os
+import uuid
 
 from flask import current_app, request, send_file as flask_send_file
 from flask.views import MethodView
@@ -110,7 +111,8 @@ class WorkingFileFileResource(MethodView):
         """
         uploaded_file = request.files["file"]
         tmp_folder = current_app.config["TMP_DIR"]
-        file_name = f"working-file-{working_file_id}"
+        # Unique: two uploads of the same file can run at the same time.
+        file_name = f"working-file-{working_file_id}-{uuid.uuid4().hex}"
         file_path = os.path.join(tmp_folder, file_name)
         uploaded_file.save(file_path)
         return file_path
@@ -200,7 +202,8 @@ class OutputFileFileResource(MethodView):
         self.check_upload_access(output_file_id)
         uploaded_file = request.files["file"]
         file_path = os.path.join(
-            current_app.config["TMP_DIR"], f"output-file-{output_file_id}"
+            current_app.config["TMP_DIR"],
+            f"output-file-{output_file_id}-{uuid.uuid4().hex}",
         )
         uploaded_file.save(file_path)
         output_file = files_service.store_output_file_content(

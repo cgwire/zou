@@ -48,13 +48,14 @@ def log_ffmpeg_error(e, action):
 def save_file(tmp_folder, instance_id, file_to_save):
     """
     Save the given flask file in tmp_folder as
-    `<instance_id><extension>.tmp` and return its path. Use this function
-    only for temporary storage.
+    `<instance_id>_<unique suffix><extension>.tmp` and return its path. Use
+    this function only for temporary storage.
     """
     # Keep the real extension with its dot: the later steps rebuild their
     # temporary names from it.
     extension = os.path.splitext(file_to_save.filename or "")[1].lower()
-    file_name = f"{instance_id}{extension}.tmp"
+    # Two uploads for the same instance must not write to the same file.
+    file_name = f"{instance_id}_{uuid.uuid4().hex}{extension}.tmp"
     file_path = os.path.join(tmp_folder, file_name)
     file_to_save.save(file_path)
     return file_path
