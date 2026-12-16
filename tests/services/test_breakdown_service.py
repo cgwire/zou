@@ -927,6 +927,30 @@ class CastingReadyStatsTestCase(ApiDBTestCase):
         # ready for compositing.
         self.assert_ready_counts(2, 2, 1)
 
+    def test_refresh_casting_stats_uses_the_project_of_the_shot(self):
+        """
+        A shared asset of a library is cast here: the library does not
+        order the same task types, and its listeners have nothing to do.
+        """
+        self.generate_fixture_project_standard()
+        shared = self.generate_fixture_asset(
+            "Shared", project_id=self.project_standard.id
+        )
+        shared_id = str(shared.id)
+        shared.update({"is_shared": True})
+        self.cast_in_the_shot(self.asset_id, shared_id)
+        self.set_ready_for(self.asset_id, self.animation_id)
+        captured = self.capture_events("task:update-casting-stats")
+
+        breakdown_service.refresh_casting_stats(
+            assets_service.get_asset(shared_id)
+        )
+
+        self.assert_ready_counts(2, 2, 1)
+        self.assertEqual(
+            {event["project_id"] for event in captured}, {self.project_id}
+        )
+
     def test_an_archived_asset_stops_counting(self):
         self.cast_in_the_shot(self.asset_id, self.asset_character_id)
         self.set_ready_for(self.asset_id, self.animation_id)

@@ -1346,15 +1346,19 @@ def refresh_casting_stats(asset):
     """
     For each shot that includes the given asset, compute for each related
     task the number of available assets. Save the result on the task level.
+    A shared asset can be cast in the shots of other projects.
     """
 
-    cast_in = get_cast_in(asset["id"])
-    shots = [entity for entity in cast_in if "shot_id" in entity]
-    priority_map = _get_task_type_priority_map(asset["project_id"])
-    for shot in shots:
+    priority_maps = {}
+    for entity in get_cast_in(asset["id"]):
+        if "shot_id" not in entity:
+            continue
+        project_id = str(Entity.get(entity["shot_id"]).project_id)
+        if project_id not in priority_maps:
+            priority_maps[project_id] = _get_task_type_priority_map(project_id)
         refresh_shot_casting_stats(
-            {"id": shot["shot_id"], "project_id": asset["project_id"]},
-            priority_map,
+            {"id": entity["shot_id"], "project_id": project_id},
+            priority_maps[project_id],
         )
     return asset
 
