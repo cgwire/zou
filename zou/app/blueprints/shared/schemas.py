@@ -4,12 +4,28 @@ blueprint. Use them with `validate_request_body()`. Then each error names
 its field, and the routes work as the other routes of the codebase do.
 """
 
-from typing import Any, List, Optional
+import json
+from typing import Annotated, Any, List, Optional
 from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import AfterValidator, Field, field_validator
 
 from zou.app.utils.validation import BaseSchema
+
+# A share link is enough to write, without an account: bound what it stores.
+MAX_TEXT_LENGTH = 20_000
+
+
+def check_checklist_size(checklist):
+    """
+    Refuse a checklist longer than the longest text of a comment.
+    """
+    if len(json.dumps(checklist)) > MAX_TEXT_LENGTH:
+        raise ValueError("The checklist is too long.")
+    return checklist
+
+
+Checklist = Annotated[List[Any], AfterValidator(check_checklist_size)]
 
 
 class CreateGuestSchema(BaseSchema):
@@ -20,10 +36,12 @@ class CreateGuestSchema(BaseSchema):
 
     first_name: Optional[str] = Field(
         "Guest",
+        max_length=80,
         description="First name of the guest reviewer",
     )
     last_name: Optional[str] = Field(
         "",
+        max_length=80,
         description="Last name of the guest reviewer",
     )
     guest_id: Optional[UUID] = Field(
@@ -58,9 +76,10 @@ class CreateGuestCommentSchema(BaseSchema):
     )
     text: Optional[str] = Field(
         "",
+        max_length=MAX_TEXT_LENGTH,
         description="Comment body",
     )
-    checklist: Optional[List[Any]] = Field(
+    checklist: Optional[Checklist] = Field(
         None,
         description="Optional checklist entries attached to the comment",
     )
@@ -76,8 +95,10 @@ class EditGuestCommentSchema(BaseSchema):
     """
 
     guest_id: UUID = Field(..., description="Guest unique identifier")
-    text: Optional[str] = Field(None, description="New comment body")
-    checklist: Optional[List[Any]] = Field(
+    text: Optional[str] = Field(
+        None, max_length=MAX_TEXT_LENGTH, description="New comment body"
+    )
+    checklist: Optional[Checklist] = Field(
         None, description="New checklist entries"
     )
     task_status_id: Optional[UUID] = Field(

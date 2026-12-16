@@ -481,6 +481,39 @@ class SharedRevisionTestCase(BaseSharedRevisionTestCase):
             PreviewFile.get(self.pinned.id).annotations, annotations
         )
 
+    def test_what_a_guest_stores_is_bounded(self):
+        link = self.post(self.share_path(), {}, 201)
+        self.log_out()
+        guest_path = self.shared_path(link["token"], "/guest")
+        self.post(guest_path, {"first_name": "x" * 81}, 400)
+        guest = self.post(guest_path, {"first_name": "Reviewer"}, 201)
+        comment = {
+            "guest_id": guest["id"],
+            "task_id": str(self.task.id),
+            "task_status_id": str(self.task_status.id),
+        }
+        comment_path = self.shared_path(link["token"], "/comments")
+        self.post(comment_path, {**comment, "text": "x" * 20_001}, 400)
+        self.post(
+            comment_path,
+            {**comment, "checklist": [{"text": "x" * 20_000}]},
+            400,
+        )
+        stroke = {"time": 1, "drawing": {"objects": [{"id": "x" * 500}]}}
+        body = {
+            "guest_id": guest["id"],
+            "preview_file_id": str(self.pinned.id),
+            "additions": [stroke],
+        }
+        with mock.patch(
+            "zou.app.services.preview_annotations_service"
+            ".MAX_GUEST_ANNOTATIONS_SIZE",
+            500,
+        ):
+            self.put(
+                self.shared_path(link["token"], "/annotations"), body, 400
+            )
+
     def test_a_guest_object_stored_with_a_list_as_id_is_skipped(self):
         """
         An object of the guest stored with a list as ID made each later
