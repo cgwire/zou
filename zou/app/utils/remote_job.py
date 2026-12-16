@@ -5,7 +5,10 @@ import time
 
 import meteorjson as json
 import nomad
-from nomad.api.exceptions import URLNotFoundNomadException
+from nomad.api.exceptions import (
+    BaseNomadException,
+    URLNotFoundNomadException,
+)
 from rq import get_current_job
 
 from zou.app.stores import config_store
@@ -15,6 +18,8 @@ from zou.app.stores import config_store
 # not hold the shutdown until Nomad is done.
 HANDOVER_SIGNAL = signal.SIGUSR1
 NOMAD_JOB_ID_META_KEY = "nomad_job_id"
+# A job is polled every second.
+MAX_POLL_FAILURES = 30
 
 _handover_requested = False
 
@@ -102,12 +107,14 @@ def run_job(app, config, nomad_job_name, params):
     else:
         app.logger.info("Nomad job %r: watched again", nomad_jobid)
 
+    poll_failures = 0
     while True:
         if is_handover_requested():
             app.logger.info("Nomad job %r: handed over", nomad_jobid)
             raise NomadJobHandedOver()
         try:
             summary = ncli.job.get_summary(nomad_jobid)
+            poll_failures = 0
         except URLNotFoundNomadException:
             if not resumed:
                 raise
@@ -118,6 +125,16 @@ def run_job(app, config, nomad_job_name, params):
                 "Nomad job %r: no longer known by Nomad", nomad_jobid
             )
             return True
+        except BaseNomadException:
+            # A timeout or a leader election: the Nomad job still runs.
+            poll_failures += 1
+            if poll_failures >= MAX_POLL_FAILURES:
+                raise
+            app.logger.warning(
+                "Nomad job %r: status not available", nomad_jobid, exc_info=1
+            )
+            time.sleep(1)
+            continue
         task_group = list(summary["Summary"])[0]
         status = summary["Summary"][task_group]
         if status["Failed"] != 0 or status["Lost"] != 0:

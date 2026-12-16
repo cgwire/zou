@@ -1,7 +1,10 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from nomad.api.exceptions import URLNotFoundNomadException
+from nomad.api.exceptions import (
+    BaseNomadException,
+    URLNotFoundNomadException,
+)
 
 from zou.app.utils import remote_job
 
@@ -103,6 +106,24 @@ class RunJobTestCase(unittest.TestCase):
             MagicMock()
         )
         self.assertRaises(URLNotFoundNomadException, self.run_job, FakeJob())
+
+    def test_a_failed_poll_does_not_fail_the_job(self):
+        error = BaseNomadException("timeout")
+        self.ncli.job.get_summary.side_effect = [
+            error,
+            running_summary(),
+            error,
+            complete_summary(),
+        ]
+        self.assertTrue(self.run_job(FakeJob()))
+
+    def test_nomad_out_of_reach_for_long_fails_the_job(self):
+        self.ncli.job.get_summary.side_effect = BaseNomadException("timeout")
+        with self.assertRaises(BaseNomadException):
+            self.run_job(FakeJob())
+        self.assertEqual(
+            self.ncli.job.get_summary.call_count, remote_job.MAX_POLL_FAILURES
+        )
 
     def test_outside_of_rq_nothing_is_recorded(self):
         self.ncli.job.get_summary.return_value = complete_summary()
