@@ -124,6 +124,8 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
     def import_row(self, row, project_id):
         asset_name = row["Name"]
         entity_type_name = row["Type"]
+        if not (asset_name or "").strip():
+            raise RowException("An asset name is required in the Name column")
         if entity_type_name is None or not entity_type_name.strip():
             # An empty cell would create an asset type named "" that every
             # later empty row would then reuse.

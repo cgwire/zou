@@ -403,6 +403,15 @@ class ImportCsvAssetsTestCase(ApiDBTestCase):
         self.assertEqual(error["imported_rows"], 1)
         self.assertIsNone(EntityType.get_by(name=""))
 
+    def test_import_assets_empty_name(self):
+        path = f"/import/csv/projects/{self.project.id}/assets"
+        with tempfile.NamedTemporaryFile("w", suffix=".csv") as file:
+            file.write("Type,Name\nProps, \n")
+            file.flush()
+            error = self.upload_file(path, file.name, 400)
+        self.assertIn("asset name is required", error["message"])
+        self.assertEqual(assets_service.get_assets(), [])
+
     def test_import_assets_type_not_configured_for_project(self):
         # A project with a configured asset type list never gets a new
         # type from an import: an unknown name is a typo, not a type.
