@@ -3,7 +3,6 @@ from flask import current_app
 from meilisearch.errors import MeilisearchApiError
 
 from zou.app import config
-from zou.app.utils import cache
 
 
 def init_client():
@@ -71,10 +70,10 @@ def create_index(index_name, searchable_fields=None, filterable_fields=None):
     return index
 
 
-@cache.memoize_function(120)
 def get_index(index_name):
     """
-    Get the index that has the given name.
+    Get the index that has the given name. Do not keep it in the cache: it
+    holds the Meilisearch key, and everybody who reads Redis would get it.
     """
     index = get_client().get_index(index_name)
     return index
@@ -85,7 +84,6 @@ def clear_index(index_name):
     Delete all the documents of the index that has the given name, and
     wait until Meilisearch has done it.
     """
-    cache.cache.delete_memoized(get_index, index_name)
     index = get_index(index_name)
     task = index.delete_all_documents()
     get_client().wait_for_task(
