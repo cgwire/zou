@@ -300,27 +300,54 @@ def _ldap_update_persons(users):
 
     Return the number of users that Zou cannot update or create.
     """
+    protected_ids, persons_to_update, persons_to_create = _ldap_match_persons(
+        users
+    )
+    found_ids = protected_ids + [p[0]["id"] for p in persons_to_update]
+    _ldap_disable_missing_persons(found_ids)
+
     failures = 0
+    for person, user in persons_to_update:
+        failures += _ldap_update_person(person, user)
+    for user in persons_to_create:
+        failures += _ldap_create_person(user)
+    return failures
+
+
+def _ldap_find_person(user):
+    """
+    Return the person of the given directory user, found by LDAP uid, then
+    by desktop login, then by email. Return None if no person matches.
+    """
+    try:
+        return persons_service.get_person_by_ldap_uid(user["ldap_uid"])
+    except PersonNotFoundException:
+        pass
+    try:
+        return persons_service.get_person_by_desktop_login(
+            user["desktop_login"]
+        )
+    except PersonNotFoundException:
+        pass
+    for mail in user["emails"]:
+        try:
+            return persons_service.get_person_by_email(mail)
+        except PersonNotFoundException:
+            pass
+    return None
+
+
+def _ldap_match_persons(users):
+    """
+    Sort the directory users. Return the ids of the protected persons that
+    match a user, the (person, user) pairs to update and the users that
+    have no person.
+    """
     protected_ids = []
     persons_to_update = []
     persons_to_create = []
     for user in sorted(users, key=lambda k: k["active"]):
-        person = None
-        try:
-            person = persons_service.get_person_by_ldap_uid(user["ldap_uid"])
-        except PersonNotFoundException:
-            try:
-                person = persons_service.get_person_by_desktop_login(
-                    user["desktop_login"]
-                )
-            except PersonNotFoundException:
-                for mail in user["emails"]:
-                    try:
-                        person = persons_service.get_person_by_email(mail)
-                        break
-                    except PersonNotFoundException:
-                        pass
-
+        person = _ldap_find_person(user)
         if person is None:
             persons_to_create.append(user)
         elif person["email"] in config.PROTECTED_ACCOUNTS:
@@ -331,8 +358,13 @@ def _ldap_update_persons(users):
             )
         else:
             persons_to_update.append((person, user))
+    return protected_ids, persons_to_update, persons_to_create
 
-    found_ids = protected_ids + [p[0]["id"] for p in persons_to_update]
+
+def _ldap_disable_missing_persons(found_ids):
+    """
+    Disable the active LDAP persons whose id is not in found_ids.
+    """
     for person in (
         Person.query.filter_by(is_generated_from_ldap=True, active=True)
         .filter(not_(Person.id.in_(found_ids)))
@@ -346,101 +378,94 @@ def _ldap_update_persons(users):
             "the LDAP server does not have this user."
         )
 
-    for person, user in persons_to_update:
-        try:
-            if (
-                not person["active"]
-                and user["active"]
-                and persons_service.is_user_limit_reached()
-            ):
-                raise IsUserLimitReachedException
 
-            if any(
-                user[key] != person[key]
-                for key in [
-                    key
-                    for key in user.keys()
-                    if key not in ["thumbnail", "emails"]
-                ]
-            ):
-                persons_service.update_person(
-                    person["id"],
-                    {
-                        "email": user["email"],
-                        "first_name": user["first_name"],
-                        "last_name": user["last_name"],
-                        "active": user["active"],
-                        "is_generated_from_ldap": True,
-                        "desktop_login": user["desktop_login"],
-                        "ldap_uid": user["ldap_uid"],
-                    },
-                    bypass_protected_accounts=True,
-                )
-                output.info(f"The user {user['desktop_login']} is updated.")
-        except IsUserLimitReachedException:
-            failures += 1
-            limit = organisation_service.get_user_limit()
-            output.error(
-                f"Zou cannot update the user {user['desktop_login']}: "
-                f"the user limit ({limit}) is reached."
+def _ldap_update_person(person, user):
+    """
+    Update the person from the directory user if a field changed, then
+    store the user photo. Return the number of failures (0, 1 or 2).
+    """
+    failures = 0
+    try:
+        if (
+            not person["active"]
+            and user["active"]
+            and persons_service.is_user_limit_reached()
+        ):
+            raise IsUserLimitReachedException
+
+        if any(
+            user[key] != person[key]
+            for key in [
+                key
+                for key in user.keys()
+                if key not in ["thumbnail", "emails"]
+            ]
+        ):
+            persons_service.update_person(
+                person["id"],
+                {
+                    "email": user["email"],
+                    "first_name": user["first_name"],
+                    "last_name": user["last_name"],
+                    "active": user["active"],
+                    "is_generated_from_ldap": True,
+                    "desktop_login": user["desktop_login"],
+                    "ldap_uid": user["ldap_uid"],
+                },
+                bypass_protected_accounts=True,
             )
-        except IntegrityError:
-            failures += 1
-            output.error(
-                f"Zou cannot update the user {user['desktop_login']}: "
-                "another user possibly has the same email."
-            )
-        except Exception as e:
-            failures += 1
-            output.error(
-                f"Zou cannot update the user {user['desktop_login']}: "
-                f"{output.describe_exception(e)}"
-            )
+            output.info(f"The user {user['desktop_login']} is updated.")
+    except Exception as e:
+        failures += 1
+        _ldap_print_failure("update", user, e)
 
-        if user["thumbnail"] is not None:
-            failures += not _ldap_save_thumbnail(person, user)
-
-    for user in persons_to_create:
-        # Reset for each user. An inactive or failed entry must not
-        # get the previous person and its thumbnail.
-        person = None
-        if user["active"]:
-            try:
-                if persons_service.is_user_limit_reached():
-                    raise IsUserLimitReachedException
-                person = persons_service.create_person(
-                    user["email"],
-                    "default".encode("utf-8"),
-                    user["first_name"],
-                    user["last_name"],
-                    desktop_login=user["desktop_login"],
-                    is_generated_from_ldap=True,
-                    ldap_uid=user["ldap_uid"],
-                )
-                output.info(f"The user {user['desktop_login']} is created.")
-            except IsUserLimitReachedException:
-                failures += 1
-                limit = organisation_service.get_user_limit()
-                output.error(
-                    f"Zou cannot create the user {user['desktop_login']}: "
-                    f"the user limit ({limit}) is reached."
-                )
-            except IntegrityError:
-                failures += 1
-                output.error(
-                    f"Zou cannot create the user {user['desktop_login']}: "
-                    "another user possibly has the same email."
-                )
-            except Exception as e:
-                failures += 1
-                output.error(
-                    f"Zou cannot create the user {user['desktop_login']}: "
-                    f"{output.describe_exception(e)}"
-                )
-
-        if person is not None and user["thumbnail"] is not None:
-            failures += not _ldap_save_thumbnail(person, user)
+    if user["thumbnail"] is not None:
+        failures += not _ldap_save_thumbnail(person, user)
     return failures
+
+
+def _ldap_create_person(user):
+    """
+    Create a person for the directory user if the user is active, then
+    store the user photo. Return the number of failures (0, 1 or 2).
+    """
+    if not user["active"]:
+        return 0
+    try:
+        if persons_service.is_user_limit_reached():
+            raise IsUserLimitReachedException
+        person = persons_service.create_person(
+            user["email"],
+            "default".encode("utf-8"),
+            user["first_name"],
+            user["last_name"],
+            desktop_login=user["desktop_login"],
+            is_generated_from_ldap=True,
+            ldap_uid=user["ldap_uid"],
+        )
+        output.info(f"The user {user['desktop_login']} is created.")
+    except Exception as e:
+        _ldap_print_failure("create", user, e)
+        # A failed entry must not get a thumbnail.
+        return 1
+
+    if user["thumbnail"] is not None:
+        return int(not _ldap_save_thumbnail(person, user))
+    return 0
+
+
+def _ldap_print_failure(action, user, error):
+    """
+    Print why Zou cannot update or create (action) the directory user.
+    """
+    prefix = f"Zou cannot {action} the user {user['desktop_login']}"
+    if isinstance(error, IsUserLimitReachedException):
+        limit = organisation_service.get_user_limit()
+        output.error(f"{prefix}: the user limit ({limit}) is reached.")
+    elif isinstance(error, IntegrityError):
+        output.error(f"{prefix}: another user possibly has the same email.")
+    else:
+        output.error(f"{prefix}: {output.describe_exception(error)}")
 
 
 def _ldap_save_thumbnail(person, user):
