@@ -79,7 +79,7 @@ def _build_messages(email_message, chat_message, url, label, project):
 
 
 def send_notification(
-    person_id, subject, messages, title="", force_email=False, locale=None
+    person_id, subject, messages, title="", force_email=False
 ):
     """
     Send a notification to the given person:
@@ -89,19 +89,15 @@ def send_notification(
     - on each chat channel (Slack, Mattermost, Discord) that the person
       enabled.
 
-    If the job queue is active, use it. If locale is given, set the email
-    Content-Language header to it.
+    If the job queue is active, use it. The email Content-Language header
+    is the locale of the person, or the default locale.
     """
     person = persons_service.get_person(person_id)
     email_message = messages["email_message"]
     chat_messages = {
         channel: messages[f"{channel}_message"] for channel, _ in CHAT_CHANNELS
     }
-    email_locale = (
-        locale
-        or person.get("locale")
-        or organisation_service.get_default_locale()
-    )
+    email_locale = _get_locale(person)
     email_html_body = templates_service.generate_html_body(
         title, email_message, locale=email_locale
     )

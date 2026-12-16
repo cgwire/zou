@@ -80,17 +80,6 @@ class EmailsServiceTestCase(ApiDBTestCase):
             f"https://localhost:8080/productions/{self.project.id}/shots/tasks/{self.shot_task.id}",
         )
 
-    def test_send_notification_uses_the_locale_it_is_given(self):
-        # An English speaker, written to in French because the caller asked:
-        # the argument comes before the person's own locale.
-        person = self.a_person("Jean", "en_US")
-
-        html_body = self.send_and_read_the_email(
-            str(person.id), locale="fr_FR"
-        )
-
-        self.assertIn("Cordialement", html_body)
-
     def test_send_notification_falls_back_on_the_person_locale(self):
         person = self.a_person("Juan", "fr_FR")
 
