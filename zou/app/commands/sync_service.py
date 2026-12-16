@@ -54,6 +54,7 @@ from zou.app.models.time_spent import TimeSpent
 from zou.app.services import (
     closures_service,
     deletion_service,
+    entity_types_service,
     tasks_service,
 )
 from zou.app.utils import date_helpers, events
@@ -74,6 +75,7 @@ event_name_model_map = {
     "concept": Entity,
     "department": Department,
     "day-off": DayOff,
+    "edit": Entity,
     "entity": Entity,
     "entity-link": EntityLink,
     "entity-type": EntityType,
@@ -115,6 +117,7 @@ event_name_model_path_map = {
     "custom-action": "custom-actions",
     "day-off": "day-offs",
     "department": "departments",
+    "edit": "edits",
     "entity": "entities",
     "entity-link": "entity-links",
     "entity-type": "entity-types",
@@ -150,6 +153,7 @@ project_events = [
     "sequence",
     "asset",
     "shot",
+    "edit",
     "task",
     "preview-file",
     "time-spent",
@@ -340,6 +344,7 @@ def run_project_data_sync(project=None):
             sync_project_entries(project, path, model)
         sync_entity_thumbnails(project, "assets")
         sync_entity_thumbnails(project, "shots")
+        sync_entity_thumbnails(project, "edits")
         sync_entity_thumbnails(project, "concepts")
         logger.info(f"Sync of {project['name']} complete.")
 
@@ -418,26 +423,26 @@ def push_project_data(
     )
 
     # Hierarchy order, so that each parent_id FK resolves on arrival.
-    for entity_type_name in (
-        "Episode",
-        "Sequence",
-        "Asset",
-        "Shot",
-        "ConceptFolder",
-        "Concept",
+    for label, entity_type_filter in (
+        ("Episode", _build_type_filter("Episode")),
+        ("Sequence", _build_type_filter("Sequence")),
+        # An asset has the type of its kind (Character, Prop...).
+        ("Asset", entity_types_service.build_asset_type_filter()),
+        ("Shot", _build_type_filter("Shot")),
+        ("Scene", _build_type_filter("Scene")),
+        ("Edit", _build_type_filter("Edit")),
+        ("ConceptFolder", _build_type_filter("ConceptFolder")),
+        ("Concept", _build_type_filter("Concept")),
     ):
-        entity_type = EntityType.get_by(name=entity_type_name)
-        if entity_type is None:
-            continue
         _push_query(
             "/import/kitsu/entities",
-            Entity.query.filter_by(
-                project_id=project_id, entity_type_id=entity_type.id
+            Entity.query.filter(
+                Entity.project_id == project_id, entity_type_filter
             ),
             batch_size=batch_size,
             throttle=throttle,
             silent=silent,
-            label=f"/import/kitsu/entities ({entity_type_name})",
+            label=f"/import/kitsu/entities ({label})",
         )
 
     _push_query(
@@ -545,6 +550,15 @@ def push_project_data(
     )
 
     logger.info(f"Push of {project.name} complete.")
+
+
+def _build_type_filter(name):
+    """
+    Return a query filter that keeps the entities whose type has this name.
+    """
+    return Entity.entity_type_id.in_(
+        sqlalchemy.select(EntityType.id).where(EntityType.name == name)
+    )
 
 
 def _push_query(
