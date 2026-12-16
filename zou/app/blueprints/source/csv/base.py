@@ -23,7 +23,7 @@ from zou.app.services import (
     shots_service,
     tasks_service,
 )
-from zou.app.utils import permissions, string
+from zou.app.utils import csv_utils, permissions, string
 
 
 class ImportRowException(Exception):
@@ -136,6 +136,10 @@ class BaseCsvImportResource(MethodView, ArgsMixin):
                     for value in row.values()
                 ):
                     continue
+                row = {
+                    column: csv_utils.unescape_formula(value)
+                    for column, value in row.items()
+                }
                 try:
                     row = self.import_row(row, *args)
                     result.append(row)

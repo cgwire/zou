@@ -1,6 +1,10 @@
 import unittest
 
-from zou.app.utils.csv_utils import build_csv_file_name, build_csv_string
+from zou.app.utils.csv_utils import (
+    build_csv_file_name,
+    build_csv_string,
+    unescape_formula,
+)
 
 
 class CsvUtilsTestCase(unittest.TestCase):
@@ -27,3 +31,12 @@ class CsvUtilsTestCase(unittest.TestCase):
         content = [["Name", "Description"], ["SH01", "a;b"]]
         result = build_csv_string(content)
         self.assertIn('"a;b"', result)
+
+    def test_a_text_is_never_a_formula(self):
+        row = ["=1+1", "+33 6", "-", "@SUM(A1)", "SH01", "it's", -3, None]
+        result = build_csv_string([row]).strip()
+        self.assertEqual(result, "'=1+1;'+33 6;'-;'@SUM(A1);SH01;it's;-3;")
+        self.assertEqual(
+            [unescape_formula(cell) for cell in result.split(";")],
+            ["=1+1", "+33 6", "-", "@SUM(A1)", "SH01", "it's", "-3", ""],
+        )

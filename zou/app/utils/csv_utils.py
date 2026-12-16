@@ -4,6 +4,37 @@ from io import StringIO
 from flask import Response, current_app, make_response, stream_with_context
 from slugify import slugify
 
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def escape_formulas(row):
+    """
+    Return the given row with an apostrophe before each text that a
+    spreadsheet would run as a formula.
+    """
+    return [
+        (
+            f"'{cell}"
+            if isinstance(cell, str) and cell.startswith(FORMULA_PREFIXES)
+            else cell
+        )
+        for cell in row
+    ]
+
+
+def unescape_formula(cell):
+    """
+    Remove the apostrophe that escape_formulas added, so that an exported
+    file can be imported again.
+    """
+    if (
+        isinstance(cell, str)
+        and cell.startswith("'")
+        and cell[1:].startswith(FORMULA_PREFIXES)
+    ):
+        return cell[1:]
+    return cell
+
 
 def build_csv_response(csv_content, file_name="export"):
     """
@@ -29,7 +60,7 @@ def build_csv_stream_response(row_generator, file_name="export"):
         try:
             for row in row_generator:
                 buf = StringIO()
-                csv.writer(buf, delimiter=";").writerow(row)
+                csv.writer(buf, delimiter=";").writerow(escape_formulas(row))
                 yield buf.getvalue()
         except Exception:
             # The status is sent: the client only sees a cut file.
@@ -61,7 +92,7 @@ def build_csv_string(csv_content):
     """
     string_wrapper = StringIO()
     csv_writer = csv.writer(string_wrapper, delimiter=";")
-    csv_writer.writerows(csv_content)
+    csv_writer.writerows(escape_formulas(row) for row in csv_content)
     return string_wrapper.getvalue()
 
 
