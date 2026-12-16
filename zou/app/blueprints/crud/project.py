@@ -94,6 +94,12 @@ class ProjectsResource(BaseModelsResource):
             projects_service.validate_resolution(data["resolution"])
         projects_service.validate_fps(data.get("fps"))
         projects_service.validate_movie_bitrates(data)
+        # The template applies after the creation: an unknown one must be
+        # refused before the project exists.
+        if data.get("project_template_id"):
+            project_templates_service.get_project_template(
+                data["project_template_id"]
+            )
         return True
 
     def update_data(self, data):
