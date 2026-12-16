@@ -14,7 +14,6 @@ from zou.app.exceptions import (
     AttachmentFileNotFoundException,
     WrongParameterException,
 )
-from zou.app.mixin import ArgsMixin
 from zou.app.services import (
     attachment_files_service,
     chats_service,
@@ -325,7 +324,7 @@ def _is_client_thread(comment, task_id):
     )
 
 
-class ReplyCommentResource(MethodView, ArgsMixin):
+class ReplyCommentResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["ReplyCommentResource_post"])

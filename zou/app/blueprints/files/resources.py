@@ -224,7 +224,7 @@ class OutputFileFileResource(MethodView):
         return output_file, 201
 
 
-class WorkingFilePathResource(MethodView, ArgsMixin):
+class WorkingFilePathResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["WorkingFilePathResource_post"])
@@ -277,7 +277,7 @@ class WorkingFilePathResource(MethodView, ArgsMixin):
         return {"path": file_path, "name": file_name}, 200
 
 
-class EntityOutputFilePathResource(MethodView, ArgsMixin):
+class EntityOutputFilePathResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["EntityOutputFilePathResource_post"])
@@ -330,7 +330,7 @@ class EntityOutputFilePathResource(MethodView, ArgsMixin):
         return {"folder_path": folder_path, "file_name": file_name}, 200
 
 
-class InstanceOutputFilePathResource(MethodView, ArgsMixin):
+class InstanceOutputFilePathResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["InstanceOutputFilePathResource_post"])
@@ -411,7 +411,7 @@ class TaskWorkingFilesResource(MethodView):
         return result
 
 
-class NewWorkingFileResource(MethodView, ArgsMixin):
+class NewWorkingFileResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["NewWorkingFileResource_post"])
@@ -499,7 +499,7 @@ class ModifiedFileResource(MethodView):
         return working_file
 
 
-class CommentWorkingFileResource(MethodView, ArgsMixin):
+class CommentWorkingFileResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["CommentWorkingFileResource_put"])
@@ -516,7 +516,7 @@ class CommentWorkingFileResource(MethodView, ArgsMixin):
         )
 
 
-class NewEntityOutputFileResource(MethodView, ArgsMixin):
+class NewEntityOutputFileResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["NewEntityOutputFileResource_post"])
@@ -668,7 +668,7 @@ class NewEntityOutputFileResource(MethodView, ArgsMixin):
         return output_file
 
 
-class NewInstanceOutputFileResource(MethodView, ArgsMixin):
+class NewInstanceOutputFileResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["NewInstanceOutputFileResource_post"])
@@ -843,7 +843,7 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
         return output_file
 
 
-class GetNextEntityOutputFileRevisionResource(MethodView, ArgsMixin):
+class GetNextEntityOutputFileRevisionResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["GetNextEntityOutputFileRevisionResource_post"])
@@ -864,7 +864,7 @@ class GetNextEntityOutputFileRevisionResource(MethodView, ArgsMixin):
         return {"next_revision": next_revision_number}, 200
 
 
-class GetNextInstanceOutputFileRevisionResource(MethodView, ArgsMixin):
+class GetNextInstanceOutputFileRevisionResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["GetNextInstanceOutputFileRevisionResource_post"])
@@ -1190,7 +1190,7 @@ class EntityWorkingFilesResource(MethodView, ArgsMixin):
         )
 
 
-class GuessFromPathResource(MethodView, ArgsMixin):
+class GuessFromPathResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["GuessFromPathResource_post"])

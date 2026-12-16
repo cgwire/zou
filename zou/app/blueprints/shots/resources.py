@@ -877,7 +877,7 @@ class SceneTasksResource(MethodView):
         return tasks_service.get_tasks_for_scene(scene_id)
 
 
-class SceneShotsResource(MethodView, ArgsMixin):
+class SceneShotsResource(MethodView):
     @jwt_required()
     @swag_from(SPECS["SceneShotsResource_get"])
     def get(self, scene_id):

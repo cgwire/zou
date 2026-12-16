@@ -101,7 +101,7 @@ class AllAssetsResource(MethodView, ArgsMixin):
         )
 
 
-class AssetsAndTasksResource(MethodView, ArgsMixin):
+class AssetsAndTasksResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["AssetsAndTasksResource_get"])
@@ -277,7 +277,7 @@ class AssetTaskTypesResource(MethodView):
         return tasks_service.get_task_types_for_entity(asset_id)
 
 
-class NewAssetResource(MethodView, ArgsMixin):
+class NewAssetResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["NewAssetResource_post"])
@@ -368,7 +368,7 @@ class AssetSceneAssetInstancesResource(MethodView):
         return breakdown_service.get_scene_asset_instances_for_asset(asset_id)
 
 
-class AssetAssetInstancesResource(MethodView, ArgsMixin):
+class AssetAssetInstancesResource(MethodView):
     @jwt_required()
     @swag_from(SPECS["AssetAssetInstancesResource_get"])
     def get(self, asset_id):

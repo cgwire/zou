@@ -1684,7 +1684,7 @@ class SetMainPreviewResource(MethodView, ArgsMixin):
         return entity
 
 
-class UpdatePreviewPositionResource(MethodView, ArgsMixin):
+class UpdatePreviewPositionResource(MethodView):
     """
     Change the order of the previews of one revision.
     """
@@ -1705,7 +1705,7 @@ class UpdatePreviewPositionResource(MethodView, ArgsMixin):
         )
 
 
-class UpdatePreviewTrimResource(MethodView, ArgsMixin):
+class UpdatePreviewTrimResource(MethodView):
     """
     Set the in/out handles of a preview file. The extra previews of a
     revision have their own timeline, so they have their own trim. The main
@@ -1734,7 +1734,7 @@ class UpdatePreviewTrimResource(MethodView, ArgsMixin):
         )
 
 
-class UpdateAnnotationsResource(MethodView, ArgsMixin):
+class UpdateAnnotationsResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["UpdateAnnotationsResource_put"])

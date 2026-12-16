@@ -162,7 +162,7 @@ class EntityPreviewsResource(MethodView):
         return playlists_service.get_entity_previews_by_task_type(entity_id)
 
 
-class PlaylistAddEntityResource(MethodView, ArgsMixin):
+class PlaylistAddEntityResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["PlaylistAddEntityResource_post"])
@@ -192,7 +192,7 @@ class PlaylistAddEntityResource(MethodView, ArgsMixin):
         return updated_playlist
 
 
-class PlaylistAddEntitiesResource(MethodView, ArgsMixin):
+class PlaylistAddEntitiesResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["PlaylistAddEntitiesResource_post"])
@@ -450,7 +450,7 @@ class TempPlaylistResource(MethodView, ArgsMixin):
         )
 
 
-class NotifyClientsResource(MethodView, ArgsMixin):
+class NotifyClientsResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["NotifyClientsResource_post"])
