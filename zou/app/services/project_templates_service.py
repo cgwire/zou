@@ -114,7 +114,7 @@ def create_project_template(name=None, description=None, **settings):
     """
     if not name:
         raise WrongParameterException("name is required")
-    projects_service.validate_fps(settings.get("fps"))
+    projects_service.normalize_fps(settings)
     projects_service.validate_movie_bitrates(settings)
     data = {"name": name, "description": description}
     for key, value in settings.items():
@@ -143,14 +143,15 @@ def update_project_template(template_id, changes):
     Update the fields of the template.
     """
     template = get_project_template_raw(template_id)
-    projects_service.validate_fps((changes or {}).get("fps"))
+    changes = changes or {}
+    projects_service.normalize_fps(changes)
     projects_service.validate_movie_bitrates(
-        changes or {}, current=template.serialize()
+        changes, current=template.serialize()
     )
     # Remove the fields that the caller cannot change directly.
     safe_changes = {
         key: value
-        for key, value in (changes or {}).items()
+        for key, value in changes.items()
         if key
         not in (
             "id",

@@ -1197,10 +1197,10 @@ def set_frames_from_task_type_preview_files(
     )
 
     results = query.all()
-    project = projects_service.get_project(project_id)
+    fps = projects_service.get_project_fps(project_id)
     updates = []
     for shot, preview_duration in results:
-        nb_frames = round(preview_duration * float(project["fps"]))
+        nb_frames = round(preview_duration * fps)
         updates.append(
             {
                 "id": shot.id,

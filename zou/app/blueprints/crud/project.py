@@ -92,7 +92,7 @@ class ProjectsResource(BaseModelsResource):
                 raise WrongParameterException("Invalid production_style")
         if "resolution" in data:
             projects_service.validate_resolution(data["resolution"])
-        projects_service.validate_fps(data.get("fps"))
+        projects_service.normalize_fps(data)
         projects_service.validate_movie_bitrates(data)
         # The template applies after the creation: an unknown one must be
         # refused before the project exists.
@@ -229,7 +229,7 @@ class ProjectResource(BaseModelResource, ArgsMixin):
             raise WrongParameterException("A project must have a status.")
         if "resolution" in data:
             projects_service.validate_resolution(data["resolution"])
-        projects_service.validate_fps(data.get("fps"))
+        projects_service.normalize_fps(data)
         projects_service.validate_movie_bitrates(data, current=project_dict)
 
         if "preview_background_files" in data:

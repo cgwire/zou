@@ -112,11 +112,8 @@ def get_preview_file_fps(project, entity=None):
     """
     entity_data = (entity or {}).get("data") or {}
     for value in (entity_data.get("fps"), project.get("fps")):
-        try:
-            fps = float(str(value).replace(",", "."))
-        except ValueError:
-            continue
-        if 0 < fps < float("inf"):
+        fps = projects_service.parse_fps(value)
+        if fps is not None:
             return f"{fps:.3f}"
     return "25.000"
 

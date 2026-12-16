@@ -1416,11 +1416,10 @@ def get_project_preview_background_files(project_id):
 
 def get_project_fps(project_id):
     """
-    Return the fps set on the project. If it is not set, return the
-    default fps.
+    Return the fps set on the project. If it is not set or not valid, return
+    the default fps.
     """
-    project = get_project(project_id)
-    return float(project["fps"] or "25.00")
+    return parse_fps(get_project(project_id)["fps"]) or 25.0
 
 
 def get_task_type_priority_map(project_id, for_entity="Asset"):
@@ -1574,22 +1573,34 @@ def validate_resolution(resolution):
         )
 
 
-def validate_fps(fps):
+def parse_fps(fps):
     """
-    If the fps is set but is not a finite number above 0 of at most 10
-    characters (the size of the column), raise WrongParameterException.
-    Empty values (None or "") are accepted: the runtime then uses 25.
+    Return the given fps as a number. The decimal separator can be a comma:
+    "23,976". If the value is not a finite number above 0, return None.
     """
+    try:
+        number = float(str(fps).replace(",", "."))
+    except ValueError:
+        return None
+    return number if 0 < number < float("inf") else None
+
+
+def normalize_fps(data):
+    """
+    If the data contain an fps, write it with a point as the decimal
+    separator: the clients cannot read a comma. If it is not a finite number
+    above 0 of at most 10 characters (the size of the column), raise
+    WrongParameterException. Empty values (None or "") are accepted: the
+    runtime then uses 25.
+    """
+    fps = data.get("fps")
     if fps in (None, ""):
         return
-    try:
-        is_valid = 0 < float(fps) < float("inf") and len(str(fps)) <= 10
-    except (TypeError, ValueError):
-        is_valid = False
-    if not is_valid:
+    if parse_fps(fps) is None or len(str(fps)) > 10:
         raise WrongParameterException(
             f"Invalid fps {fps}. Expected a number above 0."
         )
+    data["fps"] = str(fps).replace(",", ".")
 
 
 def validate_movie_bitrate(bitrate):

@@ -279,6 +279,8 @@ class ProjectTestCase(ApiDBTestCase):
             self.put(path, {"fps": fps}, 400)
         self.put(path, {"fps": "24.00"})
         self.assertEqual(self.get(path)["fps"], "24.00")
+        self.put(path, {"fps": "23,976"})
+        self.assertEqual(self.get(path)["fps"], "23.976")
         # A cleared fps falls back to 25 at runtime.
         self.put(path, {"fps": ""})
 
