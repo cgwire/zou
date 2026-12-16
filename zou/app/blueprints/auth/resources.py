@@ -84,6 +84,10 @@ from zou.app.utils.string import mask_email
 
 SPECS = load_specs(__file__, "openapi.yml")
 
+# In seconds: the time that a person has to log in on the page of the
+# provider.
+SAML_REQUEST_TTL = 3600
+
 SSO_REFUSED = {
     "error": "This account cannot be signed in to with this identity. "
     "Ask an administrator."
@@ -1207,6 +1211,24 @@ def _open_sso_session(user, skip_2fa):
     return response
 
 
+def check_saml_request(assertion):
+    """
+    If the assertion does not answer a login request that this instance sent,
+    raise ValueError. Each request accepts one answer. Read the request ID
+    from the assertion, because the provider signs it. The ID on the response
+    around it can have no signature.
+    """
+    request_ids = {
+        confirmation.subject_confirmation_data.in_response_to
+        for confirmation in assertion.subject.subject_confirmation
+        if confirmation.subject_confirmation_data is not None
+    }
+    if len(request_ids) != 1 or not auth_tokens_store.delete(
+        f"saml-request-{request_ids.pop()}"
+    ):
+        raise ValueError("This assertion answers no known login request.")
+
+
 class SAMLSSOResource(MethodView):
     @swag_from(SPECS["SAMLSSOResource_post"])
     def post(self):
@@ -1223,6 +1245,8 @@ class SAMLSSOResource(MethodView):
             )
             authn_response.get_identity()
             email = authn_response.get_subject().text
+            if not config.SAML_ALLOW_UNSOLICITED:
+                check_saml_request(authn_response.assertion)
             # A provider signs an assertion for one login: refuse a copy of
             # it. It expires long before one day.
             if not auth_tokens_store.add_once(
@@ -1360,15 +1384,19 @@ class SAMLLoginResource(MethodView):
             return {"error": "SAML is not enabled."}, 400
 
         try:
-            _, info = get_saml_client().prepare_for_authenticate()
+            request_id, info = get_saml_client().prepare_for_authenticate()
         except client_base.SAMLError:
             # Try again with a new client.
             current_app.extensions["saml_client"] = saml_client_for(
                 config.SAML_METADATA_URL
             )
-            _, info = current_app.extensions[
+            request_id, info = current_app.extensions[
                 "saml_client"
             ].prepare_for_authenticate()
+
+        auth_tokens_store.add(
+            f"saml-request-{request_id}", "true", ttl=SAML_REQUEST_TTL
+        )
 
         redirect_url = None
 

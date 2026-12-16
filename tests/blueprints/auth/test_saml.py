@@ -16,13 +16,14 @@ from zou.app.services import (
     persons_service,
     task_types_service,
 )
+from zou.app.stores import auth_tokens_store
 from zou.app.utils import fields
 
 IDP = "https://idp.example.com/saml"
 JANE = {"first_name": ["Jane"], "last_name": ["Doe"]}
 
 
-def _fake_authn_response(email, ava, issuer=IDP):
+def _fake_authn_response(email, ava, issuer=IDP, request_id="a-request"):
     # unsafe: mock refuses an attribute whose name starts with "assert".
     response = mock.MagicMock(unsafe=True)
     response.get_identity.return_value = ava
@@ -30,6 +31,9 @@ def _fake_authn_response(email, ava, issuer=IDP):
     response.issuer.return_value = issuer
     response.ava = ava
     response.assertion.id = str(fields.gen_uuid())
+    confirmation = mock.MagicMock()
+    confirmation.subject_confirmation_data.in_response_to = request_id
+    response.assertion.subject.subject_confirmation = [confirmation]
     return response
 
 
@@ -54,6 +58,7 @@ class SamlRoutesTestCase(ApiDBTestCase):
         super().tearDown()
 
     def _post_sso(self, email, ava, issuer=IDP):
+        auth_tokens_store.add("saml-request-a-request", "true", ttl=60)
         self.flask_app.extensions[
             "saml_client"
         ].parse_authn_request_response.return_value = _fake_authn_response(
@@ -91,6 +96,33 @@ class SamlRoutesTestCase(ApiDBTestCase):
         self.assertEqual(
             response.headers["Location"], "https://idp.example.com/sso"
         )
+
+    def test_sso_needs_a_login_request(self):
+        client = self.flask_app.extensions["saml_client"]
+        request_id = str(fields.gen_uuid())
+        client.prepare_for_authenticate.return_value = (
+            request_id,
+            {"headers": [("Location", "https://idp.example.com/sso")]},
+        )
+
+        def post_sso(request_id):
+            client.parse_authn_request_response.return_value = (
+                _fake_authn_response(
+                    "jane@example.com", JANE, request_id=request_id
+                )
+            )
+            return self.app.post(
+                "auth/saml/sso", data={"SAMLResponse": "fake"}
+            ).status_code
+
+        self.assertEqual(post_sso(request_id), 400)
+        self.app.get("auth/saml/login")
+        self.assertEqual(post_sso(None), 400)
+        self.assertEqual(post_sso(request_id), 302)
+        # A new assertion for the same request.
+        self.assertEqual(post_sso(request_id), 400)
+        with mock.patch.object(config, "SAML_ALLOW_UNSOLICITED", True):
+            self.assertEqual(post_sso(None), 302)
 
     def test_login_builds_the_client_missing_at_startup(self):
         del self.flask_app.extensions["saml_client"]
