@@ -52,6 +52,10 @@ class CacheFileTestCase(unittest.TestCase):
                 config, "working", "some-id", "tmp", now
             )
 
+    def test_remove_a_file_already_removed(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            fs.rm_file(os.path.join(tmp_dir, "missing"))
+
 
 class GetFilePathAndFileTestCase(unittest.TestCase):
     def test_transient_error_is_retried(self):

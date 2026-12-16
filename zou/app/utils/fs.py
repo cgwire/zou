@@ -42,8 +42,11 @@ def rm_rf(path):
 
 
 def rm_file(path):
-    if os.path.exists(path):
+    # No exists() test before: another worker can remove the file meanwhile.
+    try:
         os.remove(path)
+    except FileNotFoundError:
+        pass
 
 
 def copyfile(src, dest):
