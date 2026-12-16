@@ -80,17 +80,6 @@ class EmailsServiceTestCase(ApiDBTestCase):
             f"https://localhost:8080/productions/{self.project.id}/shots/tasks/{self.shot_task.id}",
         )
 
-    def test_send_notification_uses_the_locale_it_is_given(self):
-        # An English speaker, written to in French because the caller asked:
-        # the argument comes before the person's own locale.
-        person = self.a_person("Jean", "en_US")
-
-        html_body = self.send_and_read_the_email(
-            str(person.id), locale="fr_FR"
-        )
-
-        self.assertIn("Cordialement", html_body)
-
     def test_send_notification_falls_back_on_the_person_locale(self):
         person = self.a_person("Juan", "fr_FR")
 
@@ -194,9 +183,12 @@ class EmailsServiceTestCase(ApiDBTestCase):
 
         mock_send.assert_not_called()
         job_queue.enqueue.assert_called_once()
-        args = job_queue.enqueue.call_args.kwargs["args"]
-        self.assertEqual(args[0], "Test Subject")
-        self.assertEqual(args[2], "queued@example.com")
+        enqueued = job_queue.enqueue.call_args.kwargs
+        self.assertEqual(enqueued["args"][0], "Test Subject")
+        self.assertEqual(enqueued["args"][2], "queued@example.com")
+        # An SMTP failure fails the job, and RQ sends the email again.
+        self.assertTrue(enqueued["kwargs"]["raise_errors"])
+        self.assertIs(enqueued["retry"], emails_service.EMAIL_RETRY)
 
     def test_2fa_disabled_by_admin_mail(self):
         person = self.a_person("Secured", "en_US")
@@ -216,11 +208,25 @@ class EmailsServiceTestCase(ApiDBTestCase):
 
     def test_build_messages_carries_the_production_name(self):
         messages = emails_service._build_messages(
-            "email", "{link}", self.project.serialize(), "https://x", "Task"
+            "email",
+            "See {link}.",
+            self.project.serialize(),
+            "https://kitsu/t",
+            "Task",
         )
 
         self.assertEqual(
             messages["mattermost_message"]["project_name"], self.project.name
+        )
+        self.assertEqual(
+            messages["slack_message"], "See <https://kitsu/t|Task>."
+        )
+        self.assertEqual(
+            messages["discord_message"], "See [Task](https://kitsu/t)."
+        )
+        self.assertEqual(
+            messages["mattermost_message"]["message"],
+            messages["discord_message"],
         )
 
     def test_build_messages_escapes_the_texts_of_the_users(self):
@@ -454,7 +460,7 @@ class SenderTestCase(EmailsServiceTestCase):
                 )
             ),
             "reply": lambda: emails_service.send_reply_notification(
-                person_id, author_id, self.comment, self.task_dict, self.reply
+                person_id, author_id, self.task_dict, self.reply
             ),
             "comment": lambda: emails_service.send_comment_notification(
                 person_id, author_id, self.comment, self.task_dict

@@ -231,7 +231,7 @@ class Entity(db.Model, BaseMixin, SerializerMixin):
         if entity_ids is not None:
             previous_entity.set_entities_out(entity_ids)
 
-        return (previous_entity, is_update)
+        return previous_entity, is_update
 
     @classmethod
     def sanitize_import_data(cls, data):
@@ -293,7 +293,7 @@ class Entity(db.Model, BaseMixin, SerializerMixin):
             entity_type = EntityType.get_by(name=model_type)
             data["entity_type_id"] = entity_type.id
 
-        return (data, entity_ids)
+        return data, entity_ids
 
     def serialize(self, obj_type=None, relations=False, milliseconds=False):
         serialized_instance = super(Entity, self).serialize(

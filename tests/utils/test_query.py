@@ -63,6 +63,22 @@ class CheckCriterionIdFormatTestCase(unittest.TestCase):
         )
 
 
+class BuildFiltersTestCase(unittest.TestCase):
+    def test_malformed_list_raises(self):
+        with self.assertRaises(WrongParameterException):
+            query.build_filters(Project, {"id": "[not json"})
+
+    def test_column_out_of_allowed_columns_raises(self):
+        with self.assertRaises(WrongParameterException):
+            query.build_filters(Project, {"code": "x"}, ["name"])
+
+    def test_unknown_name_is_ignored(self):
+        _, _, _, eq_filter = query.build_filters(
+            Project, {"unknown": "x", "page": "2"}, ["name"]
+        )
+        self.assertEqual(eq_filter, {})
+
+
 class ApplyCriterionsTestCase(ApiDBTestCase):
     def setUp(self):
         super().setUp()

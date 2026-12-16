@@ -9,6 +9,7 @@ from io import StringIO
 from flask_mail import Message
 
 from zou.app import mail
+from zou.app.utils.string import mask_email
 
 logger = logging.getLogger(__name__)
 
@@ -26,13 +27,16 @@ email_charset.add_charset(
 )
 
 
-def send_email(subject, html, recipient_email, body=None, locale=None):
+def send_email(
+    subject, html, recipient_email, body=None, locale=None, raise_errors=False
+):
     """
     If MAIL_ENABLED is set, send an email with the given subject and HTML
     to the given recipient. By default, the plain text body is the HTML
     without its tags. If locale is given (e.g. "en_US", "fr_FR"), set the
     Content-Language header, so that the client of the recipient can use
-    the correct language. Log a send failure, never raise it.
+    the correct language. If raise_errors is set (an email job), raise a
+    send failure, so that RQ retries the job. Else, log it.
     """
     from zou.app import app
 
@@ -59,24 +63,20 @@ def send_email(subject, html, recipient_email, body=None, locale=None):
                 )
                 mail.send(message)
             except Exception as exception:
+                recipient = mask_email(recipient_email)
                 if is_recipient_refusal(exception):
                     # A dead address is a data problem, not a failure of
                     # the application: keep it out of the error level, so
                     # that it does not page anyone.
                     app.logger.warning(
-                        f"Email to {recipient_email} refused by the SMTP "
-                        f"server (subject: {subject}): {exception}"
+                        f"Email to {recipient} refused by the SMTP server: "
+                        f"{type(exception).__name__}"
                     )
+                elif raise_errors:
+                    raise
                 else:
-                    # Log at error level, so that failures show in the
-                    # production and RQ worker logs. The default Flask
-                    # logger drops info messages: SMTP errors were not
-                    # visible while RQ still showed the email job as a
-                    # success.
                     app.logger.error(
-                        f"Failed to send email to {recipient_email} "
-                        f"(subject: {subject})",
-                        exc_info=True,
+                        f"Failed to send email to {recipient}", exc_info=True
                     )
 
 

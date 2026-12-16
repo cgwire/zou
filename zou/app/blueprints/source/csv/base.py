@@ -21,6 +21,7 @@ from zou.app.services import (
     persons_service,
     projects_service,
     shots_service,
+    task_types_service,
     tasks_service,
 )
 from zou.app.utils import csv_utils, permissions, string
@@ -164,6 +165,13 @@ class BaseCsvImportResource(MethodView, ArgsMixin):
                         len(result),
                     )
                 except Exception as e:
+                    # The user still gets the line, but an unexpected
+                    # error can be a bug or a database failure: keep its
+                    # stack for Sentry.
+                    current_app.logger.error(
+                        f"Import of CSV line {line_number} failed",
+                        exc_info=True,
+                    )
                     raise ImportRowException(
                         build_db_error_message(e), line_number, len(result)
                     )
@@ -452,3 +460,21 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
                 )
             except WrongParameterException as e:
                 raise RowException(str(e))
+
+    def apply_tasks_update(self, tasks_map, tasks_update, entity):
+        """
+        Apply each task change of the row to the task of its task type, in the
+        given map of task type IDs to tasks. A task type without a task gets
+        one: a filled cell can name a task type out of the workflow.
+        """
+        for task_update in tasks_update:
+            task_type_id = task_update["task_type_id"]
+            if task_type_id not in tasks_map:
+                tasks_map[task_type_id] = tasks_service.create_task(
+                    task_types_service.get_task_type(task_type_id),
+                    entity.serialize(),
+                )
+            task = tasks_map[task_type_id]
+            # None: another request created the task meanwhile.
+            if task is not None:
+                self.apply_task_update(task, task_update)

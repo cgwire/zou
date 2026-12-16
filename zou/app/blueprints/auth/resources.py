@@ -80,6 +80,7 @@ from zou.app.utils.email_i18n import get_email_translation
 from zou.app.utils.flask_utils import get_forwarded_ip, is_from_browser
 from zou.app.utils.openapi import load_specs, swag_from
 from zou.app.utils.saml import get_subject_from_ava, saml_client_for
+from zou.app.utils.string import mask_email
 
 SPECS = load_specs(__file__, "openapi.yml")
 
@@ -245,11 +246,11 @@ def _build_login_response(user, email):
         events_service.create_login_log(user["id"], ip_address, "script")
     if requires_2fa_setup:
         current_app.logger.info(
-            f"User {email} logged in with restricted"
+            f"User {mask_email(email)} logged in with restricted"
             " access - 2FA setup required."
         )
     else:
-        current_app.logger.info(f"User {email} is logged in.")
+        current_app.logger.info(f"User {mask_email(email)} is logged in.")
     return response
 
 
@@ -279,7 +280,7 @@ class LoginResource(MethodView):
                     user["email"], 3600 * 2
                 )
                 current_app.logger.info(
-                    f"User {email} must change his password."
+                    f"User {mask_email(email)} must change his password."
                 )
                 return (
                     {
@@ -292,10 +293,14 @@ class LoginResource(MethodView):
 
             return _build_login_response(user, email)
         except WrongUserException:
-            current_app.logger.info(f"User {email} is not registered.")
+            current_app.logger.info(
+                f"User {mask_email(email)} is not registered."
+            )
             return {"login": False, "message": "Wrong email or password."}, 400
         except WrongPasswordException:
-            current_app.logger.info(f"User {email} gave a wrong password.")
+            current_app.logger.info(
+                f"User {mask_email(email)} gave a wrong password."
+            )
             return {"login": False, "message": "Wrong email or password."}, 400
         except NoAuthStrategyConfigured:
             current_app.logger.info(
@@ -304,7 +309,7 @@ class LoginResource(MethodView):
             return {"login": False}, 409
         except UserCantConnectDueToNoFallback:
             current_app.logger.info(
-                f"User {email} can't login due to no fallback from LDAP."
+                f"User {mask_email(email)} can't login due to no fallback from LDAP."
             )
             return {"login": False}, 400
         except LdapGroupNotFoundException as exception:
@@ -312,11 +317,11 @@ class LoginResource(MethodView):
             return {"login": False}, 409
         except IsUserLimitReachedException:
             current_app.logger.info(
-                f"User {email} can't be created: user limit reached."
+                f"User {mask_email(email)} can't be created: user limit reached."
             )
             return {"login": False, "message": "User limit reached."}, 400
         except InactiveUserException:
-            current_app.logger.info(f"User {email} is unactive.")
+            current_app.logger.info(f"User {mask_email(email)} is unactive.")
             return (
                 {
                     "error": True,
@@ -328,7 +333,7 @@ class LoginResource(MethodView):
             )
         except TooManyLoginFailedAttempts:
             current_app.logger.info(
-                f"User {email} can't log in due to too many failed login attempts."
+                f"User {mask_email(email)} can't log in due to too many failed login attempts."
             )
             return (
                 {
@@ -342,7 +347,7 @@ class LoginResource(MethodView):
             )
         except MissingOTPException as e:
             current_app.logger.info(
-                f"User {email} can't log in due to missing OTP."
+                f"User {mask_email(email)} can't log in due to missing OTP."
             )
             return (
                 {
@@ -357,7 +362,7 @@ class LoginResource(MethodView):
             )
         except WrongOTPException:
             current_app.logger.info(
-                f"User {email} can't log in due to wrong OTP."
+                f"User {mask_email(email)} can't log in due to wrong OTP."
             )
             return (
                 {
@@ -468,7 +473,7 @@ class AppLoginTokenResource(MethodView):
         ip_address = request.environ.get("HTTP_X_REAL_IP", request.remote_addr)
         events_service.create_login_log(user["id"], ip_address, "script")
         current_app.logger.info(
-            f"User {user['email']} is logged in through the browser."
+            f"User {mask_email(user['email'])} is logged in through the browser."
         )
         return {
             "user": user,
@@ -506,7 +511,7 @@ class ChangePasswordResource(MethodView):
                 kept_jtis=[token["jti"], token.get("refresh_jti")],
             )
             current_app.logger.info(
-                f"User {user['email']} has changed his password"
+                f"User {mask_email(user['email'])} has changed his password"
             )
             organisation = organisation_service.get_organisation()
             locale = user.get("locale") or getattr(
@@ -595,7 +600,7 @@ class ResetPasswordResource(MethodView):
             password = auth.encrypt_password(body.password)
             persons_service.update_password(body.email, password)
             current_app.logger.info(
-                f"User {body.email} has reset his password"
+                f"User {mask_email(body.email)} has reset his password"
             )
             return {"success": True}
 
@@ -684,7 +689,94 @@ class ResetPasswordCheckResource(MethodView):
         }
 
 
-class TOTPResource(MethodView):
+class OTPMethodResource(MethodView):
+    """
+    Base of the resources that enable and disable a 2FA method by code
+    (TOTP, OTP by email). A subclass sets the name of the method in the
+    messages, its flag on the person and its exceptions, and calls the auth
+    service in enable_method and disable_method.
+    """
+
+    label = None
+    enabled_flag = None
+    already_enabled_exception = None
+    not_enabled_exception = None
+
+    def enable_method(self, person_id, otp, check_existing_factor):
+        raise NotImplementedError
+
+    def disable_method(self, person_id):
+        raise NotImplementedError
+
+    def enable(self, body, otp):
+        try:
+            current_user = persons_service.get_current_user()
+            otp_recovery_codes = self.enable_method(
+                current_user["id"],
+                otp,
+                lambda: _check_existing_two_factor(body),
+            )
+            return _build_2fa_registration_response(
+                {"otp_recovery_codes": otp_recovery_codes},
+                current_user["id"],
+            )
+        except self.already_enabled_exception:
+            return (
+                {"error": True, "message": f"{self.label} already enabled."},
+                400,
+            )
+        except WrongExistingOTPException:
+            return WRONG_EXISTING_OTP_RESPONSE
+        except WrongOTPException:
+            return (
+                {
+                    "error": True,
+                    "message": f"{self.label} verification failed.",
+                    "wrong_OTP": True,
+                },
+                400,
+            )
+
+    def disable(self):
+        body = validation.validate_request_body(TwoFactorAuthSchema)
+
+        try:
+            person = persons_service.get_current_user(unsafe=True)
+            # Check this before the 2FA code: the check of the 2FA code
+            # uses up a recovery code or an email code.
+            if not person[self.enabled_flag]:
+                raise self.not_enabled_exception
+            if not auth_service.recheck_two_factor_authentication(
+                person,
+                totp=body.totp,
+                email_otp=body.email_otp,
+                fido_authentication_response=body.fido_authentication_response,
+                recovery_code=body.recovery_code,
+            ):
+                raise WrongOTPException
+            self.disable_method(person["id"])
+            return {"success": True}
+        except self.not_enabled_exception:
+            return (
+                {"error": True, "message": f"{self.label} not enabled."},
+                400,
+            )
+        except (WrongOTPException, MissingOTPException):
+            return (
+                {
+                    "error": True,
+                    "message": "OTP verification failed.",
+                    "wrong_OTP": True,
+                },
+                400,
+            )
+
+
+class TOTPResource(OTPMethodResource):
+    label = "TOTP"
+    enabled_flag = "totp_enabled"
+    already_enabled_exception = TOTPAlreadyEnabledException
+    not_enabled_exception = TOTPNotEnabledException
 
     @jwt_required()
     @permissions.require_person
@@ -715,34 +807,7 @@ class TOTPResource(MethodView):
         Enable TOTP
         """
         body = validation.validate_request_body(TotpSchema)
-
-        try:
-            current_user = persons_service.get_current_user()
-            otp_recovery_codes = auth_service.enable_totp(
-                current_user["id"],
-                body.totp,
-                check_existing_factor=lambda: _check_existing_two_factor(body),
-            )
-            return _build_2fa_registration_response(
-                {"otp_recovery_codes": otp_recovery_codes},
-                current_user["id"],
-            )
-        except TOTPAlreadyEnabledException:
-            return (
-                {"error": True, "message": "TOTP already enabled."},
-                400,
-            )
-        except WrongExistingOTPException:
-            return WRONG_EXISTING_OTP_RESPONSE
-        except WrongOTPException:
-            return (
-                {
-                    "error": True,
-                    "message": "TOTP verification failed.",
-                    "wrong_OTP": True,
-                },
-                400,
-            )
+        return self.enable(body, body.totp)
 
     @jwt_required()
     @permissions.require_person
@@ -751,41 +816,22 @@ class TOTPResource(MethodView):
         """
         Disable TOTP
         """
-        body = validation.validate_request_body(TwoFactorAuthSchema)
+        return self.disable()
 
-        try:
-            person = persons_service.get_current_user(unsafe=True)
-            # Check this before the 2FA code: the check of the 2FA code
-            # uses up a recovery code or an email code.
-            if not person["totp_enabled"]:
-                raise TOTPNotEnabledException
-            if not auth_service.recheck_two_factor_authentication(
-                person,
-                totp=body.totp,
-                email_otp=body.email_otp,
-                fido_authentication_response=body.fido_authentication_response,
-                recovery_code=body.recovery_code,
-            ):
-                raise WrongOTPException
-            auth_service.disable_totp(person["id"])
-            return {"success": True}
-        except TOTPNotEnabledException:
-            return (
-                {"error": True, "message": "TOTP not enabled."},
-                400,
-            )
-        except (WrongOTPException, MissingOTPException):
-            return (
-                {
-                    "error": True,
-                    "message": "OTP verification failed.",
-                    "wrong_OTP": True,
-                },
-                400,
-            )
+    def enable_method(self, person_id, otp, check_existing_factor):
+        return auth_service.enable_totp(
+            person_id, otp, check_existing_factor=check_existing_factor
+        )
+
+    def disable_method(self, person_id):
+        auth_service.disable_totp(person_id)
 
 
-class EmailOTPResource(MethodView, ArgsMixin):
+class EmailOTPResource(OTPMethodResource, ArgsMixin):
+    label = "OTP by email"
+    enabled_flag = "email_otp_enabled"
+    already_enabled_exception = EmailOTPAlreadyEnabledException
+    not_enabled_exception = EmailOTPNotEnabledException
 
     @swag_from(SPECS["EmailOTPResource_get"])
     def get(self):
@@ -842,34 +888,7 @@ class EmailOTPResource(MethodView, ArgsMixin):
         Enable email OTP
         """
         body = validation.validate_request_body(EmailOtpSchema)
-
-        try:
-            current_user = persons_service.get_current_user()
-            otp_recovery_codes = auth_service.enable_email_otp(
-                current_user["id"],
-                body.email_otp,
-                check_existing_factor=lambda: _check_existing_two_factor(body),
-            )
-            return _build_2fa_registration_response(
-                {"otp_recovery_codes": otp_recovery_codes},
-                current_user["id"],
-            )
-        except EmailOTPAlreadyEnabledException:
-            return (
-                {"error": True, "message": "OTP by email already enabled."},
-                400,
-            )
-        except WrongExistingOTPException:
-            return WRONG_EXISTING_OTP_RESPONSE
-        except WrongOTPException:
-            return (
-                {
-                    "error": True,
-                    "message": "OTP by email verification failed.",
-                    "wrong_OTP": True,
-                },
-                400,
-            )
+        return self.enable(body, body.email_otp)
 
     @jwt_required()
     @permissions.require_person
@@ -878,38 +897,15 @@ class EmailOTPResource(MethodView, ArgsMixin):
         """
         Disable email OTP
         """
-        body = validation.validate_request_body(TwoFactorAuthSchema)
+        return self.disable()
 
-        try:
-            person = persons_service.get_current_user(unsafe=True)
-            # Check this before the 2FA code: the check of the 2FA code
-            # uses up a recovery code or an email code.
-            if not person["email_otp_enabled"]:
-                raise EmailOTPNotEnabledException
-            if not auth_service.recheck_two_factor_authentication(
-                person,
-                totp=body.totp,
-                email_otp=body.email_otp,
-                fido_authentication_response=body.fido_authentication_response,
-                recovery_code=body.recovery_code,
-            ):
-                raise WrongOTPException
-            auth_service.disable_email_otp(person["id"])
-            return {"success": True}
-        except EmailOTPNotEnabledException:
-            return (
-                {"error": True, "message": "OTP by email not enabled."},
-                400,
-            )
-        except (WrongOTPException, MissingOTPException):
-            return (
-                {
-                    "error": True,
-                    "message": "OTP verification failed.",
-                    "wrong_OTP": True,
-                },
-                400,
-            )
+    def enable_method(self, person_id, otp, check_existing_factor):
+        return auth_service.enable_email_otp(
+            person_id, otp, check_existing_factor=check_existing_factor
+        )
+
+    def disable_method(self, person_id):
+        auth_service.disable_email_otp(person_id)
 
 
 class FIDOResource(MethodView, ArgsMixin):
@@ -1158,6 +1154,41 @@ def get_saml_client():
     return current_app.extensions["saml_client"]
 
 
+def _open_sso_session(user, skip_2fa):
+    """
+    Redirect the user who signed in with SAML or OIDC to Kitsu, with the
+    session cookies. Apply the 2FA enforcement, except if skip_2fa is set:
+    the configuration lets the SSO sessions skip it (for example, if the
+    identity provider already enforces MFA).
+    """
+    response = make_response(
+        redirect(f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}")
+    )
+
+    additional_claims = {"identity_type": "person"}
+    if (
+        config.ENFORCE_2FA
+        and not skip_2fa
+        and not auth_service.is_user_exempt_from_2fa(user, app)
+        and not auth_service.person_two_factor_authentication_enabled(user)
+    ):
+        additional_claims["requires_2fa_setup"] = True
+    if skip_2fa:
+        additional_claims["skip_2fa_setup"] = True
+
+    access_token, refresh_token = auth_service.create_auth_tokens(
+        user["id"], additional_claims
+    )
+
+    ip_address = request.environ.get("HTTP_X_REAL_IP", request.remote_addr)
+
+    set_access_cookies(response, access_token)
+    set_refresh_cookies(response, refresh_token)
+    events_service.create_login_log(user["id"], ip_address, "web")
+
+    return response
+
+
 class SAMLSSOResource(MethodView):
     @swag_from(SPECS["SAMLSSOResource_post"])
     def post(self):
@@ -1247,19 +1278,19 @@ class SAMLSSOResource(MethodView):
             current_app.logger.warning(
                 "SAML sign-in refused: the account is not bound to this "
                 "identity.",
-                extra={"email": email},
+                extra={"email": mask_email(email)},
             )
             return SSO_REFUSED, 400
         except IsUserLimitReachedException:
             current_app.logger.warning(
                 "SAML sign-in refused: user limit reached.",
-                extra={"email": email},
+                extra={"email": mask_email(email)},
             )
             return SSO_REFUSED, 400
         if not user["active"]:
             current_app.logger.warning(
                 "SAML sign-in refused: the account is not active.",
-                extra={"email": user["email"]},
+                extra={"person_id": user["id"]},
             )
             return SSO_REFUSED, 400
         if is_saml_person_info_new(
@@ -1269,38 +1300,7 @@ class SAMLSSOResource(MethodView):
                 user["id"], person_info, bypass_protected_accounts=True
             )
 
-        response = make_response(
-            redirect(f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}")
-        )
-
-        # Apply the 2FA enforcement, except if the configuration lets
-        # SAML sessions skip it (for example, if the identity provider
-        # already enforces MFA). The OIDC callback does the same.
-        requires_2fa_setup = False
-        if config.ENFORCE_2FA and not config.SAML_SKIP_2FA:
-            if not auth_service.is_user_exempt_from_2fa(user, app):
-                if not auth_service.person_two_factor_authentication_enabled(
-                    user
-                ):
-                    requires_2fa_setup = True
-
-        additional_claims = {"identity_type": "person"}
-        if requires_2fa_setup:
-            additional_claims["requires_2fa_setup"] = True
-        if config.SAML_SKIP_2FA:
-            additional_claims["skip_2fa_setup"] = True
-
-        access_token, refresh_token = auth_service.create_auth_tokens(
-            user["id"], additional_claims
-        )
-
-        ip_address = request.environ.get("HTTP_X_REAL_IP", request.remote_addr)
-
-        set_access_cookies(response, access_token)
-        set_refresh_cookies(response, refresh_token)
-        events_service.create_login_log(user["id"], ip_address, "web")
-
-        return response
+        return _open_sso_session(user, config.SAML_SKIP_2FA)
 
     def get_person(self, authn_response, email, person_info):
         """
@@ -1452,19 +1452,19 @@ class OIDCCallbackResource(MethodView):
                 current_app.logger.warning(
                     "OIDC sign-in refused: the account is not bound to "
                     "this identity.",
-                    extra={"email": email, "issuer": issuer},
+                    extra={"email": mask_email(email), "issuer": issuer},
                 )
                 return SSO_REFUSED, 400
             except IsUserLimitReachedException:
                 current_app.logger.warning(
                     "OIDC sign-in refused: user limit reached.",
-                    extra={"email": email, "issuer": issuer},
+                    extra={"email": mask_email(email), "issuer": issuer},
                 )
                 return SSO_REFUSED, 400
         if not user["active"]:
             current_app.logger.warning(
                 "OIDC sign-in refused: the account is not active.",
-                extra={"email": user["email"]},
+                extra={"person_id": user["id"]},
             )
             return SSO_REFUSED, 400
         for k, v in person_info.items():
@@ -1474,35 +1474,4 @@ class OIDCCallbackResource(MethodView):
                 )
                 break
 
-        response = make_response(
-            redirect(f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}")
-        )
-
-        # Apply the 2FA enforcement, except if the configuration lets
-        # OIDC sessions skip it (for example, if the identity provider
-        # already enforces MFA).
-        requires_2fa_setup = False
-        if config.ENFORCE_2FA and not config.OIDC_SKIP_2FA:
-            if not auth_service.is_user_exempt_from_2fa(user, app):
-                if not auth_service.person_two_factor_authentication_enabled(
-                    user
-                ):
-                    requires_2fa_setup = True
-
-        additional_claims = {"identity_type": "person"}
-        if requires_2fa_setup:
-            additional_claims["requires_2fa_setup"] = True
-        if config.OIDC_SKIP_2FA:
-            additional_claims["skip_2fa_setup"] = True
-
-        access_token, refresh_token = auth_service.create_auth_tokens(
-            user["id"], additional_claims
-        )
-
-        ip_address = request.environ.get("HTTP_X_REAL_IP", request.remote_addr)
-
-        set_access_cookies(response, access_token)
-        set_refresh_cookies(response, refresh_token)
-        events_service.create_login_log(user["id"], ip_address, "web")
-
-        return response
+        return _open_sso_session(user, config.OIDC_SKIP_2FA)

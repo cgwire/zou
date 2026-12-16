@@ -8,9 +8,10 @@ import json
 from typing import Annotated, Any, List, Optional
 from uuid import UUID
 
-from pydantic import AfterValidator, Field, field_validator
+from pydantic import AfterValidator, Field
 
-from zou.app.utils.validation import BaseSchema
+from zou.app.blueprints.comments.schemas import ChecklistItem
+from zou.app.utils.validation import BaseSchema, OptionalUUID
 
 # A share link is enough to write, without an account: bound what it stores.
 MAX_TEXT_LENGTH = 20_000
@@ -25,7 +26,9 @@ def check_checklist_size(checklist):
     return checklist
 
 
-Checklist = Annotated[List[Any], AfterValidator(check_checklist_size)]
+Checklist = Annotated[
+    List[ChecklistItem], AfterValidator(check_checklist_size)
+]
 
 
 class CreateGuestSchema(BaseSchema):
@@ -44,20 +47,13 @@ class CreateGuestSchema(BaseSchema):
         max_length=80,
         description="Last name of the guest reviewer",
     )
-    guest_id: Optional[UUID] = Field(
+    guest_id: OptionalUUID = Field(
         None,
         description=(
-            "Existing guest identifier — when provided the server "
+            "Existing guest identifier: when provided the server "
             "looks the guest up instead of creating a new one"
         ),
     )
-
-    @field_validator("guest_id", mode="before")
-    @classmethod
-    def coerce_empty_to_none(cls, v):
-        if v == "":
-            return None
-        return v
 
 
 class CreateGuestCommentSchema(BaseSchema):
@@ -104,7 +100,7 @@ class EditGuestCommentSchema(BaseSchema):
     task_status_id: Optional[UUID] = Field(
         None,
         description=(
-            "New task status — must be flagged is_client_allowed, "
+            "New task status: must be flagged is_client_allowed, "
             "enforced server-side"
         ),
     )

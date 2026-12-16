@@ -1,4 +1,5 @@
 from babel.dates import format_datetime
+from rq import Retry
 
 from zou.app import config
 from zou.app.exceptions import EpisodeNotFoundException
@@ -27,6 +28,10 @@ CHAT_CHANNELS = [
     ("mattermost", "chat_webhook_mattermost"),
     ("discord", "chat_token_discord"),
 ]
+
+# An SMTP failure fails the email job: RQ sends it again after 1, 5 and
+# 15 minutes, then keeps it in the failed registry.
+EMAIL_RETRY = Retry(max=3, interval=[60, 300, 900])
 
 
 def _is_notified(person):
@@ -77,7 +82,7 @@ def _build_messages(
 
 
 def send_notification(
-    person_id, subject, messages, title="", force_email=False, locale=None
+    person_id, subject, messages, title="", force_email=False
 ):
     """
     Send a notification to the given person:
@@ -87,19 +92,15 @@ def send_notification(
     - on each chat channel (Slack, Mattermost, Discord) that the person
       enabled.
 
-    If the job queue is active, use it. If locale is given, set the email
-    Content-Language header to it.
+    If the job queue is active, use it. The email Content-Language header
+    is the locale of the person, or the default locale.
     """
     person = persons_service.get_person(person_id)
     email_message = messages["email_message"]
     chat_messages = {
         channel: messages[f"{channel}_message"] for channel, _ in CHAT_CHANNELS
     }
-    email_locale = (
-        locale
-        or person.get("locale")
-        or organisation_service.get_default_locale()
-    )
+    email_locale = _get_locale(person)
     email_html_body = templates_service.generate_html_body(
         title, email_message, locale=email_locale
     )
@@ -113,7 +114,8 @@ def send_notification(
                     email_html_body,
                     person["email"],
                 ),
-                kwargs={"locale": email_locale},
+                kwargs={"locale": email_locale, "raise_errors": True},
+                retry=EMAIL_RETRY,
             )
         else:
             emails.send_email(
@@ -318,7 +320,7 @@ def get_task_descriptors(person_id, task):
     return author, task_name, task_url
 
 
-def send_reply_notification(person_id, author_id, comment, task, reply):
+def send_reply_notification(person_id, author_id, task, reply):
     """
     Send a notification email to the person that has the given person ID.
     The email says that a new reply was posted. The email content uses the
@@ -488,7 +490,8 @@ def send_share_invitation(
         queue_store.job_queue.enqueue(
             emails.send_email,
             args=(subject, email_html_body, recipient_email),
-            kwargs={"locale": email_locale},
+            kwargs={"locale": email_locale, "raise_errors": True},
+            retry=EMAIL_RETRY,
         )
     else:
         emails.send_email(

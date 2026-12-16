@@ -128,6 +128,24 @@ class ProjectTemplatesRoutesTestCase(ApiDBTestCase):
             400,
         )
 
+    def test_adding_a_link_with_a_malformed_id_is_refused(self):
+        template = self._create_template()
+        base = f"/data/project-templates/{template['id']}"
+        for sub_path, field in [
+            ("task-types", "task_type_id"),
+            ("task-statuses", "task_status_id"),
+            ("asset-types", "asset_type_id"),
+            ("status-automations", "status_automation_id"),
+            ("preview-background-files", "preview_background_file_id"),
+        ]:
+            with self.subTest(sub_path=sub_path):
+                self.post(f"{base}/{sub_path}", {field: "not-an-id"}, 400)
+        self.post(
+            f"/actions/project-templates/{template['id']}/task-types/reorder",
+            {"task_type_ids": ["not-an-id"]},
+            400,
+        )
+
     def test_task_status_reorder_route_preserves_roles(self):
         template = self._create_template()
         ts1 = str(self.task_status.id)

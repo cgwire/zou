@@ -14,7 +14,6 @@ from zou.app.exceptions import (
     AttachmentFileNotFoundException,
     WrongParameterException,
 )
-from zou.app.mixin import ArgsMixin
 from zou.app.services import (
     attachment_files_service,
     chats_service,
@@ -105,15 +104,11 @@ class CommentTaskResource(MethodView):
         """
         Create task comment
         """
-        (
-            task_status_id,
-            comment,
-            person_id,
-            created_at,
-            checklist,
-            links,
-            for_client,
-        ) = self.get_arguments()
+        body = validation.validate_request_body(CommentCreateSchema)
+        task_status_id = body.task_status_id
+        person_id = body.person_id
+        created_at = body.created_at
+        for_client = body.for_client
 
         try:
             permissions_service.check_task_action_access(task_id)
@@ -144,26 +139,14 @@ class CommentTaskResource(MethodView):
             person_id,
             task_id,
             task_status_id,
-            comment,
-            checklist,
+            body.comment,
+            body.checklist,
             files,
             created_at,
-            links,
+            body.links,
             for_client=for_client,
         )
         return comment, 201
-
-    def get_arguments(self):
-        body = validation.validate_request_body(CommentCreateSchema)
-        return (
-            body.task_status_id,
-            body.comment,
-            body.person_id,
-            body.created_at,
-            body.checklist,
-            body.links,
-            body.for_client,
-        )
 
 
 class AttachmentResource(MethodView):
@@ -341,7 +324,7 @@ def _is_client_thread(comment, task_id):
     )
 
 
-class ReplyCommentResource(MethodView, ArgsMixin):
+class ReplyCommentResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["ReplyCommentResource_post"])

@@ -1282,7 +1282,7 @@ def build_asset_instance_name(asset_id, number):
     return f"{asset_name}_{number}"
 
 
-def get_asset_instances_for_asset(asset_id, asset_type_id=None):
+def get_asset_instances_for_asset(asset_id):
     """
     Return all asset instances inside the given asset.
 
@@ -1292,11 +1292,6 @@ def get_asset_instances_for_asset(asset_id, asset_type_id=None):
     query = AssetInstance.query.filter(
         AssetInstance.target_asset_id == asset_id
     ).order_by(AssetInstance.asset_id, AssetInstance.number)
-
-    if asset_type_id is not None:
-        query = query.join(Entity, AssetInstance.asset_id == Entity.id).filter(
-            Entity.entity_type_id == asset_type_id
-        )
 
     return _group_serialized_instances(
         (str(asset_instance.asset_id), asset_instance)
@@ -1359,17 +1354,6 @@ def get_entity_link_raw(entity_in_id, entity_out_id):
         entity_in_id=entity_in_id, entity_out_id=entity_out_id
     )
     return link
-
-
-def get_entity_link_between(entity_in_id, entity_out_id):
-    """
-    Return the link that matches the given entities.
-    """
-    link = get_entity_link_raw(entity_in_id, entity_out_id)
-    if link:
-        return link.serialize()
-    else:
-        return None
 
 
 def refresh_casting_stats(asset):

@@ -1,6 +1,6 @@
 import datetime
 
-from flask import current_app, request
+from flask import current_app
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
@@ -53,10 +53,10 @@ def _get_project_scope_for_person_access(person_id):
     that these roles give. Otherwise, raise PermissionDenied.
     """
     if permissions.has_admin_permissions():
-        return (None, None)
+        return None, None
     current_user_id = persons_service.get_current_user()["id"]
     if current_user_id == person_id:
-        return (None, None)
+        return None, None
     # Read per project: the role held on each project of the team.
     roles = user_service.get_team_project_roles()
     project_ids = [
@@ -77,7 +77,7 @@ def _get_project_scope_for_person_access(person_id):
             "departments", []
         )
     scope = user_service.build_supervision_scope_filter(roles, department_ids)
-    return (project_ids, scope)
+    return project_ids, scope
 
 
 def _check_day_off_read_access(person_id):
@@ -373,7 +373,7 @@ class PersonQuotaMixin(ArgsMixin):
         feedback = "done" not in count_mode
         weighted = "weighted" in count_mode
 
-        return (project_id, task_type_id, feedback, weighted)
+        return project_id, task_type_id, feedback, weighted
 
     def check_permissions(self, person_id, project_id=None):
         permissions_service.resolve_project_role(project_id)

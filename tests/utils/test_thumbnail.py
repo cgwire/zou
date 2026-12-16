@@ -293,6 +293,46 @@ class ThumbnailTestCase(unittest.TestCase):
                 result.getchannel("A").getbbox(), expected_box, source_size
             )
 
+    def test_thumbnail_crops_to_the_box(self):
+        # With crop, a picture of another ratio fills the whole box: the
+        # centre is kept and the sides go away, instead of transparent
+        # bands that show the avatar background colour around it.
+        cases = [
+            ((600, 300), (0, 0, 150, 300)),
+            ((300, 600), (0, 0, 300, 150)),
+            ((200, 100), (0, 0, 50, 100)),
+        ]
+        for index, (source_size, side_band) in enumerate(cases):
+            file_path = os.path.join(TEST_FOLDER, f"crop-{index}.png")
+            source = Image.new("RGB", source_size, (30, 120, 200))
+            source.paste((200, 30, 30), side_band)
+            source.save(file_path)
+            thumbnail.turn_into_thumbnail(
+                file_path, thumbnail.BIG_SQUARE_SIZE, crop=True
+            )
+
+            result = Image.open(file_path).convert("RGBA")
+            self.assertEqual(result.size, thumbnail.BIG_SQUARE_SIZE)
+            self.assertEqual(
+                result.getchannel("A").getextrema(), (255, 255), source_size
+            )
+            self.assertEqual(
+                result.getpixel((2, 2)), (30, 120, 200, 255), source_size
+            )
+
+    def test_thumbnail_crop_keeps_transparency(self):
+        file_path = os.path.join(TEST_FOLDER, "crop-logo.png")
+        logo = Image.new("RGBA", (600, 300), (0, 0, 0, 0))
+        logo.paste((30, 120, 200, 255), (250, 100, 350, 200))
+        logo.save(file_path)
+        thumbnail.turn_into_thumbnail(
+            file_path, thumbnail.BIG_SQUARE_SIZE, crop=True
+        )
+
+        result = Image.open(file_path).convert("RGBA")
+        self.assertEqual(result.getpixel((5, 5))[3], 0)
+        self.assertEqual(result.getpixel((200, 200))[3], 255)
+
     def test_thumbnail_scales_a_16_bit_greyscale_picture(self):
         # A greyscale PNG at depth 16 reads as mode I;16, which
         # Image.convert() clamps at 255 instead of scaling: the picture used

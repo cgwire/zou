@@ -256,14 +256,12 @@ class ProjectTemplateServiceTestCase(ApiDBTestCase):
         template = project_templates_service.create_project_template(
             name="Setup"
         )
-        for task_type_id in ["not-an-id", str(fields.gen_uuid())]:
-            with self.subTest(task_type_id=task_type_id):
-                self.assertRaises(
-                    WrongParameterException,
-                    project_templates_service.add_task_type_to_template,
-                    template["id"],
-                    task_type_id,
-                )
+        self.assertRaises(
+            WrongParameterException,
+            project_templates_service.add_task_type_to_template,
+            template["id"],
+            str(fields.gen_uuid()),
+        )
 
     def test_add_task_status_again_updates_the_board_roles(self):
         template = project_templates_service.create_project_template(

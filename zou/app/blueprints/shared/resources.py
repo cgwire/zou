@@ -1,4 +1,4 @@
-from flask import current_app, g, request
+from flask import g, request
 from flask.views import MethodView
 from flask_fs.errors import FileNotFound
 
@@ -26,6 +26,7 @@ from zou.app.exceptions import (
     PersonNotFoundException,
     PlaylistShareLinkNotFoundException,
     PreviewFileNotFoundException,
+    TaskStatusNotFoundException,
     WrongParameterException,
 )
 from zou.app.services import (
@@ -113,14 +114,9 @@ class SharedPlaylistCommentsResource(MethodView):
         }
         comments = []
         for task_id in task_ids:
-            try:
-                comments.extend(
-                    playlist_sharing_service.get_shared_task_comments(task_id)
-                )
-            except Exception:
-                current_app.logger.exception(
-                    f"Failed to load shared comments for task {task_id}."
-                )
+            comments.extend(
+                playlist_sharing_service.get_shared_task_comments(task_id)
+            )
         return comments
 
     @require_valid_playlist_share_link()
@@ -142,7 +138,7 @@ class SharedPlaylistCommentsResource(MethodView):
             playlist_sharing_service.get_guest_for_share_link(
                 guest_id, g.playlist_share_link
             )
-        except Exception:
+        except (PersonNotFoundException, PlaylistShareLinkNotFoundException):
             return {"error": "Guest not part of this shared playlist"}, 403
 
         playlist = playlist_sharing_service.get_shared_playlist(token)
@@ -151,7 +147,7 @@ class SharedPlaylistCommentsResource(MethodView):
 
         try:
             task_status = task_types_service.get_task_status(task_status_id)
-        except Exception:
+        except TaskStatusNotFoundException:
             return {"error": "Task status not found"}, 400
         project_id = playlist["project_id"]
         if not projects_service.is_task_status_client_allowed(
@@ -297,7 +293,7 @@ class SharedPlaylistAttachmentFileResource(MethodView):
         """
         try:
             return playlist_sharing_service.download_shared_attachment(
-                token, attachment_file_id, file_name
+                token, attachment_file_id
             )
         except playlist_sharing_service.GuestCommentNotFound:
             return {"error": "Attachment not found"}, 404
@@ -327,7 +323,7 @@ class SharedPlaylistAnnotationsResource(MethodView):
             playlist_sharing_service.get_guest_for_share_link(
                 guest_id, share_link
             )
-        except Exception:
+        except (PersonNotFoundException, PlaylistShareLinkNotFoundException):
             return {"error": "Guest not part of this shared playlist"}, 403
 
         if not playlist_sharing_service.is_preview_file_in_shared_playlist(

@@ -13,14 +13,6 @@ from fractions import Fraction
 import ffmpeg
 
 logger = logging.getLogger(__name__)
-loghandler = logging.StreamHandler()
-loghandler.setLevel(logging.INFO)
-formatter = logging.Formatter(
-    "%(asctime)s,%(msecs)d %(levelname)-8s [%(filename)s:%(lineno)d] %(message)s",
-    datefmt="%Y-%m-%d:%H:%M:%S",
-)
-loghandler.setFormatter(formatter)
-logger.addHandler(loghandler)
 
 # Encoding defaults. The bitrates are in Mbit/s. The web app overrides them
 # with its config. The remote worker reads them from its payload.
@@ -275,7 +267,7 @@ def get_movie_size(movie_path=None, video_track=None):
     if video_track is not None:
         width = int(video_track["width"])
         height = int(video_track["height"])
-    return (width, height)
+    return width, height
 
 
 def get_movie_fps(movie_path=None, video_track=None):
@@ -620,12 +612,11 @@ def has_soundtrack(file_path):
     return len(audio["streams"]) > 0
 
 
-def build_playlist_movie(tmp_file_paths, movie_file_path, width, height, fps):
+def build_playlist_movie(tmp_file_paths, movie_file_path, width, height):
     """
     Build a single movie file from a playlist. If a movie has no
     soundtrack, first add a silent one in place. Then concatenate the
-    movies. The function does not use fps: the output has the frame rate
-    of the first movie. Returns a dict with a success flag and a message.
+    movies. The output has the frame rate of the first movie. Returns a dict with a success flag and a message.
     """
     in_files = []
     result = {"message": "", "success": False}

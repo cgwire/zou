@@ -3,6 +3,7 @@ from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import DataError, IntegrityError
 
+from zou.app.blueprints.crud.base import build_db_error_message
 from zou.app.blueprints.source.shotgun.exception import (
     ShotgunEntryImportFailed,
 )
@@ -53,20 +54,24 @@ class BaseImportShotgunResource(MethodView):
                 current_app.logger.warning(exception)
             # The previous entries are stored. An error that stops the import
             # here would stop it at the same entry at each try.
-            except (KeyError, TypeError, AttributeError) as exception:
-                current_app.logger.warning(exception, exc_info=1)
+            # The logs name the entry by its id: an entry can hold personal
+            # data (emails, logins), and the database errors carry the
+            # bound values.
+            except (KeyError, TypeError, AttributeError):
                 current_app.logger.error(
-                    f"Your data is not properly formatted: {sg_entry}"
+                    f"Shotgun entry {sg_entry.get('id')} is not properly "
+                    "formatted",
+                    exc_info=True,
                 )
             except IntegrityError as exception:
-                current_app.logger.error(exception)
                 current_app.logger.error(
-                    f"Data information are duplicated or wrong: {sg_entry}"
+                    f"Shotgun entry {sg_entry.get('id')} is duplicated or "
+                    f"wrong: {build_db_error_message(exception)}"
                 )
             except DataError as exception:
-                current_app.logger.error(exception)
                 current_app.logger.error(
-                    f"Data cannot be stored (schema error): {sg_entry}"
+                    f"Shotgun entry {sg_entry.get('id')} cannot be stored "
+                    f"(schema error): {build_db_error_message(exception)}"
                 )
 
         self.post_processing()

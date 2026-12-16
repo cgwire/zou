@@ -3,7 +3,7 @@ from sqlalchemy_utils import ChoiceType, UUIDType
 
 from zou.app import db
 from zou.app.models.base import BaseMixin
-from zou.app.models.person import ROLE_TYPES
+from zou.app.models.person import DEFAULT_BOARD_ROLES, ROLE_TYPES
 from zou.app.models.project import PROJECT_STYLES
 from zou.app.models.serializer import SerializerMixin
 
@@ -55,7 +55,7 @@ class ProjectTemplateTaskStatusLink(db.Model, BaseMixin, SerializerMixin):
     priority = db.Column(db.Integer, default=None)
     roles_for_board = db.Column(
         db.ARRAY(ChoiceType(ROLE_TYPES)),
-        default=["user", "admin", "supervisor", "manager", "vendor"],
+        default=DEFAULT_BOARD_ROLES,
     )
     # If null, use the studio value, TaskStatus.is_client_allowed.
     is_client_allowed = db.Column(db.Boolean(), nullable=True, default=None)

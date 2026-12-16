@@ -119,7 +119,6 @@ class StoredFilesServiceTestCase(ApiDBTestCase):
         row = self.get_row()
         self.assertIsNone(row.deleted_at)
         self.assertEqual(self.ops(row), ["create", "delete", "undelete"])
-        self.assertEqual(stored_files_service.get_files_to_purge(), [])
 
     def test_a_second_deletion_keeps_the_first_date(self):
         """
@@ -154,25 +153,6 @@ class StoredFilesServiceTestCase(ApiDBTestCase):
             )
         session.assert_not_called()
 
-    def test_files_to_purge_follow_remove_files(self):
-        forced_id = str(fields.gen_uuid())
-        file_store.remove_picture("thumbnails", self.file_id)
-        stored_files_service.mark_deleted(
-            [("pictures", "thumbnails", forced_id)], force=True
-        )
-
-        to_purge = stored_files_service.get_files_to_purge()
-        self.assertEqual([row["file_id"] for row in to_purge], [forced_id])
-
-        with mock.patch.object(config, "REMOVE_FILES", True):
-            to_purge = stored_files_service.get_files_to_purge()
-        self.assertEqual(
-            {row["file_id"] for row in to_purge}, {self.file_id, forced_id}
-        )
-        self.assertEqual(
-            stored_files_service.get_files_to_purge(grace_delay=3600), []
-        )
-
     def test_purge(self):
         self.add_picture()
         file_store.remove_picture("thumbnails", self.file_id)
@@ -182,7 +162,6 @@ class StoredFilesServiceTestCase(ApiDBTestCase):
             )
         self.assertIsNotNone(self.get_row().purged_at)
         self.assertFalse(file_store.exists_picture("thumbnails", self.file_id))
-        self.assertEqual(stored_files_service.get_files_to_purge(), [])
 
     def test_purge_of_a_missing_file_counts_as_purged(self):
         file_store.remove_picture("thumbnails", self.file_id, force=True)

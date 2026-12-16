@@ -22,7 +22,12 @@ from zou.app.exceptions import (
 )
 from zou.app.models.department import Department
 from zou.app.models.desktop_login_log import DesktopLoginLog
-from zou.app.models.person import Person
+from zou.app.models.person import (
+    CONTRACT_TYPES,
+    ROLE_TYPES,
+    TWO_FACTOR_AUTHENTICATION_TYPES,
+    Person,
+)
 from zou.app.models.project import ProjectPersonLink
 from zou.app.models.studio import Studio
 from zou.app.models.task import Task
@@ -71,21 +76,19 @@ def clear_person_cache():
 
 
 @cache.memoize_function(120)
-def get_persons(minimal=False, include_guests=False):
+def get_persons(minimal=False):
     """
     Return all the persons of the database as safe dicts. If minimal is
     set, return minimal dicts. Never include the preview accounts.
 
-    By default, do not include the guests (created by the shared playlist
-    flow). They are not part of the studio team. Else, they show in the
-    user context payload, the people page and many person dropdowns. To
-    include them, give ``include_guests=True``.
+    Do not include the guests (created by the shared playlist flow). They
+    are not part of the studio team. Else, they show in the user context
+    payload, the people page and many person dropdowns.
     """
     persons = []
     query = Person.query.options(selectinload(Person.departments))
     query = query.filter(Person.preview_project_id.is_(None))
-    if not include_guests:
-        query = query.filter(Person.is_guest.is_(False))
+    query = query.filter(Person.is_guest.is_(False))
     for person in query.all():
         if minimal:
             persons.append(person.present_minimal(relations=True))
@@ -183,17 +186,13 @@ def get_person_raw(person_id):
 
 
 @cache.memoize_function(120)
-def get_person(
-    person_id, unsafe=False, relations=True, minimal=False, with_email=False
-):
+def get_person(person_id, relations=True, minimal=False, with_email=False):
     """
     Return the given person as a dict. A minimal dict gets the email only if
     with_email is True.
     """
     person = get_person_raw(person_id)
-    if unsafe:
-        return person.serialize(relations=relations)
-    elif minimal and with_email:
+    if minimal and with_email:
         return person.present_minimal_with_email(relations=relations)
     elif minimal:
         return person.present_minimal(relations=relations)
@@ -399,15 +398,15 @@ def get_person_by_email_raw(email):
 
 
 @cache.memoize_function(120)
-def get_person_by_email(email, unsafe=False, relations=False):
+def get_person_by_email(email, unsafe=False):
     """
     Return the person that has the given email as a dict.
     """
     person = get_person_by_email_raw(email)
     if unsafe:
-        return person.serialize(relations=relations)
+        return person.serialize()
     else:
-        return person.serialize_safe(relations=relations)
+        return person.serialize_safe()
 
 
 def is_email_used(email, exclude_id=None):
@@ -571,6 +570,46 @@ def get_persons_map():
     return {str(person.id): person.serialize_safe() for person in persons}
 
 
+def check_expiration_date(value, current=None):
+    """
+    Return the expiration date as a date, or None if there is no date.
+    Accept a "YYYY-MM-DD" string, a date or a datetime. If the value is not
+    valid, raise WrongParameterException. If the date is in the past and is
+    not the current date of the person, raise it too: a request that sends
+    again the date of an expired person (for example, to disable a bot)
+    must work, or nobody can edit expired accounts.
+    """
+    if value is None:
+        return None
+    try:
+        if isinstance(value, str):
+            value = date_helpers.get_date_from_string(value)
+        if isinstance(value, datetime.datetime):
+            value = value.date()
+        if not isinstance(value, datetime.date):
+            raise TypeError(f"{type(value).__name__} is not a date")
+    except (ValueError, TypeError) as e:
+        logger.warning(f"Invalid expiration_date: {e}")
+        raise WrongParameterException("Expiration date is not valid.")
+    if value != current and value < datetime.date.today():
+        raise WrongParameterException("Expiration date can't be in the past.")
+    return value
+
+
+def check_person_enums(data):
+    """
+    If data has a role, a contract type or a two factor authentication type
+    that is not in the person choices, raise WrongParameterException.
+    """
+    for field, choices in (
+        ("role", ROLE_TYPES),
+        ("contract_type", CONTRACT_TYPES),
+        ("two_factor_authentication", TWO_FACTOR_AUTHENTICATION_TYPES),
+    ):
+        if field in data and data[field] not in [key for key, _ in choices]:
+            raise WrongParameterException(f"Invalid {field}")
+
+
 def create_person(
     email,
     password,
@@ -587,40 +626,23 @@ def create_person(
     studio_id=None,
     country=None,
     active=True,
-    serialize=True,
 ):
     """
     Create a person entry in the database. This function does not change
     the password. Thus, give an encrypted password. Index the person, emit
     person:new and clear the person cache.
 
-    Return the serialized person, with an access token for a bot. If
-    serialize is False, return the active record. If the expiration date is
-    in the past or not valid, raise WrongParameterException.
+    Return the serialized person, with an access token for a bot. If the
+    expiration date is in the past or not valid, raise
+    WrongParameterException.
     """
     if departments is None:
         departments = []
     if email is not None:
         email = email.strip()
 
-    if expiration_date is not None:
-        try:
-            # Parse the date in the guard. Here the date is the string that a
-            # caller typed. The clause below catches the ValueError that an
-            # unreadable date raises.
-            if isinstance(expiration_date, str):
-                expiration_date = date_helpers.get_date_from_string(
-                    expiration_date
-                )
-            if expiration_date.date() < datetime.date.today():
-                raise WrongParameterException(
-                    "Expiration date can't be in the past."
-                )
-        except WrongParameterException:
-            raise
-        except (ValueError, TypeError) as e:
-            logger.warning("Invalid expiration_date for create_person: %s", e)
-            raise WrongParameterException("Expiration date is not valid.")
+    check_person_enums({"role": role})
+    expiration_date = check_expiration_date(expiration_date)
 
     person = Person.create(
         email=email,
@@ -648,16 +670,12 @@ def create_person(
         "Person created",
         extra={"person_id": str(person.id), "email": email},
     )
-    if serialize:
-        if is_bot:
-            return {
-                "access_token": access_token,
-                **person.serialize(relations=True),
-            }
-        else:
-            return person.serialize(relations=True)
-    else:
-        return person
+    if is_bot:
+        return {
+            "access_token": access_token,
+            **person.serialize(relations=True),
+        }
+    return person.serialize(relations=True)
 
 
 def update_password(email, password, kept_jtis=()):
@@ -675,7 +693,7 @@ def update_password(email, password, kept_jtis=()):
     )
     person.update({"password": password})
     clear_person_cache()
-    logger.info("Password updated", extra={"email": email})
+    logger.info("Password updated", extra={"person_id": str(person.id)})
     return person.serialize()
 
 
@@ -715,26 +733,9 @@ def update_person(person_id, data, bypass_protected_accounts=False):
     if "email" in data and data["email"] is not None:
         data["email"] = data["email"].strip()
 
-    if "expiration_date" in data and data["expiration_date"] is not None:
-        try:
-            if (
-                datetime.datetime.strptime(
-                    data["expiration_date"], "%Y-%m-%d"
-                ).date()
-                < datetime.date.today()
-            ):
-                raise WrongParameterException(
-                    "Expiration date can't be in the past."
-                )
-        except WrongParameterException:
-            raise
-        except (ValueError, TypeError) as e:
-            logger.warning(
-                "Invalid expiration_date for update_person %s: %s",
-                person_id,
-                e,
-            )
-            raise WrongParameterException("Expiration date is not valid.")
+    check_person_enums(data)
+    if "expiration_date" in data:
+        check_expiration_date(data["expiration_date"], person.expiration_date)
 
     person.update(data)
 

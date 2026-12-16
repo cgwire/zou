@@ -76,7 +76,7 @@ class ImportShotgunPersonsResource(BaseImportShotgunResource):
             if person is None:
                 data["password"] = None
                 person = Person.create(**data)
-                current_app.logger.info(f"Person created: {person}")
+                current_app.logger.info(f"Person created: {person.id}")
             # If necessary, create or update the link between the department
             # and the person.
             if imported_department:
@@ -90,7 +90,7 @@ class ImportShotgunPersonsResource(BaseImportShotgunResource):
                 if department_person_link is None:
                     person.departments.append(department)
                     current_app.logger.info(
-                        f"Department Person Link created: {department.name}-{person.full_name}"
+                        f"Department Person Link created: {department.name}-{person.id}"
                     )
                 elif person.departments != [
                     department,
@@ -99,7 +99,7 @@ class ImportShotgunPersonsResource(BaseImportShotgunResource):
                         department,
                     ]
                     current_app.logger.info(
-                        f"Department Person Link updated: {department.name}-{person.full_name}"
+                        f"Department Person Link updated: {department.name}-{person.id}"
                     )
 
                 person.save()

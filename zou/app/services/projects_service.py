@@ -108,9 +108,7 @@ def open_project_ids():
     return [project["id"] for project in open_projects()]
 
 
-def get_projects_with_extra_data(
-    query, for_client=False, vendor_departments=None
-):
+def get_projects_with_extra_data(query):
     """
     Run the given project query and return the projects as dicts with
     their extra data:
@@ -124,7 +122,7 @@ def get_projects_with_extra_data(
     projects_list = with_project_relations(query).all()
     project_ids = [project.id for project in projects_list]
     return serialize_projects_with_extra_data(
-        projects_list, [(project_ids, for_client, vendor_departments)]
+        projects_list, [(project_ids, False, None)]
     )
 
 
@@ -852,11 +850,6 @@ def add_task_type_setting(
     """
     project_id = str(project_id)
     task_type_id = str(task_type_id)
-    if not task_type_id or not fields.is_valid_id(task_type_id):
-        raise WrongParameterException(
-            "task_type_id is required and must be a valid UUID"
-        )
-
     project = get_project_raw(project_id)
     if bitrates is not None:
         validate_movie_bitrates(bitrates, inherited=project.serialize())

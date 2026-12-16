@@ -3,7 +3,12 @@ from zou.app import db
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.comment import Comment
 from zou.app.models.event import ApiEvent
-from zou.app.services import news_service, projects_service, tasks_service
+from zou.app.services import (
+    news_service,
+    persons_service,
+    projects_service,
+    tasks_service,
+)
 from zou.app.utils import fields
 
 
@@ -242,6 +247,91 @@ class CommentTestCase(ApiDBTestCase):
         ticked = [{"text": "Fix the hands", "checked": True}]
         self.put(f"data/comments/{comment_id}", {"checklist": ticked})
         self.assertEqual(Comment.get(comment_id).checklist, ticked)
+
+    def log_in_team_supervisor(self, department=None):
+        supervisor = self.generate_fixture_user_supervisor()
+        projects_service.add_team_member(self.project.id, supervisor["id"])
+        if department is not None:
+            persons_service.add_to_department(
+                str(department.id), supervisor["id"]
+            )
+        self.log_in_supervisor()
+        return supervisor
+
+    def test_supervisor_of_the_task_department_pins_and_ticks(self):
+        # The task type of the fixture task belongs to Modeling.
+        path = f"data/comments/{self.comments[0]['id']}"
+        self.log_in_team_supervisor(self.department)
+        self.put(path, {"pinned": True})
+        ticked = [{"text": "Fix the hands", "checked": True}]
+        self.put(path, {"checklist": ticked})
+        self.put(path, {"pinned": True, "text": "Rewritten"}, 403)
+        self.put(path, {"for_client": True}, 403)
+        comment = Comment.get(self.comments[0]["id"])
+        self.assertTrue(comment.pinned)
+        self.assertEqual(comment.checklist, ticked)
+        self.assertEqual(comment.text, "first comment")
+        self.assertFalse(comment.for_client)
+
+    def test_supervisor_of_no_department_pins_a_comment(self):
+        path = f"data/comments/{self.comments[0]['id']}"
+        self.log_in_team_supervisor()
+        self.put(path, {"pinned": True})
+        self.assertTrue(Comment.get(self.comments[0]["id"]).pinned)
+
+    def test_supervisor_of_another_department_neither_pins_nor_ticks(self):
+        path = f"data/comments/{self.comments[0]['id']}"
+        self.log_in_team_supervisor(self.department_animation)
+        self.put(path, {"pinned": True}, 403)
+        self.put(path, {"checklist": [{"text": "Fix", "checked": True}]}, 403)
+        comment = Comment.get(self.comments[0]["id"])
+        self.assertFalse(comment.pinned)
+        self.assertEqual(comment.checklist, [])
+
+    def test_assigned_supervisor_of_another_department_only_ticks(self):
+        path = f"data/comments/{self.comments[0]['id']}"
+        supervisor = self.generate_fixture_user_supervisor()
+        tasks_service.assign_task(str(self.task.id), supervisor["id"])
+        self.log_in_team_supervisor(self.department_animation)
+        ticked = [{"text": "Fix the hands", "checked": True}]
+        self.put(path, {"checklist": ticked})
+        self.put(path, {"pinned": True}, 403)
+        self.assertEqual(Comment.get(self.comments[0]["id"]).checklist, ticked)
+
+    def test_assigned_artist_cannot_pin_a_comment(self):
+        path = f"data/comments/{self.comments[0]['id']}"
+        self.generate_fixture_user_cg_artist()
+        tasks_service.assign_task(str(self.task.id), self.user_cg_artist["id"])
+        self.log_in_team_artist()
+        self.put(path, {"pinned": True}, 403)
+        self.assertFalse(Comment.get(self.comments[0]["id"]).pinned)
+
+    def test_author_edits_the_text_but_not_the_status_without_task_access(
+        self,
+    ):
+        own_comment = self.generate_fixture_comment(
+            person=self.generate_fixture_user_cg_artist()
+        )
+        self.generate_fixture_task_status_wip()
+        path = f"data/comments/{own_comment['id']}"
+        self.log_in_team_artist()
+        self.put(path, {"text": "Rewritten"})
+        # The artist is not assigned to the task: no task action access.
+        self.put(path, {"task_status_id": str(self.task_status_wip.id)}, 403)
+        comment = Comment.get(own_comment["id"])
+        self.assertEqual(comment.text, "Rewritten")
+        self.assertEqual(str(comment.task_status_id), str(self.task_status.id))
+
+    def test_manager_of_the_team_edits_any_field(self):
+        path = f"data/comments/{self.comments[0]['id']}"
+        manager = self.generate_fixture_user_manager()
+        projects_service.add_team_member(self.project.id, manager["id"])
+        self.log_in_manager()
+        self.put(path, {"for_client": True, "pinned": True, "text": "Ok"})
+        comment = Comment.get(self.comments[0]["id"])
+        self.assertTrue(comment.for_client)
+        self.assertTrue(comment.pinned)
+        self.assertEqual(comment.text, "Ok")
 
     def test_delete_comment(self):
         comments = self.get("data/comments")

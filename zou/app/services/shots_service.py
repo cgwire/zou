@@ -576,10 +576,8 @@ def get_sequence_from_shot(shot):
     if shot.get("parent_id") is not None:
         try:
             sequence = Entity.get(shot["parent_id"])
-        except Exception:
+        except StatementError:  # Occurs when an ID has an incorrect format
             sequence = None
-    # Entity.get(None) returns None and does not raise. Thus check the
-    # result for None. Do not catch an exception.
     if sequence is None:
         raise SequenceNotFoundException("Wrong parent_id for given shot.")
     return sequence.serialize(obj_type="Sequence")
@@ -645,7 +643,7 @@ def get_episode_from_sequence(sequence):
     if sequence.get("parent_id") is not None:
         try:
             episode = Entity.get(sequence["parent_id"])
-        except Exception:
+        except StatementError:  # Occurs when an ID has an incorrect format
             episode = None
     if episode is None:
         raise EpisodeNotFoundException("Wrong parent_id for given sequence.")

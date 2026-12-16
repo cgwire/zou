@@ -61,6 +61,28 @@ class CommentRoutesTestCase(CommentTestCase):
         self.assertEqual(result["links"], [])
         self.assertEqual(result["checklist"], [])
 
+    def test_comment_task_keeps_the_open_keys_of_a_checklist_item(self):
+        item = {"text": "Fix", "checked": False, "frame": 3, "revision": 1}
+        result = self.post(
+            f"/actions/tasks/{self.task.id}/comment",
+            {
+                "task_status_id": str(self.task_status.id),
+                "checklist": [item],
+                "links": ["https://example.com"],
+            },
+        )
+        self.assertEqual(result["checklist"], [item])
+        self.assertEqual(result["links"], ["https://example.com"])
+
+    def test_comment_task_refuses_a_checklist_or_links_of_a_bad_shape(self):
+        for field, value in (("checklist", ["Fix"]), ("links", [5])):
+            with self.subTest(field=field):
+                self.post(
+                    f"/actions/tasks/{self.task.id}/comment",
+                    {"task_status_id": str(self.task_status.id), field: value},
+                    400,
+                )
+
     def an_artist_of_the_team(self):
         artist = self.generate_fixture_user_cg_artist()
         projects_service.add_team_member(self.project.id, artist["id"])

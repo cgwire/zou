@@ -308,7 +308,6 @@ def get_or_create_task_type(
     priority=1,
     for_entity="Asset",
     short_name="",
-    shotgun_id=None,
 ):
     """
     Create a new task type if it does not exist. If it exists, return the
@@ -327,7 +326,6 @@ def get_or_create_task_type(
             color=color,
             priority=priority,
             for_entity=for_entity,
-            shotgun_id=shotgun_id,
         )
         events.emit("task-type:new", {"task_type_id": task_type.id})
         clear_task_type_cache(str(task_type.id))

@@ -164,6 +164,25 @@ class ServerErrorTestCase(unittest.TestCase):
         self.assertNotIn("stacktrace", body.json)
         self.assertNotIn("password", body.get_data(as_text=True))
 
+    def test_the_log_carries_the_exception_and_the_route_rule(self):
+        """
+        Sentry builds an issue from the exception of the log record. A
+        message without it groups the 500s by path, ids included.
+        """
+        rule = "/data/tasks/<task_id>"
+        with zou_app.test_request_context("/"):
+            with patch("zou.app.request") as request:
+                request.method = "GET"
+                request.url_rule.rule = rule
+                with self.assertLogs(zou_app.logger, "ERROR") as logs:
+                    try:
+                        raise ValueError("boom")
+                    except ValueError as error:
+                        server_error(error)
+        record = logs.records[0]
+        self.assertEqual(record.getMessage(), f"Unhandled error on GET {rule}")
+        self.assertIs(record.exc_info[0], ValueError)
+
 
 class JwtCallbacksTestCase(ApiDBTestCase):
     """

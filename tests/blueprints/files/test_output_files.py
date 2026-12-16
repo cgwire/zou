@@ -371,6 +371,25 @@ class AssetInstanceOutputFileTestCase(OutputFileTestCase):
         self.assertEqual(output_file["revision"], 1)
         self.assertEqual(output_file["source_file_id"], self.working_file_id)
 
+    def test_new_instance_output_names_its_frame_range(self):
+        self.generate_fixture_scene()
+        self.generate_fixture_scene_asset_instance()
+        self.generate_fixture_shot_asset_instance(
+            self.shot, self.asset_instance
+        )
+        result = self.post(
+            f"data/asset-instances/{self.asset_instance.id}/entities/"
+            f"{self.shot.id}/output-files/new",
+            {
+                "output_type_id": self.cache_type_id,
+                "task_type_id": self.task_type_animation.id,
+                "working_file_id": self.working_file_id,
+                "nb_elements": 50,
+            },
+        )
+        self.assertTrue(result["file_name"].endswith("_v001_[1-50]"))
+        self.assertTrue(result["path"].endswith("_v001_[1-50]"))
+
     def test_get_next_instance_revision(self):
         self.generate_fixture_scene()
         self.generate_fixture_scene_asset_instance()

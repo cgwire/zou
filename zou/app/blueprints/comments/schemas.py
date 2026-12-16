@@ -3,13 +3,17 @@ Pydantic schemas that validate the request bodies of the comments
 blueprint.
 """
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 import meteorjson as json
 from pydantic import Field, field_validator
 
 from zou.app.utils.validation import BaseSchema
+
+# Kitsu sends text, checked, frame and revision, but the keys stay open:
+# the comment stores the item as it is.
+ChecklistItem = Dict[str, Any]
 
 
 class CopyClientCommentsSchema(BaseSchema):
@@ -65,10 +69,10 @@ class CommentCreateSchema(BaseSchema):
     created_at: str = Field(
         "", description="Creation date override (managers only)"
     )
-    checklist: list = Field(
+    checklist: List[ChecklistItem] = Field(
         default_factory=list, description="Checklist items"
     )
-    links: list = Field(default_factory=list, description="Linked URLs")
+    links: List[str] = Field(default_factory=list, description="Linked URLs")
     for_client: bool = Field(
         False, description="Make the comment visible to clients"
     )

@@ -164,7 +164,7 @@ class EntityPreviewsResource(MethodView):
         )
 
 
-class PlaylistAddEntityResource(MethodView, ArgsMixin):
+class PlaylistAddEntityResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["PlaylistAddEntityResource_post"])
@@ -197,7 +197,7 @@ class PlaylistAddEntityResource(MethodView, ArgsMixin):
         return updated_playlist
 
 
-class PlaylistAddEntitiesResource(MethodView, ArgsMixin):
+class PlaylistAddEntitiesResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["PlaylistAddEntitiesResource_post"])
@@ -326,7 +326,7 @@ class BuildPlaylistMovieResource(MethodView):
                         False,
                         remote,
                     ),
-                    job_timeout=int(config.JOB_QUEUE_TIMEOUT),
+                    job_timeout=config.JOB_QUEUE_TIMEOUT,
                     unique=True,
                     job_id=f"build_playlist_{playlist['id']}",
                     result_ttl=60,
@@ -459,7 +459,7 @@ class TempPlaylistResource(MethodView, ArgsMixin):
         )
 
 
-class NotifyClientsResource(MethodView, ArgsMixin):
+class NotifyClientsResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["NotifyClientsResource_post"])

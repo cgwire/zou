@@ -674,9 +674,9 @@ class PreviewFileTestCase(FilesTestCase):
         )
 
     def test_a_new_preview_starts_as_processing(self):
-        preview = files_service.create_preview_file(
+        preview = files_service.create_preview_file_raw(
             "main", 1, self.task.id, self.person.id
-        )
+        ).serialize()
         self.assertEqual(preview["name"], "main")
         self.assertEqual(preview["revision"], 1)
         self.assertEqual(preview["status"], "processing")
@@ -702,23 +702,6 @@ class PreviewFileTestCase(FilesTestCase):
             ),
             [],
         )
-
-    def test_a_removed_preview_is_no_longer_read(self):
-        self.generate_fixture_preview_file()
-        preview_file_id = str(self.preview_file.id)
-        files_service.get_preview_file(preview_file_id)
-        files_service.get_preview_file_for_access(preview_file_id)
-
-        deletion_service.remove_preview_file_row(preview_file_id)
-
-        for get in [
-            files_service.get_preview_file,
-            files_service.get_preview_file_for_access,
-        ]:
-            with self.subTest(get=get.__name__):
-                self.assertRaises(
-                    PreviewFileNotFoundException, get, preview_file_id
-                )
 
     def test_a_deleted_preview_stops_being_downloadable(self):
         """

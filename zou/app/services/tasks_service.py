@@ -175,12 +175,12 @@ def get_tasks_for_shot(shot_id, relations=False):
     return get_task_dicts_for_entity(shot["id"], relations=relations)
 
 
-def get_tasks_for_scene(scene_id, relations=False):
+def get_tasks_for_scene(scene_id):
     """
     Return all tasks of the given scene.
     """
     scene = shots_service.get_scene(scene_id)
-    return get_task_dicts_for_entity(scene["id"], relations=relations)
+    return get_task_dicts_for_entity(scene["id"])
 
 
 def get_tasks_for_sequence(sequence_id, relations=False):
@@ -363,41 +363,49 @@ def attach_assignee_ids(task_dicts):
         task["assignees"] = assignees_by_task.get(task["id"], [])
 
 
-def resolve_episode_and_build_task_dict(
-    task,
-    project_name,
-    project_has_avatar,
-    entity_id,
-    entity_name,
-    entity_description,
-    entity_data,
-    entity_preview_file_id,
-    entity_type_name,
-    entity_canceled,
-    entity_parent_id,
-    entity_source_id,
-    sequence_name,
-    episode_id,
-    episode_name,
-    task_type_name,
-    task_type_for_entity,
-    task_status_name,
-    task_type_color,
-    task_status_color,
-    task_status_short_name,
-):
+def get_todo_task_columns(sequence, episode):
     """
-    Find the episode data and build the base task dict with the common
-    fields. Return (task_dict, task, task_type_name, task_status_name,
-    task_type_color, task_status_color, task_status_short_name).
+    Return the labeled columns that build_todo_task reads. The query is a
+    Task query joined on its project, task type, task status, entity and
+    entity type, and on the given sequence and episode aliases.
     """
-    if entity_preview_file_id is None:
-        entity_preview_file_id = ""
-    if entity_source_id is None:
-        entity_source_id = ""
+    return [
+        Project.name.label("project_name"),
+        Project.has_avatar.label("project_has_avatar"),
+        Entity.id.label("entity_id"),
+        Entity.name.label("entity_name"),
+        Entity.description.label("entity_description"),
+        Entity.data.label("entity_data"),
+        Entity.preview_file_id.label("entity_preview_file_id"),
+        EntityType.name.label("entity_type_name"),
+        Entity.canceled.label("entity_canceled"),
+        Entity.parent_id.label("entity_parent_id"),
+        Entity.source_id.label("entity_source_id"),
+        sequence.name.label("sequence_name"),
+        episode.id.label("episode_id"),
+        episode.name.label("episode_name"),
+        TaskType.name.label("task_type_name"),
+        TaskType.for_entity.label("task_type_for_entity"),
+        TaskStatus.name.label("task_status_name"),
+        TaskType.color.label("task_type_color"),
+        TaskStatus.color.label("task_status_color"),
+        TaskStatus.short_name.label("task_status_short_name"),
+    ]
+
+
+def build_todo_task(row):
+    """
+    Build the base task dict of a row of a query on the columns of
+    get_todo_task_columns. Find the episode of the entity.
+    """
+    task = row.Task
+    entity_preview_file_id = row.entity_preview_file_id or ""
+    entity_source_id = row.entity_source_id or ""
+    episode_id = row.episode_id
+    episode_name = row.episode_name
     if episode_id is None:
         episode_id = entity_source_id
-        if episode_id is not None and episode_id != "":
+        if episode_id != "":
             try:
                 episode = shots_service.get_episode(episode_id)
                 episode_name = episode["name"]
@@ -408,39 +416,31 @@ def resolve_episode_and_build_task_dict(
     # again through get_task (one query for each row on a cache miss).
     # The callers add the assignees in batch.
     task_dict = task.serialize()
-    if entity_type_name == "Sequence" and entity_parent_id is not None:
-        episode_id = entity_parent_id
+    if row.entity_type_name == "Sequence" and row.entity_parent_id is not None:
+        episode_id = row.entity_parent_id
         episode = shots_service.get_episode(episode_id)
         episode_name = episode["name"]
 
     task_dict.update(
         {
-            "project_name": project_name,
+            "project_name": row.project_name,
             "project_id": str(task.project_id),
-            "project_has_avatar": project_has_avatar,
-            "entity_id": str(entity_id),
-            "entity_name": entity_name,
-            "entity_description": entity_description,
-            "entity_data": entity_data,
+            "project_has_avatar": row.project_has_avatar,
+            "entity_id": str(row.entity_id),
+            "entity_name": row.entity_name,
+            "entity_description": row.entity_description,
+            "entity_data": row.entity_data,
             "entity_preview_file_id": str(entity_preview_file_id),
             "entity_source_id": str(entity_source_id),
-            "entity_type_name": entity_type_name,
-            "entity_canceled": entity_canceled,
-            "sequence_name": sequence_name,
+            "entity_type_name": row.entity_type_name,
+            "entity_canceled": row.entity_canceled,
+            "sequence_name": row.sequence_name,
             "episode_id": str(episode_id),
             "episode_name": episode_name,
-            "task_type_for_entity": task_type_for_entity,
+            "task_type_for_entity": row.task_type_for_entity,
         }
     )
-    return (
-        task_dict,
-        task,
-        task_type_name,
-        task_status_name,
-        task_type_color,
-        task_status_color,
-        task_status_short_name,
-    )
+    return task_dict
 
 
 def add_last_comments_to_tasks(tasks):
@@ -451,20 +451,6 @@ def add_last_comments_to_tasks(tasks):
     task_comment_map = get_last_comment_map(task_ids)
     for task in tasks:
         task["last_comment"] = task_comment_map.get(task["id"], {})
-
-
-def get_task_types_for_shot(shot_id):
-    """
-    Return all task types that have a task linked to the given shot.
-    """
-    return get_task_types_for_entity(shot_id)
-
-
-def get_task_types_for_scene(scene_id):
-    """
-    Return all task types that have a task linked to the given scene.
-    """
-    return get_task_types_for_entity(scene_id)
 
 
 def get_task_types_for_sequence(sequence_id):
@@ -483,13 +469,6 @@ def get_task_types_for_sequence(sequence_id):
     return fields.serialize_models(task_types)
 
 
-def get_task_types_for_asset(asset_id):
-    """
-    Return all task types that have a task linked to the given asset.
-    """
-    return get_task_types_for_entity(asset_id)
-
-
 def get_task_types_for_episode(episode_id):
     """
     Return all task types that have a task linked to the given episode.
@@ -506,13 +485,6 @@ def get_task_types_for_episode(episode_id):
         .all()
     )
     return fields.serialize_models(task_types)
-
-
-def get_task_types_for_concept(concept_id):
-    """
-    Return all task types that have a task linked to the given concept.
-    """
-    return get_task_types_for_entity(concept_id)
 
 
 def get_task_types_for_entity(entity_id):
@@ -540,13 +512,6 @@ def get_task_types_for_project(project_id):
         .all()
     )
     return fields.serialize_models(task_types)
-
-
-def get_task_types_for_edit(edit_id):
-    """
-    Return all task types that have a task linked to the given edit.
-    """
-    return get_task_types_for_entity(edit_id)
 
 
 def get_next_preview_revision(task_id):
@@ -916,7 +881,7 @@ def create_tasks_for_entity(entity, task_types=None):
     )
 
 
-def create_task(task_type, entity, name="main"):
+def create_task(task_type, entity):
     """
     Create a new task for the given task type and entity. If the task
     already exists, return None.
@@ -931,7 +896,7 @@ def create_task(task_type, entity, name="main"):
         except RuntimeError:
             current_user_id = None
         task = Task.create(
-            name=name,
+            name="main",
             duration=0,
             estimation=0,
             completion_rate=0,

@@ -4,7 +4,8 @@ from flask import current_app
 from sqlalchemy import func
 
 from zou.app.exceptions import (
-    StatusAutomationNotFoundException,
+    TaskStatusNotFoundException,
+    TaskTypeNotFoundException,
     WrongParameterException,
 )
 from zou.app.models.entity_type import EntityType
@@ -17,9 +18,15 @@ from zou.app.models.status_automation import (
     StatusAutomation,
     build_simple_trigger,
 )
+from zou.app.models.task import Task
 from zou.app.models.task_status import TaskStatus
 from zou.app.models.task_type import TaskType
-from zou.app.services import base_service, entity_types_service
+from zou.app.services import (
+    entities_service,
+    entity_types_service,
+    projects_service,
+    task_types_service,
+)
 from zou.app.utils import cache, fields
 
 TRIGGER_OPERATORS = ("and", "or")
@@ -29,6 +36,11 @@ CONDITION_FIELDS = {"task_type_id", "task_status_ids"}
 LEGACY_TRIGGER_FIELDS = ("in_task_type_id", "in_task_status_id")
 GUARD_FIELD = "out_only_if_task_status_ids"
 OUT_FIELD_TYPES = [out_field_type for out_field_type, _ in CHANGE_TYPES]
+
+# A chain of status automations stops after this number of nested automation
+# comments. This stops a cycle that the fired set does not find, or a chain
+# that does not end.
+MAX_AUTOMATION_DEPTH = 10
 
 
 def clear_status_automation_cache():
@@ -44,17 +56,6 @@ def get_status_automations():
     Return all status automations.
     """
     return fields.serialize_models(StatusAutomation.get_all())
-
-
-def get_status_automation_raw(status_automation_id):
-    """
-    Return the status automation that has the given ID, as an active record.
-    """
-    return base_service.get_instance(
-        StatusAutomation,
-        status_automation_id,
-        StatusAutomationNotFoundException,
-    )
 
 
 def guard_status_automation_deletion(status_automation_id):
@@ -670,3 +671,292 @@ def _build_usage_message(label, automations):
         f"{label} is used by {count} {noun}{detail}. "
         f"Remove it from {them} first."
     )
+
+
+def _is_automation_for_entity_type(automation, entity_type):
+    wanted = (automation.get("entity_type") or "").lower()
+    if wanted == "asset":
+        return entity_types_service.is_asset_type(entity_type)
+    return entity_type["name"].lower() == wanted
+
+
+def get_fired_status_automations(task, previous_task_status_id, depth):
+    """
+    Return the automations of the project of the task that its status change
+    fires. Each automation comes with its trigger, its conditions, as the
+    runner reads them, and the tasks of its decision. These tasks are read
+    one time, as the change leaves them. "before" puts back the previous
+    status of the task.
+    """
+    candidates = []
+    for automation in projects_service.get_project_status_automations(
+        task["project_id"]
+    ):
+        trigger = None
+        if not automation["archived"]:
+            trigger = get_trigger(automation)
+        if trigger is not None and any(
+            condition["task_type_id"] == task["task_type_id"]
+            for condition in trigger["conditions"]
+        ):
+            candidates.append((automation, trigger))
+    if len(candidates) == 0:
+        return []
+
+    entity = entities_service.get_entity(task["entity_id"])
+    entity_type = entity_types_service.get_entity_type(
+        entity["entity_type_id"]
+    )
+    candidates = [
+        (automation, trigger)
+        for automation, trigger in candidates
+        if _is_automation_for_entity_type(automation, entity_type)
+    ]
+    if len(candidates) == 0:
+        return []
+    priority_maps = {}
+    triggered = []
+    for automation, trigger in candidates:
+        conditions = _get_effective_conditions(
+            automation,
+            trigger,
+            _get_priority_map(task["project_id"], automation, priority_maps),
+        )
+        if any(
+            condition["is_trigger"]
+            and condition["task_type_id"] == task["task_type_id"]
+            for condition in conditions
+        ):
+            triggered.append((automation, trigger, conditions))
+    if len(triggered) == 0:
+        return []
+
+    tasks_by_type = _get_condition_tasks(
+        task["entity_id"],
+        [
+            condition
+            for _, _, conditions in triggered
+            for condition in conditions
+        ],
+    )
+    previous_statuses = {task["id"]: previous_task_status_id}
+    fired = [
+        (automation, trigger, conditions, tasks_by_type)
+        for automation, trigger, conditions in triggered
+        if _is_trigger_met(trigger["operator"], conditions, tasks_by_type, {})
+        and not _is_trigger_met(
+            trigger["operator"], conditions, tasks_by_type, previous_statuses
+        )
+    ]
+    if len(fired) > 0 and depth >= MAX_AUTOMATION_DEPTH:
+        current_app.logger.warning(
+            f"Status automations stopped on task {task['id']}: "
+            f"{MAX_AUTOMATION_DEPTH} chained automation comments reached."
+        )
+        return []
+    return fired
+
+
+def record_fire(automation, task, fired_automations):
+    """
+    Record that the given automation applies its change on the entity of the
+    task. If it already did for this user action, return False: this is a
+    cycle, and it stops there.
+    """
+    fired_key = (automation["id"], task["entity_id"])
+    if fired_key in fired_automations:
+        current_app.logger.warning(
+            f"Status automation {automation['id']} already fired on entity "
+            f"{task['entity_id']} for this action: cycle stopped."
+        )
+        return False
+    fired_automations.add(fired_key)
+    return True
+
+
+def _get_effective_conditions(automation, trigger, priorities):
+    """
+    Return the conditions of a trigger as the runner reads them.
+
+    With a status output, a condition can be on a task type that comes after
+    the output in the production: a strictly higher priority, where a missing
+    priority counts as 0. This condition never fires the automation, to prevent
+    change cycles. Under "and", the condition must still be met. Under "or", it
+    is removed: when it is met, it keeps the trigger met and blocks all other
+    changes. If a task type does not exist anymore, its condition is false. If
+    a status does not exist anymore, it is removed from its condition.
+    """
+    is_status_output = automation["out_field_type"] != "ready_for"
+    out_priority = priorities.get(automation["out_task_type_id"], 0) or 0
+    conditions = []
+    for condition in trigger["conditions"]:
+        task_type_id = condition["task_type_id"]
+        is_guard_only = (
+            is_status_output
+            and (priorities.get(task_type_id, 0) or 0) > out_priority
+        )
+        if not is_guard_only or trigger["operator"] == "and":
+            conditions.append(
+                {
+                    "task_type_id": task_type_id,
+                    "task_status_ids": {
+                        task_status_id
+                        for task_status_id in condition["task_status_ids"]
+                        if _is_task_status(task_status_id)
+                    },
+                    "is_known": _is_task_type(task_type_id),
+                    "is_trigger": not is_guard_only,
+                }
+            )
+    return conditions
+
+
+def _get_priority_map(project_id, automation, priority_maps):
+    """
+    Return the task type priorities that the given automation reads, as the
+    single-condition runner did: the priorities of the task types for its
+    entity type. An old row that names an asset type ("props") finds no
+    priority. Thus it fires whatever the priorities are. ``priority_maps``
+    keeps the maps that were already read.
+    """
+    for_entity = automation["entity_type"].capitalize()
+    if for_entity not in priority_maps:
+        priority_maps[for_entity] = (
+            projects_service.get_task_type_priority_map(project_id, for_entity)
+        )
+    return priority_maps[for_entity]
+
+
+def _is_task_type(task_type_id):
+    try:
+        task_types_service.get_task_type(task_type_id)
+        return True
+    except TaskTypeNotFoundException:
+        return False
+
+
+def _is_task_status(task_status_id):
+    try:
+        task_types_service.get_task_status(task_status_id)
+        return True
+    except TaskStatusNotFoundException:
+        return False
+
+
+def _get_condition_tasks(entity_id, conditions):
+    """
+    Return the tasks of the given entity for the task types of the conditions,
+    grouped by task type and sorted by name.
+    """
+    task_type_ids = {
+        condition["task_type_id"]
+        for condition in conditions
+        if condition["is_known"]
+    }
+    tasks_by_type = {}
+    for task in (
+        Task.query.filter(Task.entity_id == entity_id)
+        .filter(Task.task_type_id.in_(task_type_ids))
+        .order_by(Task.name)
+    ):
+        tasks_by_type.setdefault(str(task.task_type_id), []).append(
+            {"id": str(task.id), "task_status_id": str(task.task_status_id)}
+        )
+    return tasks_by_type
+
+
+def _is_trigger_met(operator, conditions, tasks_by_type, status_overrides):
+    """
+    Return True if a trigger is met. A condition is met when all tasks of its
+    task type have one of its statuses. If the entity has no task of the task
+    type of a condition, ignore that condition. If no condition is left, the
+    trigger is not met.
+    """
+    values = []
+    for condition in conditions:
+        tasks = tasks_by_type.get(condition["task_type_id"], [])
+        if not condition["is_known"]:
+            values.append(False)
+        elif len(tasks) > 0:
+            values.append(
+                all(
+                    status_overrides.get(task["id"], task["task_status_id"])
+                    in condition["task_status_ids"]
+                    for task in tasks
+                )
+            )
+    if len(values) == 0:
+        return False
+    return all(values) if operator == "and" else any(values)
+
+
+def is_target_status_allowed(automation, task):
+    """
+    Return True if the target guard of an automation lets its change apply. If
+    the guard lists statuses, the change applies only to a target task in one
+    of them. Thus an automation does not overwrite the work in progress. A
+    guard that is not a list counts as no guard, as Kitsu shows it and as a
+    write reads it. Only a direct write can store such a guard.
+    """
+    allowed_task_status_ids = automation.get("out_only_if_task_status_ids")
+    if allowed_task_status_ids is None:
+        return True
+    if not isinstance(allowed_task_status_ids, list):
+        current_app.logger.warning(
+            f"Status automation {automation['id']} has a malformed target "
+            f"guard, read as none: {allowed_task_status_ids}"
+        )
+        return True
+    allowed_ids = {
+        str(task_status_id) for task_status_id in allowed_task_status_ids
+    }
+    return len(allowed_ids) == 0 or str(task["task_status_id"]) in allowed_ids
+
+
+def get_automation_comment_text(trigger, conditions, task, tasks_by_type):
+    """
+    Name the change that fired the automation. If all of several conditions
+    must be met, name each condition that the entity has, in their order. Use
+    the commented task for its own condition, and the first task by name for
+    the other conditions.
+    """
+    if trigger["operator"] == "and" and len(trigger["conditions"]) > 1:
+        changes = [
+            _describe_status(
+                condition["task_type_id"],
+                (
+                    task
+                    if condition["task_type_id"] == task["task_type_id"]
+                    else tasks[0]
+                ),
+            )
+            for condition in conditions
+            for tasks in [tasks_by_type.get(condition["task_type_id"], [])]
+            if len(tasks) > 0
+        ]
+    else:
+        changes = [_describe_status(task["task_type_id"], task)]
+    return f"Change triggered by {' and '.join(changes)}"
+
+
+def _describe_status(task_type_id, task):
+    task_type = task_types_service.get_task_type(task_type_id)
+    task_status = task_types_service.get_task_status(task["task_status_id"])
+    return f"{task_type['name']} set to {task_status['name']}"
+
+
+def get_revision_source_task_id(trigger, conditions, task, tasks_by_type):
+    """
+    Return the task whose last revision the automation imports. Under "and",
+    return the task of the first condition that the entity has. If the
+    commented task is of that type, return the commented task. Under "or",
+    return the commented task.
+    """
+    if trigger["operator"] == "and":
+        for condition in conditions:
+            tasks = tasks_by_type.get(condition["task_type_id"], [])
+            if len(tasks) > 0:
+                if condition["task_type_id"] == task["task_type_id"]:
+                    return task["id"]
+                return tasks[0]["id"]
+    return task["id"]

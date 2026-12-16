@@ -115,11 +115,16 @@ class OTIOBaseResource(MethodView, ArgsMixin):
             # global handler answers 400 and writes no server error log.
             raise
         except Exception as e:
-            # An unparseable timeline is client input: write a warning and
-            # answer 400. Do not report it as a server error.
-            current_app.logger.warning(
-                f"Import OTIO failed: {type(e).__name__}: {str(e)}"
-            )
+            # Answer 400 with the reason in all cases. A clip that breaks
+            # the naming convention or holds a bad value is client input:
+            # a warning is enough. Another error can be a bug or a
+            # database failure: keep its stack for Sentry.
+            if isinstance(e, (KeyError, ValueError)):
+                current_app.logger.warning(
+                    f"Import OTIO failed: {type(e).__name__}: {str(e)}"
+                )
+            else:
+                current_app.logger.error("Import OTIO failed", exc_info=True)
             return {
                 "error": True,
                 "message": f"{type(e).__name__}: {build_db_error_message(e)}",
@@ -264,124 +269,137 @@ class OTIOBaseResource(MethodView, ArgsMixin):
         for video_track in timeline.video_tracks():
             for track in video_track:
                 if isinstance(track, otio.schema.Clip):
-                    name = os.path.splitext(track.name)[0]
-                    if not name:
-                        if getattr(track.media_reference, "name_prefix", None):
-                            name = track.media_reference.name_prefix
-                        elif getattr(track.media_reference, "name", None):
-                            name = os.path.splitext(
-                                track.media_reference.name
-                            )[0]
-                        elif getattr(
-                            track.media_reference, "target_url", None
-                        ):
-                            name = os.path.splitext(
-                                os.path.basename(
-                                    track.media_reference.target_url
-                                )
-                            )[0]
-                    name_to_search = name if self.match_case else name.lower()
-                    if name_to_search in self.shot_map:
-                        shot_id = self.shot_map[name_to_search]
-                        future_shot_values = shots_service.get_shot(shot_id)
-                    else:
-                        shot_id = None
-                        matched_values = None
-                        if len(name) <= MAX_CLIP_NAME_LENGTH:
-                            matched_values = re.match(self.regex_pattern, name)
-                        if matched_values is None:
-                            raise KeyError(
-                                "No matched value while extracting shot informations."
-                            )
-                        shot_infos_extracted = matched_values.groupdict()
-                        if "sequence_name" not in shot_infos_extracted.keys():
-                            raise KeyError(
-                                "No sequence name found while extracting shot informations."
-                            )
-                        if "shot_name" not in shot_infos_extracted.keys():
-                            raise KeyError(
-                                "No shot name found while extracting shot informations."
-                            )
+                    self.import_clip(track, result)
 
-                        sequence_id = self.sequence_ids_by_name.get(
-                            shot_infos_extracted["sequence_name"]
-                        )
-                        if sequence_id is None:
-                            sequence_id = shots_service.create_sequence(
-                                self.project_id,
-                                self.episode_id,
-                                shot_infos_extracted["sequence_name"],
-                                created_by=self.current_user_id,
-                            )["id"]
-                            self.sequence_ids_by_name[
-                                shot_infos_extracted["sequence_name"]
-                            ] = sequence_id
+    def import_clip(self, clip, result):
+        """
+        Create or update the shot of the given clip, and list it in result.
+        """
+        name = get_clip_name(clip)
+        name_to_search = name if self.match_case else name.lower()
+        if name_to_search in self.shot_map:
+            shot_id = self.shot_map[name_to_search]
+            future_shot_values = shots_service.get_shot(shot_id)
+        else:
+            shot_id = None
+            future_shot_values = self.build_new_shot_values(name)
 
-                        future_shot_values = {
-                            "project_id": self.project_id,
-                            "sequence_id": sequence_id,
-                            "name": shot_infos_extracted["shot_name"],
-                            "data": None,
-                        }
+        set_clip_frames(clip, future_shot_values)
 
-                    data = future_shot_values["data"] or {}
-                    try:
-                        try:
-                            data["frame_in"] = (
-                                track.range_in_parent().start_time.to_frames()
-                            )
-                        except Exception:
-                            data["frame_in"] = (
-                                track.trimmed_range().start_time.to_frames()
-                            )
-                    except Exception as e:
-                        current_app.logger.warning(
-                            f"Parsing frame_in failed: {type(e).__name__}: {str(e)}"
-                        )
-                    try:
-                        try:
-                            data["frame_out"] = (
-                                track.range_in_parent()
-                                .end_time_inclusive()
-                                .to_frames()
-                            )
-                        except Exception:
-                            data["frame_out"] = (
-                                track.trimmed_range()
-                                .end_time_inclusive()
-                                .to_frames()
-                            )
-                    except Exception as e:
-                        current_app.logger.warning(
-                            f"Parsing frame_out failed: {type(e).__name__}: {str(e)}"
-                        )
+        if shot_id is None:
+            shot = shots_service.create_shot(
+                **future_shot_values,
+                created_by=self.current_user_id,
+                index=False,
+            )
+            result["created_shots"].append(shot)
+            # A timeline can use the same shot many times.
+            self.shot_map[name_to_search] = shot["id"]
+        else:
+            shot = shots_service.update_shot(
+                shot_id, future_shot_values, index=False
+            )
+            result["updated_shots"].append(shot)
+        self.shot_ids_to_index.append(shot["id"])
 
-                    future_shot_values["data"] = data
+    def build_new_shot_values(self, name):
+        """
+        Return the values of a new shot from the clip name, parsed with the
+        naming convention. Create the sequence if it does not exist. If the
+        name does not match the convention, raise KeyError.
+        """
+        matched_values = None
+        if len(name) <= MAX_CLIP_NAME_LENGTH:
+            matched_values = re.match(self.regex_pattern, name)
+        if matched_values is None:
+            raise KeyError(
+                "No matched value while extracting shot informations."
+            )
+        shot_infos_extracted = matched_values.groupdict()
+        if "sequence_name" not in shot_infos_extracted.keys():
+            raise KeyError(
+                "No sequence name found while extracting shot informations."
+            )
+        if "shot_name" not in shot_infos_extracted.keys():
+            raise KeyError(
+                "No shot name found while extracting shot informations."
+            )
 
-                    try:
-                        future_shot_values["nb_frames"] = (
-                            track.source_range.duration.to_frames()
-                        )
-                    except Exception as e:
-                        current_app.logger.warning(
-                            f"Parsing nb_frames failed: {type(e).__name__}: {str(e)}"
-                        )
+        sequence_name = shot_infos_extracted["sequence_name"]
+        sequence_id = self.sequence_ids_by_name.get(sequence_name)
+        if sequence_id is None:
+            sequence_id = shots_service.create_sequence(
+                self.project_id,
+                self.episode_id,
+                sequence_name,
+                created_by=self.current_user_id,
+            )["id"]
+            self.sequence_ids_by_name[sequence_name] = sequence_id
 
-                    if shot_id is None:
-                        shot = shots_service.create_shot(
-                            **future_shot_values,
-                            created_by=self.current_user_id,
-                            index=False,
-                        )
-                        result["created_shots"].append(shot)
-                        # A timeline can use the same shot many times.
-                        self.shot_map[name_to_search] = shot["id"]
-                    else:
-                        shot = shots_service.update_shot(
-                            shot_id, future_shot_values, index=False
-                        )
-                        result["updated_shots"].append(shot)
-                    self.shot_ids_to_index.append(shot["id"])
+        return {
+            "project_id": self.project_id,
+            "sequence_id": sequence_id,
+            "name": shot_infos_extracted["shot_name"],
+            "data": None,
+        }
+
+
+def get_clip_name(clip):
+    """
+    Return the clip name without extension. If it is empty, use the name
+    prefix, the name or the file name of the media reference.
+    """
+    name = os.path.splitext(clip.name)[0]
+    if not name:
+        if getattr(clip.media_reference, "name_prefix", None):
+            name = clip.media_reference.name_prefix
+        elif getattr(clip.media_reference, "name", None):
+            name = os.path.splitext(clip.media_reference.name)[0]
+        elif getattr(clip.media_reference, "target_url", None):
+            name = os.path.splitext(
+                os.path.basename(clip.media_reference.target_url)
+            )[0]
+    return name
+
+
+def set_clip_frames(clip, shot_values):
+    """
+    Set the frame in, frame out and number of frames of the clip in the
+    shot values. Log a warning for a value that does not parse, and keep
+    the previous value.
+    """
+    data = shot_values["data"] or {}
+    try:
+        try:
+            data["frame_in"] = clip.range_in_parent().start_time.to_frames()
+        except Exception:
+            data["frame_in"] = clip.trimmed_range().start_time.to_frames()
+    except Exception as e:
+        current_app.logger.warning(
+            f"Parsing frame_in failed: {type(e).__name__}: {str(e)}"
+        )
+    try:
+        try:
+            data["frame_out"] = (
+                clip.range_in_parent().end_time_inclusive().to_frames()
+            )
+        except Exception:
+            data["frame_out"] = (
+                clip.trimmed_range().end_time_inclusive().to_frames()
+            )
+    except Exception as e:
+        current_app.logger.warning(
+            f"Parsing frame_out failed: {type(e).__name__}: {str(e)}"
+        )
+
+    shot_values["data"] = data
+
+    try:
+        shot_values["nb_frames"] = clip.source_range.duration.to_frames()
+    except Exception as e:
+        current_app.logger.warning(
+            f"Parsing nb_frames failed: {type(e).__name__}: {str(e)}"
+        )
 
 
 class OTIOImportResource(OTIOBaseResource):

@@ -73,8 +73,23 @@ class EmailsSendFailureTestCase(unittest.TestCase):
         records = self._send_with_failure(Exception("SMTP down"))
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0].levelname, "ERROR")
-        self.assertIn("recipient@example.com", records[0].getMessage())
+        self.assertIn("r***@example.com", records[0].getMessage())
+        self.assertNotIn("recipient@", records[0].getMessage())
         self.assertIsNotNone(records[0].exc_info)
+
+    def test_an_email_job_raises_the_failure_for_a_retry(self):
+        with patch.dict(app.config, {"MAIL_ENABLED": True}):
+            with patch(
+                "zou.app.utils.emails.mail.send",
+                side_effect=smtplib.SMTPServerDisconnected(),
+            ):
+                with self.assertRaises(smtplib.SMTPServerDisconnected):
+                    emails.send_email(
+                        "Subject",
+                        "<p>Hello</p>",
+                        "recipient@example.com",
+                        raise_errors=True,
+                    )
 
     def test_refused_recipient_is_logged_as_warning(self):
         error = smtplib.SMTPRecipientsRefused(
@@ -83,7 +98,8 @@ class EmailsSendFailureTestCase(unittest.TestCase):
         records = self._send_with_failure(error)
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0].levelname, "WARNING")
-        self.assertIn("recipient@example.com", records[0].getMessage())
+        self.assertIn("r***@example.com", records[0].getMessage())
+        self.assertNotIn("recipient@", records[0].getMessage())
 
     def test_permanent_rejection_is_logged_as_warning(self):
         error = smtplib.SMTPDataError(550, b"Mailbox unavailable")

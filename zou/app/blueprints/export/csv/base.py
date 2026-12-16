@@ -2,11 +2,15 @@ from itertools import chain, islice
 
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
+from slugify import slugify
 
 from zou.app.services import (
     metadata_descriptors_service,
     organisation_service,
     permissions_service,
+    persons_service,
+    projects_service,
+    task_types_service,
 )
 from zou.app.utils import csv_utils, permissions
 from zou.app.utils.openapi import load_specs, swag_from
@@ -52,12 +56,48 @@ class EntityCsvExportMixin:
     Make the columns that the asset, shot and edit exports share: the time
     spent, the metadata, and a status column and an assignees column for
     each task type. The subclass sets `entity_type` and `entity_headers`,
-    and implements `build_entity_columns`.
+    and implements `get_data` and `build_entity_columns`.
     """
 
     entity_type = None
     entity_headers = []
     hours_by_day = None
+
+    @jwt_required()
+    def get(self, project_id):
+        project = projects_service.get_project(project_id)
+        self.check_permissions(project["id"])
+
+        self.task_type_map = task_types_service.get_task_type_map()
+        self.task_status_map = task_types_service.get_task_status_map()
+        self.persons_map = persons_service.get_persons_map()
+
+        csv_content = []
+        results = self.get_data(project)
+        metadata_infos = self.get_metadata_infos(project_id)
+        validation_columns = self.get_validation_columns(results)
+        headers = self.build_headers(metadata_infos, validation_columns)
+        csv_content.append(headers)
+
+        for result in results:
+            result["project_name"] = project["name"]
+            csv_content.append(
+                self.build_row(result, metadata_infos, validation_columns)
+            )
+
+        file_name = f"{project['name']} {self.entity_type.lower()}s"
+        return csv_utils.build_csv_response(csv_content, slugify(file_name))
+
+    def check_permissions(self, project_id):
+        permissions_service.check_project_access(project_id)
+        permissions_service.block_access_to_vendor()
+
+    def get_data(self, project):
+        """
+        Return the entities of the project with their tasks, in the order of
+        the CSV rows.
+        """
+        raise NotImplementedError
 
     def build_entity_columns(self, result):
         raise NotImplementedError

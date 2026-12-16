@@ -191,31 +191,40 @@ class Comment(db.Model, BaseMixin, SerializerMixin):
     def set_preview_files(self, preview_file_ids):
         from zou.app.models.preview_file import PreviewFile
 
-        self.set_many_to_one("previews", PreviewFile, preview_file_ids)
+        self.replace_linked_instances(
+            "previews", PreviewFile, preview_file_ids
+        )
 
     def set_mentions(self, person_ids):
         from zou.app.models.person import Person
 
-        self.set_many_to_one("mentions", Person, person_ids)
+        self.replace_linked_instances("mentions", Person, person_ids)
 
     def set_department_mentions(self, department_ids):
         from zou.app.models.department import Department
 
-        self.set_many_to_one("department_mentions", Department, department_ids)
+        self.replace_linked_instances(
+            "department_mentions", Department, department_ids
+        )
 
     def set_acknowledgements(self, person_ids):
         from zou.app.models.person import Person
 
-        self.set_many_to_one("acknowledgements", Person, person_ids)
+        self.replace_linked_instances("acknowledgements", Person, person_ids)
 
     def set_attachment_files(self, attachment_file_ids):
         from zou.app.models.attachment_file import AttachmentFile
 
-        self.set_many_to_one(
+        self.replace_linked_instances(
             "attachment_files", AttachmentFile, attachment_file_ids
         )
 
-    def set_many_to_one(self, field_name, model, model_ids):
+    def replace_linked_instances(self, field_name, model, model_ids):
+        """
+        Replace the instances linked through the relationship
+        `field_name` with the instances of `model` that match `model_ids`.
+        Skip the ids that match no instance.
+        """
         setattr(self, field_name, [])
         for model_id in model_ids:
             instance = model.get(model_id)
@@ -257,4 +266,4 @@ class Comment(db.Model, BaseMixin, SerializerMixin):
         if attachment_file_ids is not None:
             previous_comment.set_attachment_files(attachment_file_ids)
 
-        return (previous_comment, is_update)
+        return previous_comment, is_update

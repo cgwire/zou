@@ -241,7 +241,7 @@ def _parse_color(value, default=None):
                 alpha_255 = round(alpha * 255)
             else:
                 alpha_255 = max(0, min(255, round(alpha)))
-            return (int(r), int(g), int(b), alpha_255)
+            return int(r), int(g), int(b), alpha_255
     try:
         rgb = ImageColor.getrgb(value)
     except (AttributeError, TypeError, ValueError):

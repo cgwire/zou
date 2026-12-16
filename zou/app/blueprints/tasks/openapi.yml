@@ -1156,12 +1156,6 @@ OpenTasksResource_get:
       schema:
         type: string
         format: uuid
-    - in: query
-      name: group_by
-      required: false
-      description: Group the statistics on this field
-      schema:
-        type: string
   responses:
     200:
       description: A page of tasks with the statistics

@@ -5,9 +5,11 @@ from flask import session
 from sqlalchemy import or_
 
 from zou.app.exceptions import (
+    CommentNotFoundException,
     PersonNotFoundException,
     PlaylistShareLinkNotFoundException,
     PreviewFileNotFoundException,
+    TaskStatusNotFoundException,
     WrongParameterException,
 )
 from zou.app.models.comment import Comment
@@ -300,11 +302,11 @@ def _load_guest_comment(comment_id, guest_id, token):
     share_link = validate_share_token(token)
     try:
         get_guest_for_share_link(guest_id, share_link)
-    except Exception:
+    except (PersonNotFoundException, PlaylistShareLinkNotFoundException):
         raise GuestCommentForbidden
     try:
         comment = comments_service.get_comment(comment_id)
-    except Exception:
+    except CommentNotFoundException:
         raise GuestCommentNotFound
     if str(comment.get("person_id")) != str(guest_id):
         raise GuestCommentForbidden
@@ -349,7 +351,7 @@ def update_guest_comment(comment_id, guest_id, data, token):
     if status_changed:
         try:
             new_status = task_types_service.get_task_status(new_status_id)
-        except Exception:
+        except TaskStatusNotFoundException:
             raise GuestCommentForbidden
         task = tasks_service.get_task(instance["object_id"])
         if not projects_service.is_task_status_client_allowed(
@@ -475,7 +477,7 @@ def add_guest_comment_attachments(comment_id, guest_id, files, token):
     return _serialize_enriched_comment(comment_id)
 
 
-def download_shared_attachment(token, attachment_id, file_name):
+def download_shared_attachment(token, attachment_id):
     """
     Serve an attachment file of a comment that this share link shows. The
     comment is a guest comment, or has for_client=True, on a task of the

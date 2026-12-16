@@ -19,7 +19,6 @@ from zou.app import db
 from zou.app.exceptions import (
     CommentNotFoundException,
     ModelWithRelationsDeletionException,
-    PreviewBackgroundFileNotFoundException,
     PreviewFileNotFoundException,
 )
 from zou.app.models.asset_instance import AssetInstance
@@ -473,21 +472,6 @@ def _restore_entity_main_preview(entity):
         tasks_service.unset_entity_main_preview(entity.id)
 
 
-def remove_preview_background_file_by_id(
-    preview_background_file_id, force=False
-):
-    """
-    Remove all the files related to the preview background file that has the
-    given ID, and its entry in the database.
-    """
-    preview_background_file = PreviewBackgroundFile.get(
-        preview_background_file_id
-    )
-    if preview_background_file is None:
-        raise PreviewBackgroundFileNotFoundException
-    return remove_preview_background_file(preview_background_file, force=force)
-
-
 def remove_empty_preview_background_file(preview_background_file_id):
     """
     Remove the preview background file that has the given ID if it never got a
@@ -708,22 +692,3 @@ def remove_old_notifications(days_old=90):
     Remove the notifications that are older than *days_old*.
     """
     _remove_older_than(Notification, Notification.created_at, days_old)
-
-
-def remove_preview_file_row(preview_file_id):
-    """
-    Delete a preview file row and tell the clients. Do nothing more: do not
-    remove a stored binary, and do not change a task or an entity that
-    points to it. The full cascade is remove_preview_file. Keep this name
-    different from it.
-    """
-    preview_file = files_service.get_preview_file_raw(preview_file_id)
-    preview_file.delete()
-    files_service.clear_preview_file_cache(str(preview_file_id))
-    task = Task.get(preview_file.task_id)
-    events.emit(
-        "preview-file:delete",
-        {"preview_file_id": preview_file_id},
-        project_id=str(task.project_id),
-    )
-    return preview_file.serialize()

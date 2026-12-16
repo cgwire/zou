@@ -41,7 +41,6 @@ from zou.app.services import (
     deletion_service,
     entities_service,
     files_service,
-    news_service,
     organisation_service,
     permissions_service,
     persons_service,
@@ -707,43 +706,6 @@ class BaseNewPreviewFilePicture:
                 os.remove(file_path)
         return file_path
 
-    def emit_app_preview_event(self, preview_file_id):
-        """
-        If the preview is attached to a comment, clear the news cache of
-        that comment and emit comment:update and preview-file:add-file.
-        """
-        preview_file = files_service.get_preview_file(preview_file_id)
-        comment = tasks_service.get_comment_by_preview_file_id(preview_file_id)
-        task = tasks_service.get_task(preview_file["task_id"])
-        comment_id = None
-        if comment is not None:
-            comment_id = comment["id"]
-            news_service.clear_comment_news_cache(
-                comment_id, task["project_id"]
-            )
-            events.emit(
-                "comment:update",
-                {
-                    "comment_id": comment_id,
-                    "task_id": comment["object_id"],
-                    "person_id": comment["person_id"],
-                    "for_client": comment["for_client"],
-                },
-                project_id=task["project_id"],
-            )
-            events.emit(
-                "preview-file:add-file",
-                {
-                    "comment_id": comment_id,
-                    "task_id": preview_file["task_id"],
-                    "preview_file_id": preview_file["id"],
-                    "revision": preview_file["revision"],
-                    "extension": preview_file["extension"],
-                    "status": preview_file["status"],
-                },
-                project_id=task["project_id"],
-            )
-
     def process_uploaded_file(
         self, instance_id, uploaded_file, abort_on_failed=False
     ):
@@ -844,7 +806,9 @@ class BaseNewPreviewFilePicture:
                     f"Wrong file format, extension: {extension}"
                 )
         else:
-            self.emit_app_preview_event(instance_id)
+            preview_files_service.announce_preview_file_added(
+                files_service.get_preview_file(instance_id)
+            )
         return preview_file
 
 
@@ -1478,12 +1442,14 @@ class BaseThumbnailResource(MethodView):
         get_model_func,
         update_model_func,
         size=thumbnail_utils.RECTANGLE_SIZE,
+        crop=False,
     ):
         MethodView.__init__(self)
         self.data_type = data_type
         self.get_model_func = get_model_func
         self.update_model_func = update_model_func
         self.size = size
+        self.crop = crop
         self.model = None
         self.last_modified = None
 
@@ -1528,7 +1494,7 @@ class BaseThumbnailResource(MethodView):
             max_pixels=thumbnail_utils.MAX_AVATAR_PIXELS,
         )
         preview_files_service.store_thumbnail(
-            instance_id, thumbnail_path, self.size
+            instance_id, thumbnail_path, self.size, crop=self.crop
         )
 
         # Mark the avatar as present only after the storage of the thumbnail.
@@ -1582,6 +1548,8 @@ class PersonThumbnailResource(BaseThumbnailResource):
             persons_service.get_person,
             persons_service.update_person,
             thumbnail_utils.BIG_SQUARE_SIZE,
+            # Shown over a colour background: padding would show it.
+            crop=True,
         )
 
     def check_allowed_to_post(self, instance_id):
@@ -1620,6 +1588,8 @@ class ProjectThumbnailResource(BaseThumbnailResource):
             projects_service.get_project,
             projects_service.update_project,
             thumbnail_utils.BIG_SQUARE_SIZE,
+            # Shown over a colour background: padding would show it.
+            crop=True,
         )
 
     def check_allowed_to_get(self, instance_id):
@@ -1690,7 +1660,7 @@ class SetMainPreviewResource(MethodView, ArgsMixin):
         return entity
 
 
-class UpdatePreviewPositionResource(MethodView, ArgsMixin):
+class UpdatePreviewPositionResource(MethodView):
     """
     Change the order of the previews of one revision.
     """
@@ -1711,7 +1681,7 @@ class UpdatePreviewPositionResource(MethodView, ArgsMixin):
         )
 
 
-class UpdatePreviewTrimResource(MethodView, ArgsMixin):
+class UpdatePreviewTrimResource(MethodView):
     """
     Set the in/out handles of a preview file. The extra previews of a
     revision have their own timeline, so they have their own trim. The main
@@ -1740,7 +1710,7 @@ class UpdatePreviewTrimResource(MethodView, ArgsMixin):
         )
 
 
-class UpdateAnnotationsResource(MethodView, ArgsMixin):
+class UpdateAnnotationsResource(MethodView):
 
     @jwt_required()
     @swag_from(SPECS["UpdateAnnotationsResource_put"])
