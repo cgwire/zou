@@ -1,4 +1,5 @@
 import os
+import tempfile
 from unittest.mock import patch
 
 from tests.base import ApiDBTestCase
@@ -286,6 +287,31 @@ class ImportCsvAssetsTestCase(ApiDBTestCase):
             assets["Cassette Player"]["source_id"], episodes[0]["id"]
         )
         self.assertIsNone(assets["Wood Stick"]["source_id"])
+
+    def test_import_assets_without_episode_column_keeps_the_episode(self):
+        self.project.update({"production_type": "tvshow"})
+        path = f"/import/csv/projects/{self.project.id}/assets"
+        self.upload_csv(path, "assets_empty_episode")
+        asset = Entity.get_by(name="Cassette Player")
+        episode_id = asset.source_id
+        self.assertIsNotNone(episode_id)
+
+        type_name = EntityType.get(asset.entity_type_id).name
+        for header, cell, expected in [
+            ("", "", episode_id),
+            (",Episode", ",", None),
+        ]:
+            with self.subTest(header=header):
+                with tempfile.NamedTemporaryFile("w", suffix=".csv") as file:
+                    file.write(
+                        f"Type,Name,Description{header}\n"
+                        f"{type_name},Cassette Player,New{cell}\n"
+                    )
+                    file.flush()
+                    self.upload_file(f"{path}?update=true", file.name)
+                asset = Entity.get_by(name="Cassette Player")
+                self.assertEqual(asset.description, "New")
+                self.assertEqual(asset.source_id, expected)
 
     def generate_person_descriptor(self):
         self.generate_fixture_person()

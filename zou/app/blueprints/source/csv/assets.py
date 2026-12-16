@@ -184,7 +184,6 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
             "name": asset_name,
             "project_id": project_id,
             "entity_type_id": entity_type_id,
-            "source_id": episode_id,
         }
 
         # The entity table is polymorphic. Without the type, the query could
@@ -197,6 +196,11 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
         )
 
         asset_new_values = {}
+
+        # A file without this column, as the CSV export makes, says nothing
+        # about the episode of the asset.
+        if "Episode" in row:
+            asset_new_values["source_id"] = episode_id
 
         description = row.get("Description", None)
         if description is not None:
