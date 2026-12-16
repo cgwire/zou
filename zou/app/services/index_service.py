@@ -207,8 +207,6 @@ def search_assets(query, project_ids=None, limit=3, offset=0):
     with more data, for example the project name and the asset type name. By
     default, return a maximum of 3 results.
     """
-    if project_ids is None:
-        project_ids = []
     index = get_asset_index()
 
     results = indexing.search(
@@ -282,8 +280,6 @@ def search_shots(query, project_ids=None, limit=3, offset=0):
     with more data: the project name, the sequence name and, for a TV show,
     the episode. By default, return a maximum of 3 results.
     """
-    if project_ids is None:
-        project_ids = []
     index = get_shot_index()
 
     results = indexing.search(

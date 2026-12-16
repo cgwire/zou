@@ -122,21 +122,20 @@ def index_documents(index, documents, wait=True):
 def search(ix, query, project_ids=None, limit=10, offset=0):
     """
     Search the given index and keep only the results of the given project
-    IDs. If there are no project IDs, do not filter. Meilisearch sorts the
-    results by name. Return a list of (document id, matched field names)
+    IDs. None means no filter, and an empty list no result. Meilisearch sorts
+    the results by name. Return a list of (document id, matched field names)
     tuples.
     """
-    if project_ids is None:
-        project_ids = []
-    project_ids = ",".join(project_ids)
+    if project_ids is not None and len(project_ids) == 0:
+        return []
     search_options = {
         "limit": limit,
         "offset": offset,
         "sort": ["name:asc"],
         "showMatchesPosition": True,
     }
-    if len(project_ids) > 0:
-        search_options["filter"] = f"project_id IN [{project_ids}]"
+    if project_ids is not None:
+        search_options["filter"] = f"project_id IN [{','.join(project_ids)}]"
     search_results = ix.search(query, search_options)
 
     results = []

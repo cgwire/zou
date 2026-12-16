@@ -73,6 +73,23 @@ class AssetSearchTestCase(ApiDBTestCase):
         assets = self.post("data/search", {"query": "rabbit"}, 200)["assets"]
         self.assertEqual(assets, [])
 
+    def test_an_admin_searches_in_a_closed_project_only(self):
+        self.generate_fixture_project_closed_status()
+        self.project.update({"project_status_id": self.closed_status.id})
+        projects_service.clear_project_cache(str(self.project.id))
+        for project_id, count in [
+            (str(self.project.id), 1),
+            ("00000000-0000-0000-0000-000000000000", 0),
+            (None, 0),
+        ]:
+            with self.subTest(project_id=project_id):
+                assets = self.post(
+                    "data/search",
+                    {"query": "rabbit", "project_id": project_id},
+                    200,
+                )["assets"]
+                self.assertEqual(len(assets), count)
+
     def test_search_assets_partial(self):
         assets = self.post("data/search", {"query": "rab"}, 200)["assets"]
         self.assertEqual(len(assets), 1)

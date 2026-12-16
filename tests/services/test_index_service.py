@@ -458,3 +458,11 @@ class IndexerClientTestCase(unittest.TestCase):
             index.search.call_args.args[1].get("filter"),
             "project_id IN [project-a,project-b]",
         )
+
+    def test_a_search_in_no_project_finds_nothing(self):
+        index = MagicMock()
+        self.assertEqual(indexing.search(index, "rabbit", []), [])
+        index.search.assert_not_called()
+        index.search.return_value = {"hits": []}
+        indexing.search(index, "rabbit")
+        self.assertNotIn("filter", index.search.call_args.args[1])
