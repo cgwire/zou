@@ -320,9 +320,10 @@ Heavy work (normalization, playlist builds, tiles) can leave the web process for
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `LOG_LEVEL` | INFO | Lowest level of the logs that Zou writes: the warnings and errors go to the standard error, the other logs to the standard output |
 | `SENTRY_ENABLED` | false | Report the server errors to Sentry |
 | `SENTRY_DSN` | (none) | Sentry DSN of the API |
-| `SENTRY_SR` | 1.0 | Sentry traces sample rate of the API |
+| `SENTRY_SR` | 0.1 | Sentry traces sample rate of the API |
 | `SENTRY_DEBUG_URL` | (none) | When set, a route at this path raises on purpose to check the Sentry wiring |
 | `SENTRY_KITSU_ENABLED` | false | Announce a Sentry configuration to the Kitsu front end through `/config` |
 | `SENTRY_KITSU_DSN` | (none) | Sentry DSN handed to the front end |

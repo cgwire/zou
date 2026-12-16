@@ -78,7 +78,8 @@ class ImportShotgunAssetsResource(BaseImportShotgunResource):
             entity = self.save_entity(data)
         except IntegrityError:
             current_app.logger.error(
-                f"Similar asset already exists or project is missing: {data}"
+                "Similar asset already exists or project is missing: "
+                f"{data.get('shotgun_id')}"
             )
 
         if entity is not None:

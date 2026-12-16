@@ -112,11 +112,16 @@ class OTIOBaseResource(MethodView, ArgsMixin):
             # global handler answers 400 and writes no server error log.
             raise
         except Exception as e:
-            # An unparseable timeline is client input: write a warning and
-            # answer 400. Do not report it as a server error.
-            current_app.logger.warning(
-                f"Import OTIO failed: {type(e).__name__}: {str(e)}"
-            )
+            # Answer 400 with the reason in all cases. A clip that breaks
+            # the naming convention or holds a bad value is client input:
+            # a warning is enough. Another error can be a bug or a
+            # database failure: keep its stack for Sentry.
+            if isinstance(e, (KeyError, ValueError)):
+                current_app.logger.warning(
+                    f"Import OTIO failed: {type(e).__name__}: {str(e)}"
+                )
+            else:
+                current_app.logger.error("Import OTIO failed", exc_info=True)
             return {
                 "error": True,
                 "message": f"{type(e).__name__}: {build_db_error_message(e)}",

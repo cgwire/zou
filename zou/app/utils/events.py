@@ -110,8 +110,11 @@ def emit(event, data=None, persist=True, project_id=None):
             else:
                 func.handle_event(data)
         except Exception:
+            # The handlers are modules (plugins included); a test can
+            # register any object.
+            handler_name = getattr(func, "__name__", type(func).__name__)
             current_app.logger.error(
-                f"Error handling event {event} with {type(func).__name__}",
+                f"Error handling event {event} with {handler_name}",
                 exc_info=1,
             )
 

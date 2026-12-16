@@ -186,6 +186,7 @@ def build_playlist_movie_file(playlist, job, shots, params, remote):
     success = False
     message = None
     handed_over = False
+    error = None
     from zou.app import app
 
     with app.app_context():
@@ -221,7 +222,8 @@ def build_playlist_movie_file(playlist, job, shots, params, remote):
                         )
                         success = True
                     except Exception as exc:
-                        app.logger.error(exc)
+                        error = exc
+                        log_build_failure(playlist, job)
                         success = False
 
         except remote_job.NomadJobHandedOver:
@@ -229,7 +231,8 @@ def build_playlist_movie_file(playlist, job, shots, params, remote):
             handed_over = True
             raise
         except Exception as exc:
-            app.logger.error(exc)
+            error = exc
+            log_build_failure(playlist, job)
             success = False
 
         finally:
@@ -240,9 +243,21 @@ def build_playlist_movie_file(playlist, job, shots, params, remote):
 
     # rq logs this exception and sets the job as failed.
     if not success:
-        raise Exception(f"Failure while building playlist {playlist['id']!r}")
+        raise Exception(
+            f"Failure while building playlist {playlist['id']!r}"
+        ) from error
 
     return job
+
+
+def log_build_failure(playlist, job):
+    """
+    Log the exception being handled with its stack and the ids of the
+    playlist and the build job, so that Sentry gets one issue per cause.
+    """
+    current_app.logger.error(
+        f"Playlist {playlist['id']} build {job['id']} failed", exc_info=True
+    )
 
 
 def _run_concatenation(playlist, job, tmp_file_paths, movie_file_path, params):

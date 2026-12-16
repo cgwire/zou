@@ -79,6 +79,7 @@ from zou.app.utils.email_i18n import get_email_translation
 from zou.app.utils.flask_utils import is_from_browser
 from zou.app.utils.openapi import load_specs, swag_from
 from zou.app.utils.saml import get_subject_from_ava, saml_client_for
+from zou.app.utils.string import mask_email
 
 SPECS = load_specs(__file__, "openapi.yml")
 
@@ -244,11 +245,11 @@ def _build_login_response(user, email):
         events_service.create_login_log(user["id"], ip_address, "script")
     if requires_2fa_setup:
         current_app.logger.info(
-            f"User {email} logged in with restricted"
+            f"User {mask_email(email)} logged in with restricted"
             " access - 2FA setup required."
         )
     else:
-        current_app.logger.info(f"User {email} is logged in.")
+        current_app.logger.info(f"User {mask_email(email)} is logged in.")
     return response
 
 
@@ -278,7 +279,7 @@ class LoginResource(MethodView):
                     user["email"], 3600 * 2
                 )
                 current_app.logger.info(
-                    f"User {email} must change his password."
+                    f"User {mask_email(email)} must change his password."
                 )
                 return (
                     {
@@ -291,10 +292,14 @@ class LoginResource(MethodView):
 
             return _build_login_response(user, email)
         except WrongUserException:
-            current_app.logger.info(f"User {email} is not registered.")
+            current_app.logger.info(
+                f"User {mask_email(email)} is not registered."
+            )
             return {"login": False, "message": "Wrong email or password."}, 400
         except WrongPasswordException:
-            current_app.logger.info(f"User {email} gave a wrong password.")
+            current_app.logger.info(
+                f"User {mask_email(email)} gave a wrong password."
+            )
             return {"login": False, "message": "Wrong email or password."}, 400
         except NoAuthStrategyConfigured:
             current_app.logger.info(
@@ -303,7 +308,7 @@ class LoginResource(MethodView):
             return {"login": False}, 409
         except UserCantConnectDueToNoFallback:
             current_app.logger.info(
-                f"User {email} can't login due to no fallback from LDAP."
+                f"User {mask_email(email)} can't login due to no fallback from LDAP."
             )
             return {"login": False}, 400
         except LdapGroupNotFoundException as exception:
@@ -311,11 +316,11 @@ class LoginResource(MethodView):
             return {"login": False}, 409
         except IsUserLimitReachedException:
             current_app.logger.info(
-                f"User {email} can't be created: user limit reached."
+                f"User {mask_email(email)} can't be created: user limit reached."
             )
             return {"login": False, "message": "User limit reached."}, 400
         except InactiveUserException:
-            current_app.logger.info(f"User {email} is unactive.")
+            current_app.logger.info(f"User {mask_email(email)} is unactive.")
             return (
                 {
                     "error": True,
@@ -327,7 +332,7 @@ class LoginResource(MethodView):
             )
         except TooManyLoginFailedAttempts:
             current_app.logger.info(
-                f"User {email} can't log in due to too many failed login attempts."
+                f"User {mask_email(email)} can't log in due to too many failed login attempts."
             )
             return (
                 {
@@ -341,7 +346,7 @@ class LoginResource(MethodView):
             )
         except MissingOTPException as e:
             current_app.logger.info(
-                f"User {email} can't log in due to missing OTP."
+                f"User {mask_email(email)} can't log in due to missing OTP."
             )
             return (
                 {
@@ -356,7 +361,7 @@ class LoginResource(MethodView):
             )
         except WrongOTPException:
             current_app.logger.info(
-                f"User {email} can't log in due to wrong OTP."
+                f"User {mask_email(email)} can't log in due to wrong OTP."
             )
             return (
                 {
@@ -467,7 +472,7 @@ class AppLoginTokenResource(MethodView):
         ip_address = request.environ.get("HTTP_X_REAL_IP", request.remote_addr)
         events_service.create_login_log(user["id"], ip_address, "script")
         current_app.logger.info(
-            f"User {user['email']} is logged in through the browser."
+            f"User {mask_email(user['email'])} is logged in through the browser."
         )
         return {
             "user": user,
@@ -500,7 +505,7 @@ class ChangePasswordResource(MethodView):
             password = auth.encrypt_password(body.password)
             persons_service.update_password(user["email"], password)
             current_app.logger.info(
-                f"User {user['email']} has changed his password"
+                f"User {mask_email(user['email'])} has changed his password"
             )
             organisation = organisation_service.get_organisation()
             locale = user.get("locale") or getattr(
@@ -589,7 +594,7 @@ class ResetPasswordResource(MethodView):
             password = auth.encrypt_password(body.password)
             persons_service.update_password(body.email, password)
             current_app.logger.info(
-                f"User {body.email} has reset his password"
+                f"User {mask_email(body.email)} has reset his password"
             )
             return {"success": True}
 
@@ -1258,13 +1263,13 @@ class SAMLSSOResource(MethodView):
             current_app.logger.warning(
                 "SAML sign-in refused: the account is not bound to this "
                 "identity.",
-                extra={"email": email},
+                extra={"email": mask_email(email)},
             )
             return SSO_REFUSED, 400
         if not user["active"]:
             current_app.logger.warning(
                 "SAML sign-in refused: the account is not active.",
-                extra={"email": user["email"]},
+                extra={"person_id": user["id"]},
             )
             return SSO_REFUSED, 400
         if is_saml_person_info_new(
@@ -1426,13 +1431,13 @@ class OIDCCallbackResource(MethodView):
                 current_app.logger.warning(
                     "OIDC sign-in refused: the account is not bound to "
                     "this identity.",
-                    extra={"email": email, "issuer": issuer},
+                    extra={"email": mask_email(email), "issuer": issuer},
                 )
                 return SSO_REFUSED, 400
         if not user["active"]:
             current_app.logger.warning(
                 "OIDC sign-in refused: the account is not active.",
-                extra={"email": user["email"]},
+                extra={"person_id": user["id"]},
             )
             return SSO_REFUSED, 400
         for k, v in person_info.items():

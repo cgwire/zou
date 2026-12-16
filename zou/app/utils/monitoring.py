@@ -1,6 +1,10 @@
 import logging
+import re
+import sys
+import uuid
 
 from babel.core import UnknownLocaleError
+from flask import g, has_request_context, request
 from flask_fs.errors import FileNotFound
 from flask_jwt_extended.exceptions import NoAuthorizationError
 from jwt import ExpiredSignatureError
@@ -52,11 +56,87 @@ if config.PROMETHEUS_METRICS_ENABLED:
         logger.warning("prometheus_flask_exporter not found.")
 
 
+LOG_FORMAT = (
+    "%(asctime)s %(levelname)s [%(name)s] [%(request_id)s] %(message)s"
+)
+# A client or proxy id goes back in a response header: allow only a short
+# id without spaces or control characters.
+REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+class RequestIdFilter(logging.Filter):
+    """
+    Put the id of the current request on the log record, or "-" outside
+    a request.
+    """
+
+    def filter(self, record):
+        record.request_id = "-"
+        if has_request_context():
+            record.request_id = g.get("request_id", "-")
+        return True
+
+
+def configure_logging():
+    """
+    Write the logs of the LOG_LEVEL level and above with the date, the
+    level, the logger name and the request id: the warnings and errors
+    to the standard error, the other logs to the standard output. If the
+    root logger already has a handler (a test runner, a host that
+    configures logging itself), change nothing.
+    """
+    root = logging.getLogger()
+    if root.handlers:
+        return
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.addFilter(lambda record: record.levelno < logging.WARNING)
+    stderr_handler = logging.StreamHandler(sys.stderr)
+    stderr_handler.setLevel(logging.WARNING)
+    for handler in (stdout_handler, stderr_handler):
+        handler.addFilter(RequestIdFilter())
+        handler.setFormatter(logging.Formatter(LOG_FORMAT))
+        root.addHandler(handler)
+    root.setLevel(config.LOG_LEVEL)
+
+
+def set_request_id():
+    """
+    Read the request id from the X-Request-ID header (a proxy sets it) or
+    generate one. Keep it for the logs and tag the Sentry events with it.
+    """
+    request_id = request.headers.get("X-Request-ID", "")
+    if not REQUEST_ID_PATTERN.fullmatch(request_id):
+        request_id = uuid.uuid4().hex
+    g.request_id = request_id
+    if config.SENTRY_ENABLED:
+        sentry_sdk.set_tag("request_id", request_id)
+
+
+def add_request_id_header(response):
+    """
+    Send the request id back, so that a user report can quote it.
+    """
+    if "request_id" in g:
+        response.headers["X-Request-ID"] = g.request_id
+    return response
+
+
+def set_user(person_id):
+    """
+    Tie the Sentry events of the current request or job to the person.
+    """
+    if config.SENTRY_ENABLED:
+        sentry_sdk.set_user({"id": str(person_id)})
+
+
 def init_monitoring(app):
     """
-    Configure Sentry and the Prometheus metrics on the given app, each one
-    only if the configuration enables it.
+    Give each request an id, then configure Sentry and the Prometheus
+    metrics on the given app, each one only if the configuration enables
+    it.
     """
+    app.before_request(set_request_id)
+    app.after_request(add_request_id_header)
     if config.SENTRY_ENABLED:
         sentry_sdk.init(
             dsn=config.SENTRY_DSN,

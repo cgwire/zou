@@ -189,6 +189,8 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
         self.assertEqual(build_job.message, "rejected")
 
     def test_a_failed_remote_build_fails_its_job(self):
+        from zou.app import app
+
         playlist = self.generate_fixture_playlists()
         job = playlist_builds_service.start_build_job(playlist)
         params = EncodingParameters(width=1920, height=1080, fps="25.00")
@@ -204,15 +206,21 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
                 "_run_remote_job_build_playlist",
                 side_effect=RuntimeError("nomad is down"),
             ),
+            self.assertLogs(app.logger, level="ERROR") as logs,
         ):
             with self.assertRaisesRegex(
                 Exception, "Failure while building playlist"
-            ):
+            ) as raised:
                 playlist_builds_service.build_playlist_movie_file(
                     playlist, job, [], params, True
                 )
 
         self.assertEqual(BuildJob.get(job["id"]).status.code, "failed")
+        # Sentry splits the failures by cause: the stack and the ids.
+        self.assertIsInstance(raised.exception.__cause__, RuntimeError)
+        record = logs.records[0]
+        self.assertIn(job["id"], record.getMessage())
+        self.assertIs(record.exc_info[0], RuntimeError)
 
     def test_a_remote_build_downloads_no_preview(self):
         """

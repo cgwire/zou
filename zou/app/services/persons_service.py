@@ -682,7 +682,7 @@ def update_password(email, password):
     revoke_reset_tokens(person.email)
     person.update({"password": password})
     clear_person_cache()
-    logger.info("Password updated", extra={"email": email})
+    logger.info("Password updated", extra={"person_id": str(person.id)})
     return person.serialize()
 
 

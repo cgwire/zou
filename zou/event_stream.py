@@ -40,6 +40,7 @@ from flask_socketio import (
     leave_room,
     rooms as socket_rooms,
 )
+from werkzeug.exceptions import Forbidden, NotFound
 
 from zou.app import config, create_app
 from zou.app.utils.redis import get_redis_url
@@ -51,6 +52,7 @@ from zou.app.utils.socket_auth import (
 
 app = create_app()
 
+from zou.app.exceptions import WrongIdFormatException
 from zou.app.services.permissions_service import check_playlist_room_access
 
 # The access token of the connections that sent it in the socket.io auth
@@ -87,7 +89,14 @@ def _check_room_access(playlist_id):
     try:
         check_playlist_room_access(playlist_id)
         return True
+    except (Forbidden, NotFound, WrongIdFormatException):
+        return False
     except Exception:
+        # Refuse the room on any error, but a bug or a database failure
+        # must reach the logs and Sentry.
+        app.logger.error(
+            f"Room check of playlist {playlist_id} failed", exc_info=True
+        )
         return False
 
 

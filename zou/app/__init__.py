@@ -179,11 +179,15 @@ def two_factor_auth_required(error):
 
 
 def server_error(error):
-    stacktrace = traceback.format_exc()
+    # exc_info gives Sentry the exception type and frames, so it groups
+    # the events by cause. The route rule, not the path, keeps the ids
+    # out of the message.
+    route = request.url_rule.rule if request.url_rule else request.path
     current_app.logger.error(
-        f"Unhandled error on {request.method} {request.path}\n{stacktrace}"
+        f"Unhandled error on {request.method} {route}", exc_info=error
     )
     if config.DEBUG:
+        stacktrace = "".join(traceback.format_exception(error))
         return (
             jsonify(error=True, message=str(error), stacktrace=stacktrace),
             500,
@@ -259,7 +263,7 @@ def configure_auth():
         if not identity.active:
             if identity_type == "person":
                 logout(jti=jti, refresh_jti=refresh_jti)
-            current_app.logger.error(
+            current_app.logger.warning(
                 f"Identity {identity.id} is not active anymore"
             )
             raise InactiveUserException
@@ -290,6 +294,7 @@ def configure_auth():
             jti=payload["jti"],
             refresh_jti=payload.get("refresh_jti"),
         )
+        monitoring.set_user(identity.id)
 
         if identity.preview_project_id is not None:
             if not (
@@ -355,6 +360,9 @@ def create_app(config_object=config, with_plugins=True):
     """
     global app, swagger
 
+    # Before Flask creates its logger: with a root handler, Flask adds no
+    # handler of its own, so each line shows once.
+    monitoring.configure_logging()
     app = Flask(__name__)
     app.json = ORJSONProvider(app)
     app.request_class.user_agent_class = ParsedUserAgent

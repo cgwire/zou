@@ -183,9 +183,12 @@ class EmailsServiceTestCase(ApiDBTestCase):
 
         mock_send.assert_not_called()
         job_queue.enqueue.assert_called_once()
-        args = job_queue.enqueue.call_args.kwargs["args"]
-        self.assertEqual(args[0], "Test Subject")
-        self.assertEqual(args[2], "queued@example.com")
+        enqueued = job_queue.enqueue.call_args.kwargs
+        self.assertEqual(enqueued["args"][0], "Test Subject")
+        self.assertEqual(enqueued["args"][2], "queued@example.com")
+        # An SMTP failure fails the job, and RQ sends the email again.
+        self.assertTrue(enqueued["kwargs"]["raise_errors"])
+        self.assertIs(enqueued["retry"], emails_service.EMAIL_RETRY)
 
     def test_2fa_disabled_by_admin_mail(self):
         person = self.a_person("Secured", "en_US")

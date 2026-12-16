@@ -21,6 +21,17 @@ def strtobool(val):
         raise ValueError
 
 
+def mask_email(email):
+    """
+    Mask an email address, so that a log can show it: only the first
+    character and the domain stay readable.
+    """
+    local, at, domain = (email or "").partition("@")
+    if not at:
+        return "***"
+    return f"{local[:1]}***@{domain}"
+
+
 def mask_secret(value):
     """
     Mask a secret (token, webhook URL), so that a log can show it. Only

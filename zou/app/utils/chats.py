@@ -6,14 +6,6 @@ from zou.app import config
 from zou.app.utils.string import mask_secret
 
 logger = logging.getLogger(__name__)
-loghandler = logging.StreamHandler()
-loghandler.setLevel(logging.INFO)
-formatter = logging.Formatter(
-    "%(asctime)s,%(msecs)d %(levelname)-8s [%(filename)s:%(lineno)d] %(message)s",
-    datefmt="%Y-%m-%d:%H:%M:%S",
-)
-loghandler.setFormatter(formatter)
-logger.addHandler(loghandler)
 
 
 def send_to_slack(token, userid, message):
