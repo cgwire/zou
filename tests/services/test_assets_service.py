@@ -373,10 +373,10 @@ class SharedAssetTestCase(AssetsTestCase):
             self.shot.id,
             [
                 {"asset_id": str(borrowed.id), "nb_occurences": 1},
-                {"asset_id": str(private.id), "nb_occurences": 1},
                 {"asset_id": str(own.id), "nb_occurences": 1},
             ],
         )
+        breakdown_service.create_casting_link(self.shot.id, private.id)
 
         assets = assets_service.get_shared_assets_used_in_project(
             str(self.project.id)

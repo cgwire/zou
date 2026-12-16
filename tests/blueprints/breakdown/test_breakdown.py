@@ -220,9 +220,7 @@ class BreakdownRoutesTestCase(ApiDBTestCase):
 
     def test_an_entity_link_of_another_project_is_not_deleted(self):
         shot_id = self.generate_fixture_shot_standard().id
-        breakdown_service.update_casting(
-            str(shot_id), [{"asset_id": self.asset_id, "nb_occurences": 1}]
-        )
+        breakdown_service.create_casting_link(shot_id, self.asset_id)
         link = EntityLink.get_by(entity_in_id=shot_id)
         self.delete(
             f"/data/projects/{self.project_id}/entity-links/{link.id}", 403
@@ -278,6 +276,43 @@ class BreakdownRoutesTestCase(ApiDBTestCase):
             sorted([self.asset_id, str(self.asset_camera.id)]),
         )
         self.assertEqual(len(result[self.asset_id]), 1)
+
+    def test_the_asset_of_another_project_is_cast_only_if_shared(self):
+        asset = self.generate_fixture_asset(
+            "Foreign", project_id=self.generate_fixture_project_standard().id
+        )
+        asset_id = str(asset.id)
+        entry = {"asset_id": asset_id, "nb_occurences": 1}
+        project = f"/data/projects/{self.project_id}"
+        casting = f"{project}/entities/{self.shot_id}/casting"
+
+        def cast_everywhere(code, created):
+            self.put(casting, [entry], code)
+            self.put(
+                f"{project}/entities/casting", {self.shot_id: [entry]}, code
+            )
+            self.put(
+                f"{project}/entities/casting/assets/{asset_id}",
+                {"entity_ids": [self.shot_id], "nb_occurences": 1},
+                code,
+            )
+            self.post(
+                f"/data/scenes/{self.scene_id}/asset-instances",
+                {"asset_id": asset_id},
+                created,
+            )
+            self.post(
+                f"/data/assets/{self.asset_id}/asset-asset-instances",
+                {"asset_to_instantiate_id": asset_id},
+                created,
+            )
+
+        cast_everywhere(400, 400)
+        asset.update({"is_shared": True})
+        cast_everywhere(200, 201)
+        # The casting of the shot can still be saved after that.
+        asset.update({"is_shared": False})
+        self.put(casting, [entry])
 
     def test_an_instance_of_another_project_is_not_added_to_a_shot(self):
         other_project = self.generate_fixture_project_standard()

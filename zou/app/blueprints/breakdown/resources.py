@@ -94,7 +94,12 @@ class EntitiesCastingResource(MethodView):
             castings.keys(), project_id
         )
         breakdown_service.check_casting_assets(
-            cast for casting in castings.values() for cast in casting
+            [
+                cast["asset_id"]
+                for casting in castings.values()
+                for cast in casting
+            ],
+            project_id,
         )
         return {
             entity_id: breakdown_service.update_casting(entity_id, casting)
@@ -121,6 +126,7 @@ class EntitiesAssetCastingResource(MethodView):
                 entity_id: breakdown_service.uncast_asset(entity_id, asset_id)
                 for entity_id in entity_ids
             }
+        breakdown_service.check_casting_assets([asset_id], project_id)
         return {
             entity_id: breakdown_service.cast_asset(
                 entity_id, asset_id, args.nb_occurences, args.label
