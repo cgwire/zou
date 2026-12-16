@@ -1411,6 +1411,33 @@ class CommentReaderTestCase(TaskTestCase):
         ):
             return comments_service.get_comments(self.task_id, is_client=True)
 
+    def test_a_client_reads_the_comments_of_the_clients_of_the_project(self):
+        """
+        The role on the project tells who is a client, not the global role.
+        """
+        self.generate_fixture_user_client()
+        promoted = Person.create(
+            first_name="Jane",
+            last_name="Promoted",
+            role="client",
+            email="jane.promoted@example.com",
+        ).serialize()
+        demoted = self.generate_fixture_user_cg_artist()
+        for person, role in [(promoted, "supervisor"), (demoted, "client")]:
+            projects_service.add_team_member(
+                self.project_id, person["id"], role=role
+            )
+        self.generate_fixture_comment(person=promoted)
+        comment_id = self.generate_fixture_comment(person=demoted)["id"]
+
+        self.assertEqual(
+            [
+                comment["id"]
+                for comment in self.client_comments(self.user_client)
+            ],
+            [comment_id],
+        )
+
     def test_a_studio_comment_with_previews_reaches_a_client_blank(self):
         """
         A client sees the previews of a studio comment, not what the studio
