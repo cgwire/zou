@@ -3,6 +3,7 @@ import fcntl
 import glob
 import logging
 import os
+import re
 import shutil
 import threading
 import time
@@ -373,8 +374,8 @@ def save_file(tmp_folder, instance_id, file_to_save):
     Save the file in the given folder. Use this function only for a
     temporary save of the file.
     """
-    extension = "." + file_to_save.filename.split(".")[-1].lower()
-    file_name = instance_id + extension.lower()
+    extension = get_file_extension(file_to_save.filename)
+    file_name = f"{instance_id}.{extension}"
     file_path = os.path.join(tmp_folder, file_name)
     file_to_save.save(file_path)
     return file_path
@@ -382,9 +383,13 @@ def save_file(tmp_folder, instance_id, file_to_save):
 
 def get_file_extension(filename):
     """
-    Return the extension of the given file name in lower case.
+    Return the extension of the given file name in lower case, without its
+    dot. The client writes this name, and the extension becomes a part of a
+    path and a column of 6 characters: keep only its first 6 letters and
+    digits.
     """
-    return filename.split(".")[-1].lower()
+    extension = os.path.splitext(filename)[1].lower()
+    return re.sub(r"[^a-z0-9]", "", extension)[:6]
 
 
 def get_file_size(file_path):

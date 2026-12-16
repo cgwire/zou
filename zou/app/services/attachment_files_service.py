@@ -59,8 +59,9 @@ def create_attachment(comment, uploaded_file, reply_id=None):
     again.
     """
     tmp_folder = current_app.config["TMP_DIR"]
-    filename = uploaded_file.filename
-    mimetype = uploaded_file.mimetype
+    # The columns hold 250 and 255 characters.
+    filename = uploaded_file.filename[-250:]
+    mimetype = uploaded_file.mimetype[:255]
     extension = fs.get_file_extension(filename)
 
     if reply_id is not None:
@@ -83,8 +84,11 @@ def create_attachment(comment, uploaded_file, reply_id=None):
     # If the storage fails, delete the database entry. This prevents an
     # attachment that points to a missing object. Always remove the
     # temporary file.
-    tmp_file_path = fs.save_file(tmp_folder, attachment_file_id, uploaded_file)
+    tmp_file_path = None
     try:
+        tmp_file_path = fs.save_file(
+            tmp_folder, attachment_file_id, uploaded_file
+        )
         size = fs.get_file_size(tmp_file_path)
         attachment_file.update({"size": size})
         file_store.add_file("attachments", attachment_file_id, tmp_file_path)
@@ -100,7 +104,8 @@ def create_attachment(comment, uploaded_file, reply_id=None):
             )
         raise
     finally:
-        fs.rm_file(tmp_file_path)
+        if tmp_file_path is not None:
+            fs.rm_file(tmp_file_path)
 
 
 def _attachment_files_query():
