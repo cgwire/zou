@@ -7,7 +7,12 @@ from typing import List, Literal, Optional
 
 from pydantic import Field, field_validator
 
-from zou.app.utils.validation import BaseSchema, IdStr, NonEmptyStr
+from zou.app.utils.validation import (
+    BaseSchema,
+    IdStr,
+    NonEmptyStr,
+    OptionalIdStr,
+)
 
 # Same as ROLE_TYPES without admin: admin is only a global role.
 ProjectRole = Literal["user", "supervisor", "manager", "client", "vendor"]
@@ -217,8 +222,8 @@ class BudgetEntrySchema(BaseSchema):
     Body to create a budget entry.
     """
 
-    department_id: str = Field(..., min_length=1)
-    person_id: Optional[str] = None
+    department_id: IdStr
+    person_id: OptionalIdStr = None
     start_date: date
     months_duration: int
     daily_salary: float
@@ -231,8 +236,8 @@ class BudgetEntryUpdateSchema(BaseSchema):
     Body to update a budget entry.
     """
 
-    department_id: Optional[str] = None
-    person_id: Optional[str] = None
+    department_id: Optional[IdStr] = None
+    person_id: OptionalIdStr = None
     start_date: Optional[date] = None
     months_duration: Optional[int] = None
     daily_salary: Optional[float] = None

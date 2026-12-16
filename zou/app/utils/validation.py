@@ -48,6 +48,7 @@ def _check_id(value):
 
 # A UUID kept as a string, so that the services get the type they use.
 IdStr = Annotated[str, AfterValidator(_check_id)]
+OptionalIdStr = Annotated[Optional[IdStr], EmptyAsNone]
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 
 

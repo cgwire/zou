@@ -776,6 +776,27 @@ class ProjectBudgetRoutesTestCase(ApiDBTestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["department_id"], str(self.department.id))
 
+    def test_budget_entry_with_a_malformed_id_is_refused(self):
+        self.generate_fixture_department()
+        budget = self._create_budget("Malformed")
+        path = (
+            f"/data/projects/{self.project_id}"
+            f"/budgets/{budget['id']}/entries"
+        )
+        entry = {
+            "department_id": str(self.department.id),
+            "start_date": "2024-01-01",
+            "months_duration": 6,
+            "daily_salary": 500,
+        }
+        self.post(path, {**entry, "department_id": "not-an-id"}, 400)
+        self.post(path, {**entry, "person_id": "not-an-id"}, 400)
+        created = self.post(path, entry, 200)
+        self.put(
+            f"{path}/{created['id']}", {"department_id": "not-an-id"}, 400
+        )
+        self.put(f"{path}/{created['id']}", {"person_id": "not-an-id"}, 400)
+
     def test_budget_entry_without_required_fields_is_refused(self):
         self.generate_fixture_department()
         budget = self._create_budget("Entry Budget")
