@@ -1,3 +1,4 @@
+import logging
 import os
 import unittest
 from unittest import mock
@@ -108,3 +109,25 @@ class MonitoringTestCase(unittest.TestCase):
             frame["vars"]["organisation"]["chat_webhook_mattermost"],
         ]:
             self.assertIsInstance(scrubbed, AnnotatedValue)
+
+
+class LoggingTestCase(unittest.TestCase):
+    def setUp(self):
+        root = logging.getLogger()
+        self.addCleanup(setattr, root, "handlers", root.handlers)
+        self.addCleanup(root.setLevel, root.level)
+
+    def test_logs_go_to_stderr_at_the_configured_level(self):
+        root = logging.getLogger()
+        root.handlers = []
+        with mock.patch.object(monitoring.config, "LOG_LEVEL", "INFO"):
+            monitoring.configure_logging()
+        self.assertEqual(len(root.handlers), 1)
+        self.assertEqual(root.level, logging.INFO)
+
+    def test_a_host_logging_setup_is_kept(self):
+        root = logging.getLogger()
+        handler = logging.NullHandler()
+        root.handlers = [handler]
+        monitoring.configure_logging()
+        self.assertEqual(root.handlers, [handler])

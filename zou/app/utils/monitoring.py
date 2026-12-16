@@ -52,6 +52,25 @@ if config.PROMETHEUS_METRICS_ENABLED:
         logger.warning("prometheus_flask_exporter not found.")
 
 
+LOG_FORMAT = "%(asctime)s %(levelname)s [%(name)s] %(message)s"
+
+
+def configure_logging():
+    """
+    Write the logs of the LOG_LEVEL level and above to the standard error,
+    with the date, the level and the logger name. If the root logger
+    already has a handler (a test runner, a host that configures logging
+    itself), change nothing.
+    """
+    root = logging.getLogger()
+    if root.handlers:
+        return
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))
+    root.addHandler(handler)
+    root.setLevel(config.LOG_LEVEL)
+
+
 def init_monitoring(app):
     """
     Configure Sentry and the Prometheus metrics on the given app, each one

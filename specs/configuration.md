@@ -320,6 +320,7 @@ Heavy work (normalization, playlist builds, tiles) can leave the web process for
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `LOG_LEVEL` | WARNING | Level of the logs that Zou writes to the standard error (INFO adds the login journal) |
 | `SENTRY_ENABLED` | false | Report the server errors to Sentry |
 | `SENTRY_DSN` | (none) | Sentry DSN of the API |
 | `SENTRY_SR` | 0.1 | Sentry traces sample rate of the API |

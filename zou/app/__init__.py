@@ -359,6 +359,9 @@ def create_app(config_object=config, with_plugins=True):
     """
     global app, swagger
 
+    # Before Flask creates its logger: with a root handler, Flask adds no
+    # handler of its own, so each line shows once.
+    monitoring.configure_logging()
     app = Flask(__name__)
     app.json = ORJSONProvider(app)
     app.request_class.user_agent_class = ParsedUserAgent
