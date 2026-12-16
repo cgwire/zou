@@ -28,6 +28,15 @@ class PreviewThumbnailRoleTestCase(DemotedRoleTestCase):
             403,
         )
 
+    def test_the_original_of_a_shared_asset_stays_in_its_project(self):
+        self.log_in_manager()
+        for picture_type, code in [("thumbnails", 404), ("originals", 403)]:
+            self.get(
+                f"/pictures/{picture_type}/preview-files/"
+                f"{self.preview_file.id}.png",
+                code,
+            )
+
 
 class PreviewFileReadRoleTestCase(DemotedRoleTestCase):
     """

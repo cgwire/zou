@@ -1462,7 +1462,7 @@ class PreviewFileThumbnailSquareResource(BasePreviewFileThumbnailResource):
         BasePreviewPictureResource.__init__(self, "thumbnails-square")
 
 
-class PreviewFileOriginalResource(BasePreviewFileThumbnailResource):
+class PreviewFileOriginalResource(BasePreviewPictureResource):
     def __init__(self):
         BasePreviewPictureResource.__init__(self, "original")
 
