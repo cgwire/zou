@@ -362,6 +362,13 @@ def create_plugin_skeleton(
 
     # Rename the .template files to their real extensions
     for template_file in plugin_path.rglob("*.template"):
+        # The table names start with the plugin ID. The migrations ignore the
+        # tables that do not.
+        content = template_file.read_text(encoding="utf-8")
+        template_file.write_text(
+            content.replace("plugin_myplugin_", f"plugin_{id}_"),
+            encoding="utf-8",
+        )
         template_file.rename(template_file.with_suffix(""))
 
     manifest = PluginManifest.from_file(plugin_path / "manifest.toml")
