@@ -17,6 +17,7 @@ from zou.app import config
 from zou.app.exceptions import (
     IsUserLimitReachedException,
     LdapGroupNotFoundException,
+    TooManyLoginFailedAttempts,
 )
 from zou.app.models.person import Person
 from zou.app.services import auth_service, ldap_service, persons_service
@@ -324,6 +325,20 @@ class AuthTestCase(ApiDBTestCase):
             for other in ({"X-Forwarded-For": "9.9.9.9"}, {}):
                 response = login(**self.credentials, headers=other)
                 self.assertEqual(response.status_code, 200)
+
+    def test_a_locked_account_does_not_lock_its_address(self):
+        headers = {"X-Forwarded-For": "8.8.8.8"}
+        self.log_out()
+        with mock.patch.object(
+            auth_service, "check_auth", side_effect=TooManyLoginFailedAttempts
+        ), mock.patch.object(
+            auth_service, "count_request_of_client"
+        ) as count_request:
+            response = self.app.post(
+                "auth/login", json=self.credentials, headers=headers
+            )
+        self.assertTrue(response.json["too_many_failed_login_attemps"])
+        count_request.assert_not_called()
 
     def test_one_address_cannot_send_mails_without_end(self):
         auth_tokens_store.delete("rate-public-8.8.8.8")

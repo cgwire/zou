@@ -351,7 +351,8 @@ class LoginResource(MethodView):
                 401,
             )
         except TooManyLoginFailedAttempts:
-            auth_service.count_request_of_client("login")
+            # Not counted: a script that repeats one old password must not
+            # close the login to the rest of its studio.
             current_app.logger.info(
                 f"User {mask_email(email)} can't log in due to too many failed login attempts."
             )

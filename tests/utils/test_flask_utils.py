@@ -122,7 +122,8 @@ class FlaskUtilsTestCase(unittest.TestCase):
             ("free text, 8.8.8.8", "8.8.8.8"),
             # The load balancer is behind the public address.
             ("8.8.8.8, 10.0.0.2", "8.8.8.8"),
-            ("192.168.1.20", "192.168.1.20"),
+            # This can be the proxy of all the clients, for example Docker.
+            ("192.168.1.20", None),
             ("::ffff:8.8.8.8", "8.8.8.8"),
             ("2a00:1450:4007:80e::200e", "2a00:1450:4007:80e::/64"),
             ("127.0.0.1", None),
@@ -131,6 +132,20 @@ class FlaskUtilsTestCase(unittest.TestCase):
             with self.subTest(header=header):
                 with app.test_request_context(
                     headers={"X-Forwarded-For": header}
+                ):
+                    self.assertEqual(get_client_network(), address)
+        for real_ip, address in [
+            # The documented proxy does not clean X-Forwarded-For.
+            ("8.8.4.4", "8.8.4.4"),
+            # The documented proxy is behind a load balancer.
+            ("10.0.0.2", "8.8.8.8"),
+        ]:
+            with self.subTest(real_ip=real_ip):
+                with app.test_request_context(
+                    headers={
+                        "X-Real-IP": real_ip,
+                        "X-Forwarded-For": "8.8.8.8",
+                    }
                 ):
                     self.assertEqual(get_client_network(), address)
         # Without the header, the address is the one of the proxy.
