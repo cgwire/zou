@@ -688,13 +688,14 @@ def get_open_projects_tasks_query(project_ids):
     )
 
 
-def get_last_comment_map(task_ids):
+def get_last_comment_map(task_ids, for_client=False):
     """
     Return the last comment of each given task, in one query. Ignore the
-    comments that clients wrote.
+    comments that clients wrote. With for_client, read only the comments
+    that the studio published to the clients.
     """
     task_comment_map = {}
-    comments = (
+    query = (
         Comment.query.filter(Comment.object_id.in_(task_ids))
         .join(Person, Comment.person_id == Person.id)
         .join(Task, Comment.object_id == Task.id)
@@ -707,9 +708,10 @@ def get_last_comment_map(task_ids):
         )
         .filter(func.coalesce(ProjectPersonLink.role, Person.role) != "client")
         .order_by(Comment.object_id, Comment.created_at)
-        .all()
     )
-    for comment in comments:
+    if for_client:
+        query = query.filter(Comment.for_client)
+    for comment in query.all():
         task_id = fields.serialize_value(comment.object_id)
         task_comment_map[task_id] = {
             "text": comment.text,
