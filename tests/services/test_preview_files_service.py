@@ -122,7 +122,9 @@ class PreviewFileServiceTestCase(PreviewFileTestCase):
             [event.get("status") for event in captured], [None, "processing"]
         )
 
-    def test_update_preview_file_raw_deleted_midflight_raises_not_found(self):
+    def test_update_loaded_preview_file_deleted_midflight_raises_not_found(
+        self,
+    ):
         """
         When the row is deleted by another process mid-update, base.update()
         raises StaleDataError then rolls back, which expires the instance.
@@ -155,7 +157,7 @@ class PreviewFileServiceTestCase(PreviewFileTestCase):
                 raise StaleDataError("0 rows matched")
 
         with self.assertRaises(PreviewFileNotFoundException):
-            preview_files_service.update_preview_file_raw(
+            preview_files_service.update_loaded_preview_file(
                 _VanishingPreviewFile(), {"status": "broken"}
             )
 

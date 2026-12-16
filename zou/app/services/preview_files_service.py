@@ -169,7 +169,7 @@ def update_preview_file(preview_file_id, data, silent=False):
         except OperationalError:
             time.sleep(5)
             preview_file = files_service.get_preview_file_raw(preview_file_id)
-    return update_preview_file_raw(preview_file, data, silent=silent)
+    return update_loaded_preview_file(preview_file, data, silent=silent)
 
 
 TRIM_KEYS = ("handle_in", "handle_out")
@@ -201,11 +201,11 @@ def update_preview_file_trim(preview_file_id, trim):
             for key, value in {**data, **trim}.items()
             if key not in trim or value is not None
         }
-        update_preview_file_raw(preview_file, {"data": data})
+        update_loaded_preview_file(preview_file, {"data": data})
     return {"id": str(preview_file.id), **get_preview_file_trim(data)}
 
 
-def update_preview_file_raw(preview_file, data, silent=False):
+def update_loaded_preview_file(preview_file, data, silent=False):
     """
     Do the same as update_preview_file, on an active record that is already
     loaded.
@@ -666,7 +666,7 @@ def _process_movie(
         preview_file_id, stored_movie_prefixes, remote_handles_thumbnails
     )
     preview_file_raw = files_service.get_preview_file_raw(preview_file_id)
-    preview_file = update_preview_file_raw(
+    preview_file = update_loaded_preview_file(
         preview_file_raw,
         {
             "status": "ready",
@@ -694,7 +694,7 @@ def _record_original_metadata(preview_file_id, uploaded_movie_path):
             uploaded_movie_path
         )
         preview_file_raw = files_service.get_preview_file_raw(preview_file_id)
-        update_preview_file_raw(
+        update_loaded_preview_file(
             preview_file_raw,
             {
                 "data": {

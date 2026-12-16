@@ -74,7 +74,7 @@ def reset_movie_files_metadata():
             file_size = os.path.getsize(preview_file_path)
             width, height = movie.get_movie_size(preview_file_path)
             duration = float(movie.get_movie_duration(preview_file_path))
-            preview_files_service.update_preview_file_raw(
+            preview_files_service.update_loaded_preview_file(
                 preview_file,
                 {
                     "width": width,
@@ -109,7 +109,7 @@ def reset_picture_files_metadata():
             )
             width, height = thumbnail_utils.get_dimensions(preview_file_path)
             file_size = os.path.getsize(preview_file_path)
-            preview_files_service.update_preview_file_raw(
+            preview_files_service.update_loaded_preview_file(
                 preview_file,
                 {
                     "width": width,
@@ -573,7 +573,7 @@ def _reset_preview_file_metadata(
             if preview_file.extension == "mp4"
             else None
         )
-        preview_files_service.update_preview_file_raw(
+        preview_files_service.update_loaded_preview_file(
             preview_file,
             {
                 "width": width,
