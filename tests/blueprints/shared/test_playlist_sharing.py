@@ -1543,6 +1543,9 @@ class SharedFileServingTestCase(PlaylistSharingTestCase):
         for suffix in (
             f"/preview-files/{preview_file.id}/download",
             f"/pictures/originals/preview-files/{preview_file.id}.zip",
+            # The page shows these types, but the stored file is the zip.
+            f"/pictures/originals/preview-files/{preview_file.id}.gif",
+            f"/pictures/originals/preview-files/{preview_file.id}.pdf",
         ):
             with self.subTest(suffix=suffix):
                 response = self.app.get(

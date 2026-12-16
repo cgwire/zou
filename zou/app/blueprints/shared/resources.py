@@ -494,7 +494,11 @@ class SharedPlaylistPreviewFileExtensionResource(MethodView):
             raise WrongParameterException(
                 f"Extension not allowed: {extension}"
             )
-        check_file_allowed(extension)
+        if extension != "png":
+            # The stored file is the same for each extension of the URL:
+            # check the one of the preview file.
+            preview_file = files_service.get_preview_file(preview_file_id)
+            check_file_allowed(preview_file["extension"])
         try:
             if extension == "png":
                 return send_preview_picture_file("original", preview_file_id)
