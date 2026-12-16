@@ -396,21 +396,28 @@ def set_preview_files_for_entities(playlist_dict, with_annotations=True):
     return (playlist_dict, preview_file_map)
 
 
-def get_entity_previews_by_task_type(entity_id, with_annotations=True):
+def get_entity_previews_by_task_type(
+    entity_id, with_annotations=True, with_rejected=True
+):
     """
     Return all the preview files of the given entity, as a dict. The keys
     are task type IDs. The values are preview lists grouped by revision.
 
     If with_annotations is False, the previews come without their
     annotations, the heaviest part of them. The web client loads the
-    annotations of the preview it shows.
+    annotations of the preview it shows. If with_rejected is False, the
+    previews that the studio rejected are not in the lists.
     """
     return get_entities_previews_by_task_type(
-        [entity_id], with_annotations=with_annotations
+        [entity_id],
+        with_annotations=with_annotations,
+        with_rejected=with_rejected,
     ).get(str(entity_id), {})
 
 
-def get_entities_previews_by_task_type(entity_ids, with_annotations=True):
+def get_entities_previews_by_task_type(
+    entity_ids, with_annotations=True, with_rejected=True
+):
     """
     Return the preview files of the given entities in one query, as a dict
     with entity IDs as keys. Each value has the shape that
@@ -452,6 +459,8 @@ def get_entities_previews_by_task_type(entity_ids, with_annotations=True):
         .order_by(PreviewFile.revision.desc())
         .order_by(PreviewFile.created_at)
     )
+    if not with_rejected:
+        query = query.filter(PreviewFile.validation_status != "rejected")
 
     task_previews = {}
     for (

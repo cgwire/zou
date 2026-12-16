@@ -13,7 +13,6 @@ from zou.app.services import (
     deletion_service,
     files_service,
     permissions_service,
-    persons_service,
     tasks_service,
     user_service,
 )
@@ -63,12 +62,8 @@ class PreviewFilesResource(BaseModelsResource):
 
     def add_project_permission_filter(self, query):
         if not permissions.has_admin_permissions():
-            if permissions.has_vendor_permissions():
-                access_filter = persons_service.build_assignee_filter()
-            else:
-                access_filter = user_service.build_related_projects_filter()
             query = files_service.filter_preview_files_by_open_projects(
-                query, access_filter
+                query, user_service.build_related_preview_files_filter()
             )
         return query
 
@@ -85,12 +80,15 @@ class PreviewFileResource(BaseModelResource):
     def check_read_permissions(self, preview_file):
         """
         Make sure that the preview file is in a project of the user. A vendor
-        must also work on its task.
+        must also work on its task. A client does not read the previews that
+        the studio rejected.
         """
         task = tasks_service.get_task(preview_file["task_id"])
         permissions_service.check_project_access(task["project_id"])
         if permissions.has_vendor_permissions():
             permissions_service.check_working_on_task(preview_file["task_id"])
+        if not permissions_service.keep_previews_a_client_sees([preview_file]):
+            raise permissions.PermissionDenied
         return True
 
     @jwt_required()

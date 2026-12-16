@@ -388,6 +388,21 @@ def keep_entities_a_vendor_reaches(entities):
     return [entity for entity in entities if entity["id"] in assigned]
 
 
+def keep_previews_a_client_sees(preview_files):
+    """
+    Remove from a listing the preview files that the studio rejected, if the
+    current user is a client. For all other users, keep them all. Resolve the
+    project first.
+    """
+    if not permissions.has_client_permissions():
+        return preview_files
+    return [
+        preview_file
+        for preview_file in preview_files
+        if preview_file["validation_status"] != "rejected"
+    ]
+
+
 def check_task_status_access(task_status_id, project_id):
     """
     Return True if the current user can use this task status.

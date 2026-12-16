@@ -138,12 +138,9 @@ class TaskPreviewsResource(MethodView):
         Get task previews
         """
         permissions_service.check_task_access(task_id)
-        previews = files_service.get_preview_files_for_task(task_id)
-        if permissions.has_client_permissions():
-            previews = [
-                p for p in previews if p["validation_status"] != "rejected"
-            ]
-        return previews
+        return permissions_service.keep_previews_a_client_sees(
+            files_service.get_preview_files_for_task(task_id)
+        )
 
 
 class TaskCommentsResource(MethodView):

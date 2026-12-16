@@ -377,3 +377,57 @@ class ClientNewsTestCase(ApiDBTestCase):
         self.log_in_cg_artist()
         for path in self.paths:
             self.get(path, 403)
+
+
+class ClientRejectedPreviewsTestCase(ApiDBTestCase):
+    """
+    The listing of a task hides the rejected previews from the clients. The
+    other listings of the same previews follow the same rule, with the role
+    held on the production.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.generate_base_context()
+        self.generate_fixture_asset()
+        self.generate_fixture_person()
+        self.generate_fixture_assigner()
+        self.task_id = str(self.generate_fixture_task().id)
+        self.good = str(self.generate_fixture_preview_file().id)
+        rejected = self.generate_fixture_preview_file(name="v2", revision=2)
+        rejected.update({"validation_status": "rejected"})
+        self.rejected = str(rejected.id)
+        self.paths = [
+            "data/preview-files",
+            f"data/tasks/{self.task_id}/previews",
+            f"data/entities/{self.asset.id}/preview-files",
+            f"data/playlists/entities/{self.asset.id}/preview-files",
+        ]
+
+    def check_listings(self, is_rejected_visible):
+        for path in self.paths:
+            with self.subTest(path=path):
+                body = str(self.get(path))
+                self.assertIn(self.good, body)
+                self.assertEqual(self.rejected in body, is_rejected_visible)
+
+    def test_a_client_reads_no_rejected_preview(self):
+        self.generate_fixture_user_client()
+        projects_service.add_team_member(
+            self.project.id, self.user_client["id"]
+        )
+        self.log_in_client()
+        self.check_listings(False)
+        self.get(f"data/preview-files/{self.good}")
+        self.get(f"data/preview-files/{self.rejected}", 403)
+
+    def test_a_client_of_the_project_reads_no_rejected_preview(self):
+        self.generate_fixture_user_manager()
+        projects_service.add_team_member(
+            self.project.id, self.user_manager["id"], role="client"
+        )
+        self.log_in_manager()
+        self.check_listings(False)
+
+    def test_the_team_reads_them(self):
+        self.check_listings(True)

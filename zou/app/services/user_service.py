@@ -15,6 +15,7 @@ from zou.app.models.entity_type import EntityType
 from zou.app.models.notification import Notification
 from zou.app.models.person import Person
 from zou.app.models.playlist import Playlist
+from zou.app.models.preview_file import PreviewFile
 from zou.app.models.project import Project, ProjectPersonLink
 from zou.app.models.project_status import ProjectStatus
 from zou.app.models.subscription import Subscription
@@ -979,6 +980,26 @@ def get_project_ids_with_roles(*roles):
         for project_id, role in get_team_project_roles().items()
         if role in roles
     ]
+
+
+def build_related_preview_files_filter():
+    """
+    Return the filter that keeps the preview files that the current user can
+    read, for a query joined to their task and project. Use the role of the
+    user on each project: a vendor reads the previews of their tasks, and a
+    client reads no rejected preview.
+    """
+    return and_(
+        build_related_projects_filter(),
+        or_(
+            Task.project_id.not_in(get_project_ids_with_roles("vendor")),
+            persons_service.build_assignee_filter(),
+        ),
+        or_(
+            Task.project_id.not_in(get_project_ids_with_roles("client")),
+            PreviewFile.validation_status != "rejected",
+        ),
+    )
 
 
 def build_supervision_scope_filter(roles, department_ids):
