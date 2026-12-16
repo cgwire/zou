@@ -1116,17 +1116,20 @@ def is_jti_revoked(jti):
 def create_access_token_for_raw_person(person):
     """
     Create an access token for the given raw bot. Save its id on the bot.
-    This revokes the previous token.
+    This revokes the previous token. If the bot has no expiration date, set
+    it one year from today: a stolen token must not stay valid for ever.
     """
-    expires_delta = False
-    if person.expiration_date is not None:
-        expires_delta = (
-            datetime.datetime.combine(
-                person.expiration_date,
-                datetime.datetime.max.time(),
-            )
-            - date_helpers.get_utc_now_datetime()
+    if person.expiration_date is None:
+        person.expiration_date = datetime.date.today() + datetime.timedelta(
+            days=365
         )
+    expires_delta = (
+        datetime.datetime.combine(
+            person.expiration_date,
+            datetime.datetime.max.time(),
+        )
+        - date_helpers.get_utc_now_datetime()
+    )
     access_token = create_access_token(
         identity=person.id,
         additional_claims={

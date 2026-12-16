@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 import pyotp
 import pytest
+from flask_jwt_extended import decode_token
 
 from tests.base import ApiDBTestCase
 from tests.fake_dns import NO_MX_DOMAIN
@@ -270,6 +271,16 @@ class PersonTestCase(PersonFixtureTestCase):
             f"data/persons/{bot['id']}", {"expiration_date": None}
         )
         self.assertIn("access_token", renewed)
+        in_one_year = datetime.date.today() + datetime.timedelta(days=365)
+        for answer in (bot, renewed):
+            self.assertEqual(
+                answer["expiration_date"], in_one_year.isoformat()
+            )
+        claims = decode_token(renewed["access_token"])
+        end_of_day = datetime.datetime.combine(
+            in_one_year, datetime.time.max, tzinfo=datetime.timezone.utc
+        )
+        self.assertAlmostEqual(claims["exp"], end_of_day.timestamp(), delta=60)
 
         self.log_in_cg_artist()
         updated = self.put(

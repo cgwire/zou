@@ -325,11 +325,15 @@ class PersonsResource(BaseModelsResource):
         return data
 
     def post_creation(self, instance):
-        instance_dict = instance.serialize_safe(relations=True)
+        access_token = None
         if instance.is_bot:
-            instance_dict["access_token"] = (
-                persons_service.create_access_token_for_raw_person(instance)
+            # Before the serialization: this can set the expiration date.
+            access_token = persons_service.create_access_token_for_raw_person(
+                instance
             )
+        instance_dict = instance.serialize_safe(relations=True)
+        if access_token is not None:
+            instance_dict["access_token"] = access_token
         if instance.active:
             index_service.index_person(instance)
         persons_service.clear_person_cache()
@@ -561,6 +565,9 @@ class PersonResource(BaseModelResource, ArgsMixin):
                 persons_service.create_access_token_for_raw_person(
                     self.instance
                 )
+            )
+            instance_dict["expiration_date"] = (
+                self.instance.expiration_date.isoformat()
             )
         return instance_dict
 
