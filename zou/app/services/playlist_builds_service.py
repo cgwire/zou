@@ -383,6 +383,23 @@ def end_build_job(playlist, job, success, message=None):
     return build_job.serialize()
 
 
+def end_build_on_job_failure(job, connection, exc_type, exc_value, traceback):
+    """
+    RQ failure callback for build_playlist_job: end the build job. Without it,
+    a worker that is killed leaves the build on "running" forever.
+    """
+    from zou.app import app
+
+    playlist, build_job_dict = job.args[:2]
+    with app.app_context():
+        build_job = BuildJob.get(build_job_dict["id"])
+        # A build that failed by itself is already ended.
+        if build_job is not None and build_job.status == "running":
+            end_build_job(
+                playlist, build_job_dict, False, "The build was interrupted."
+            )
+
+
 def build_playlist_job(playlist, job, shots, params, email, full, remote):
     """
     Build the playlist file (concatenate all movie previews). If the build

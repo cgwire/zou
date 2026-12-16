@@ -410,6 +410,26 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
         send_email.assert_called_once()
         self.assertIn(job["id"], send_email.call_args.args[1])
 
+    def test_a_killed_worker_ends_the_build(self):
+        self.generate_fixture_playlists()
+        playlist = self.playlist.serialize()
+        for ended, expected in [
+            (False, "The build was interrupted."),
+            (True, "codec"),
+        ]:
+            with self.subTest(ended=ended):
+                job = playlist_builds_service.start_build_job(playlist)
+                if ended:
+                    playlist_builds_service.end_build_job(
+                        playlist, job, False, "codec"
+                    )
+                playlist_builds_service.end_build_on_job_failure(
+                    MagicMock(args=(playlist, job, [])), None, None, None, None
+                )
+                build_job = BuildJob.get(job["id"])
+                self.assertEqual(build_job.status, "failed")
+                self.assertEqual(build_job.message, expected)
+
     def test_the_build_mail_escapes_the_playlist_name(self):
         self.generate_fixture_preview_files()
         self.generate_fixture_playlists()
