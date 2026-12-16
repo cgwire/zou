@@ -248,9 +248,8 @@ class RouteThumbnailTestCase(ApiDBTestCase):
 
     def test_add_organisation_thumbnail(self):
         """
-        The organisation is a singleton: the resource resolves it with
-        get_organisation() and ignores the id in the url when reading, so the
-        round trip only holds for the one row the instance actually has.
+        The organisation is a singleton: any other id is refused, because
+        the file served is the one stored under the id in the url.
         """
         organisation_id = organisation_service.get_organisation()["id"]
         path = f"/pictures/thumbnails/organisations/{organisation_id}"
@@ -262,4 +261,9 @@ class RouteThumbnailTestCase(ApiDBTestCase):
 
         self.assertEqual(
             Image.open(result_file_path).size, thumbnail.BIG_SQUARE_SIZE
+        )
+        other_path = f"/pictures/thumbnails/organisations/{self.person_id}"
+        self.get(f"{other_path}.png", 404)
+        self.upload_file(
+            other_path, self.get_fixture_file_path("thumbnails/th01.png"), 404
         )

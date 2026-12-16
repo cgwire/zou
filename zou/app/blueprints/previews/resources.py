@@ -1606,7 +1606,11 @@ class OrganisationThumbnailResource(BaseThumbnailResource):
         )
 
     def is_exist(self, organisation_id):
+        # The route serves the thumbnail stored under the given id: another id
+        # would give the thumbnail of a preview file.
         self.model = organisation_service.get_organisation()
+        if self.model["id"] != organisation_id:
+            raise NotFound
 
 
 class ProjectThumbnailResource(BaseThumbnailResource):
