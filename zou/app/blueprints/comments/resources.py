@@ -42,10 +42,9 @@ class DownloadAttachmentResource(MethodView):
             attachment_file_id
         )
         if attachment_file["comment_id"] is not None:
-            comment = comments_service.get_comment(
-                attachment_file["comment_id"]
+            permissions_service.check_comment_attachment_access(
+                attachment_file
             )
-            permissions_service.check_task_access(comment["object_id"])
         elif attachment_file["chat_message_id"] is not None:
             message = chats_service.get_chat_message(
                 attachment_file["chat_message_id"]
@@ -92,8 +91,8 @@ class AckCommentResource(MethodView):
         """
         Acknowledge comment
         """
-        comments_service.get_task_comment(task_id, comment_id)
-        permissions_service.check_task_access(task_id)
+        comment = comments_service.get_task_comment(task_id, comment_id)
+        permissions_service.check_comment_access(comment_id, comment=comment)
         return comments_service.acknowledge_comment(comment_id)
 
 
@@ -363,6 +362,9 @@ class ReplyCommentResource(MethodView, ArgsMixin):
                 # A reply has no status and no preview, so a mention must
                 # give only the right to answer here.
                 permissions_service.check_task_mention_access(task_id)
+            permissions_service.check_comment_access(
+                comment_id, comment=comment
+            )
             if permissions.has_client_permissions():
                 author = persons_service.get_person(comment["person_id"])
                 task = tasks_service.get_task(task_id)

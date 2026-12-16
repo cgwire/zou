@@ -666,6 +666,28 @@ def check_comment_access(comment_id, comment=None):
         return True
 
 
+def check_comment_attachment_access(attachment_file):
+    """
+    Return True if the current user can access the given attachment of a
+    comment: they can read the comment, and the reply if the attachment
+    belongs to a reply. If not, raise PermissionDenied.
+    """
+    comment = base_service.get_instance(
+        Comment, attachment_file["comment_id"], CommentNotFoundException
+    ).serialize()
+    check_comment_access(comment["id"], comment=comment)
+    if permissions.has_admin_permissions():
+        return True
+    person_id = persons_service.get_current_user()["id"]
+    project_id = tasks_service.get_task(comment["object_id"])["project_id"]
+    for reply in comment["replies"] or []:
+        if reply["id"] == attachment_file["reply_id"] and not can_read_reply(
+            person_id, comment, reply["person_id"], project_id
+        ):
+            raise permissions.PermissionDenied
+    return True
+
+
 def has_manager_project_access(project_id):
     """
     Return True if the current user is an admin, or a manager on the

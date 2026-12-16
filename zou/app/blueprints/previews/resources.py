@@ -1337,10 +1337,9 @@ class AttachmentThumbnailResource(MethodView):
             attachment_id
         )
         if self.attachment_file["comment_id"] is not None:
-            comment = comments_service.get_comment(
-                self.attachment_file["comment_id"]
+            permissions_service.check_comment_attachment_access(
+                self.attachment_file
             )
-            permissions_service.check_task_access(comment["object_id"])
         elif self.attachment_file["chat_message_id"] is not None:
             message = chats_service.get_chat_message(
                 self.attachment_file["chat_message_id"]

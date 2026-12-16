@@ -615,6 +615,11 @@ class ClientThreadReplyTestCase(CommentTestCase):
         self.log_in_cg_artist()
         self.reply(comment, 403)
 
+    def test_client_cannot_reply_to_an_internal_comment(self):
+        comment = self.new_comment(self.user["id"])
+        self.log_in_client()
+        self.reply(comment, 403)
+
     def test_manager_replies_in_a_client_thread(self):
         self.log_in_manager()
         self.reply(self.new_comment(self.user["id"], for_client=True), 200)
@@ -763,10 +768,46 @@ class CommentAttachmentTestCase(CommentTestCase):
         )
         self.log_in_client()
         path = f"/data/attachment-files/{attachment['id']}"
-        self.get(path, 403)
+        paths = [
+            path,
+            f"{path}/file/th01.png",
+            f"/pictures/thumbnails/attachment-files/{attachment['id']}.png",
+        ]
+        ack_path = (
+            f"/data/tasks/{self.task.id}/comments/{self.comment['id']}/ack"
+        )
+        for path in paths:
+            self.get(path, 403)
+        self.post(ack_path, {}, 403)
         Comment.get(self.comment["id"]).update({"for_client": True})
         comments_service.clear_comment_cache(self.comment["id"])
+        # This attachment has no thumbnail: past the access check, a 404.
+        for path, code in zip(paths, [200, 200, 404]):
+            response = self.app.get(path, headers=self.base_headers)
+            self.assertEqual(response.status_code, code, path)
+        self.post(ack_path, {}, 200)
+
+    def test_the_file_of_a_client_reply_stays_out_of_the_artist_reach(self):
+        projects_service.add_team_member(
+            self.project.id, self.user_client["id"]
+        )
+        Comment.get(self.comment["id"]).update({"for_client": True})
+        comments_service.clear_comment_cache(self.comment["id"])
+        self.log_in_client()
+        self.upload_file(
+            f"/data/tasks/{self.task.id}/comments/{self.comment['id']}/reply",
+            self.get_fixture_file_path("thumbnails/th01.png"),
+            code=200,
+            extra_fields={"text": "From the client"},
+        )
+        attachment = AttachmentFile.query.one()
+        path = f"/data/attachment-files/{attachment.id}"
         self.get(path, 200)
+        artist = self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(self.project.id, artist["id"])
+        self.log_in_cg_artist()
+        self.get(path, 403)
+        self.get(f"{path}/file/th01.png", 403)
 
     def test_get_project_attachment_files(self):
         path = f"/data/projects/{self.project.id}/attachment-files"
