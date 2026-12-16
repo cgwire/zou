@@ -1001,7 +1001,14 @@ class ProjectQuotasResource(MethodView, ArgsMixin):
         permissions_service.check_project_access(project_id)
         permissions_service.block_access_to_client()
         permissions_service.block_access_to_vendor()
-        return get_quotas(self, project_id, task_type_id=task_type_id)
+        quotas = get_quotas(self, project_id, task_type_id=task_type_id)
+        if permissions.has_at_least_supervisor_permissions():
+            return quotas
+        # An artist reads their own productivity, not that of the others.
+        person_id = persons_service.get_current_user()["id"]
+        if person_id not in quotas:
+            return {}
+        return {person_id: quotas[person_id], "total": quotas[person_id]}
 
 
 class ProjectPersonQuotasResource(MethodView, ArgsMixin):
