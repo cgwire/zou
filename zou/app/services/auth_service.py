@@ -63,6 +63,10 @@ from zou.app.utils.email_i18n import get_email_translation
 
 MAX_LOGIN_FAILED_ATTEMPS = 5
 LOGIN_LOCKOUT_DELAY = timedelta(minutes=1)
+MAX_LOGIN_LOCKOUT_DELAY = timedelta(minutes=15)
+# The failed login counter of a person holds the number of lockouts since the
+# last login (in thousands) and the failures since the last lockout.
+LOGIN_LOCKOUT_STEP = 1000
 APP_LOGIN_CODE_TTL = 60
 EMAIL_OTP_COOLDOWN = 60
 
@@ -1171,17 +1175,28 @@ def hash_recovery_codes(recovery_codes):
     ]
 
 
+def get_login_lockout_delay(nb_lockouts):
+    """
+    Return the length of a lockout that comes after the given number of
+    lockouts: 1 minute, then 2, 4, 8 and 15 minutes.
+    """
+    return min(
+        LOGIN_LOCKOUT_DELAY * 2 ** min(nb_lockouts, 4),
+        MAX_LOGIN_LOCKOUT_DELAY,
+    )
+
+
 def check_login_failed_attempts(person):
     """
     Return the count to continue from. If the account is in a lockout
-    window, raise.
+    window, raise. Each lockout is longer than the one before, until a login
+    succeeds.
 
-    When a window ends, the burst ends and the counter goes back to zero.
-    If the counter stayed at its maximum, one wrong password locked the
-    account again for one more minute. Thus a person who knew an address
-    could keep the account locked with one request each minute. This
-    also locked out the owner with the correct password. Now, a new lock
-    needs a new burst.
+    When a window ends, the burst ends. If the failures of the burst stayed
+    at their maximum, one wrong password locked the account again. Thus a
+    person who knew an address could keep the account locked with one
+    request for each window. This also locked out the owner with the correct
+    password. Now, a new lock needs a new burst.
 
     Read the counter from the row, not from the person dict. That dict
     comes from a search memoized for two minutes. To keep it current, each
@@ -1196,17 +1211,19 @@ def check_login_failed_attempts(person):
         .one()
     )
     login_failed_attemps = row.login_failed_attemps or 0
-    if login_failed_attemps < MAX_LOGIN_FAILED_ATTEMPS:
+    nb_lockouts, nb_failures = divmod(login_failed_attemps, LOGIN_LOCKOUT_STEP)
+    if nb_failures < MAX_LOGIN_FAILED_ATTEMPS:
         return login_failed_attemps
 
     last_login_failed = row.last_login_failed
     if last_login_failed is not None:
-        locked_until = last_login_failed + LOGIN_LOCKOUT_DELAY
+        locked_until = last_login_failed + get_login_lockout_delay(nb_lockouts)
         if locked_until > date_helpers.get_utc_now_datetime():
             raise TooManyLoginFailedAttempts()
 
-    update_login_failed_attempts(person["id"], 0)
-    return 0
+    login_failed_attemps = (nb_lockouts + 1) * LOGIN_LOCKOUT_STEP
+    update_login_failed_attempts(person["id"], login_failed_attemps)
+    return login_failed_attemps
 
 
 def logout(jti, refresh_jti=None):

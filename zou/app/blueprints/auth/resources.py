@@ -335,7 +335,7 @@ class LoginResource(MethodView):
                     "login": False,
                     "too_many_failed_login_attemps": True,
                     "message": "Too many failed login attempts, "
-                    "retry in a minute.",
+                    "retry in a few minutes.",
                 },
                 400,
             )

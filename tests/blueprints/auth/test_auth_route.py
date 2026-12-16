@@ -278,7 +278,7 @@ class AuthTestCase(ApiDBTestCase):
         self.assertTrue(result["too_many_failed_login_attemps"])
         self.assertEqual(
             result["message"],
-            "Too many failed login attempts, retry in a minute.",
+            "Too many failed login attempts, retry in a few minutes.",
         )
 
         self._expire_the_lockout_window()
