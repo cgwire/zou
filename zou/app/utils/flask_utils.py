@@ -134,3 +134,31 @@ def get_forwarded_ip():
         if getattr(address, "scope_id", None):
             return None
     return person_IP
+
+
+def get_client_network():
+    """
+    Return the address of the client, to count its requests, or None if the
+    server does not know it. An IPv6 client owns a full /64 network, so
+    return this network.
+
+    The client can write the start of the X-Forwarded-For header and each
+    proxy adds an address to its end. So read the header from its end, and
+    take the first public address: the ones after it are internal proxies.
+    With no public address, the studio is on a private network.
+    """
+    addresses = []
+    header = request.headers.get("X-Forwarded-For") or request.remote_addr
+    for value in reversed((header or "").split(",")):
+        try:
+            address = ipaddress.ip_address(value.strip())
+        except ValueError:
+            break
+        addresses.append(getattr(address, "ipv4_mapped", None) or address)
+    public_addresses = [address for address in addresses if address.is_global]
+    address = next(iter(public_addresses or addresses), None)
+    if address is None or address.is_loopback:
+        return None
+    if address.version == 6:
+        return str(ipaddress.ip_network((int(address), 64), strict=False))
+    return str(address)

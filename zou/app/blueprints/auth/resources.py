@@ -1,7 +1,7 @@
 import secrets
 
 from babel.dates import format_datetime
-from flask import current_app, jsonify, make_response, redirect, request
+from flask import abort, current_app, jsonify, make_response, redirect, request
 from flask.views import MethodView
 from flask_jwt_extended import (
     create_access_token,
@@ -110,6 +110,15 @@ def _build_2fa_registration_response(response_data, user_id):
         f"2FA setup completed, JWT refreshed for user {user_id}."
     )
     return response
+
+
+def _limit_public_requests():
+    """
+    Answer 429 if the address of the client sent too many requests to the
+    public routes that send an email or disclose a 2FA challenge.
+    """
+    if not auth_service.count_request_of_client("public"):
+        abort(429, "Too many requests, retry in a few minutes.")
 
 
 def _check_existing_two_factor(body):
@@ -265,6 +274,8 @@ class LoginResource(MethodView):
         email = body.email
         password = body.password
         try:
+            if auth_service.has_client_too_many_failed_logins():
+                raise TooManyLoginFailedAttempts
             user = auth_service.check_auth(
                 app,
                 email,
@@ -293,11 +304,13 @@ class LoginResource(MethodView):
 
             return _build_login_response(user, email)
         except WrongUserException:
+            auth_service.count_request_of_client("login")
             current_app.logger.info(
                 f"User {mask_email(email)} is not registered."
             )
             return {"login": False, "message": "Wrong email or password."}, 400
         except WrongPasswordException:
+            auth_service.count_request_of_client("login")
             current_app.logger.info(
                 f"User {mask_email(email)} gave a wrong password."
             )
@@ -332,6 +345,7 @@ class LoginResource(MethodView):
                 401,
             )
         except TooManyLoginFailedAttempts:
+            auth_service.count_request_of_client("login")
             current_app.logger.info(
                 f"User {mask_email(email)} can't log in due to too many failed login attempts."
             )
@@ -361,6 +375,7 @@ class LoginResource(MethodView):
                 400,
             )
         except WrongOTPException:
+            auth_service.count_request_of_client("login")
             current_app.logger.info(
                 f"User {mask_email(email)} can't log in due to wrong OTP."
             )
@@ -623,6 +638,7 @@ class ResetPasswordResource(MethodView):
         Request password reset
         """
         body = validation.validate_request_body(SendPasswordResetSchema)
+        _limit_public_requests()
 
         # Always give the same answer, whether or not the account exists or
         # is active. Then nobody can use this public endpoint to enumerate
@@ -844,6 +860,7 @@ class EmailOTPResource(OTPMethodResource, ArgsMixin):
             ],
             location="values",
         )
+        _limit_public_requests()
 
         # Answer with the same status and the same body, whether or not the
         # account exists, is active and has OTP by email enabled. Then
@@ -925,6 +942,7 @@ class FIDOResource(MethodView, ArgsMixin):
             ],
             location="values",
         )
+        _limit_public_requests()
 
         # An unknown address, a deactivated account and an account without
         # FIDO all get the same answer. Thus this public endpoint does not

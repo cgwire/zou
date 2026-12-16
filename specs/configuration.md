@@ -62,6 +62,7 @@ The JWT settings (7 days access, 15 days refresh, cookies and headers, `SameSite
 |----------|---------|-------------|
 | `AUTH_STRATEGY` | auth_local_classic | `auth_local_classic` (database passwords), `auth_local_no_password` or `auth_remote_ldap` |
 | `BCRYPT_LOG_ROUNDS` | 12 | Cost of the password hashes |
+| `AUTH_RATE_LIMIT` | 100 | Failed logins accepted from one IP address in 10 minutes, and the same number of requests for a reset link, a code by email or a FIDO challenge. The proxy must set `X-Forwarded-For`: without it, there is no limit. `0` disables the limit |
 | `MIN_PASSWORD_LENGTH` | 8 | Minimum length accepted for a new password |
 | `ENFORCE_2FA` | false | Require every account to set up a second factor; accounts without one get restricted tokens |
 | `2FA_EXEMPT_USERS` | (none) | Comma-separated emails exempt from `ENFORCE_2FA` |

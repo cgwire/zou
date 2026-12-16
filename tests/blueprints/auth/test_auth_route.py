@@ -13,6 +13,7 @@ from ldap3.core.exceptions import (
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from tests.base import ApiDBTestCase
+from zou.app import config
 from zou.app.exceptions import (
     IsUserLimitReachedException,
     LdapGroupNotFoundException,
@@ -300,6 +301,47 @@ class AuthTestCase(ApiDBTestCase):
         self._fail_login(5)
         result = self.post("auth/login", self.credentials, 400)
         self.assertTrue(result["too_many_failed_login_attemps"])
+
+    def test_one_address_cannot_try_all_the_accounts(self):
+        headers = {"X-Forwarded-For": "8.8.8.8"}
+        self.log_out()
+
+        def login(email, password="wrongpassword", headers=headers):
+            return self.app.post(
+                "auth/login",
+                json={"email": email, "password": password},
+                headers=headers,
+            )
+
+        auth_tokens_store.delete("rate-login-8.8.8.8")
+        with mock.patch.object(config, "AUTH_RATE_LIMIT", 3):
+            for index in range(3):
+                response = login(f"unknown-{index}@example.com")
+                self.assertNotIn("too_many", response.text)
+            response = login(**self.credentials)
+            self.assertTrue(response.json["too_many_failed_login_attemps"])
+            # The other addresses, and the address of the proxy, still log in.
+            for other in ({"X-Forwarded-For": "9.9.9.9"}, {}):
+                response = login(**self.credentials, headers=other)
+                self.assertEqual(response.status_code, 200)
+
+    def test_one_address_cannot_send_mails_without_end(self):
+        auth_tokens_store.delete("rate-public-8.8.8.8")
+        headers = {"X-Forwarded-For": "8.8.8.8"}
+        body = {"email": "unknown@example.com"}
+        with mock.patch.object(config, "AUTH_RATE_LIMIT", 2):
+            statuses = [
+                self.app.post(
+                    "auth/reset-password", json=body, headers=headers
+                ).status_code,
+                self.app.get(
+                    "auth/fido", query_string=body, headers=headers
+                ).status_code,
+                self.app.get(
+                    "auth/email-otp", query_string=body, headers=headers
+                ).status_code,
+            ]
+        self.assertEqual(statuses, [200, 400, 429])
 
     def test_unknown_address_costs_a_password_check(self):
         # Answering an unknown address without hashing returned in

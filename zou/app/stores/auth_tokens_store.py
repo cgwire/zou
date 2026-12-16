@@ -31,6 +31,17 @@ def add_once(key, token, ttl):
     return bool(revoked_tokens_store.set(key, token, ex=ttl, nx=True))
 
 
+def count_hit(key, ttl):
+    """
+    Add one to the counter stored at the given key, and return its new
+    value. The counter starts again ttl seconds after its first hit.
+    """
+    pipe = revoked_tokens_store.pipeline()
+    pipe.set(key, 0, ex=ttl, nx=True)
+    pipe.incr(key)
+    return pipe.execute()[1]
+
+
 def get(key):
     """
     Return the value stored at the given key, or None if there is no

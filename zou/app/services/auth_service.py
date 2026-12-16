@@ -60,7 +60,7 @@ from zou.app.services import (
 from zou.app.stores import auth_tokens_store
 from zou.app.utils import auth, date_helpers, emails, events
 from zou.app.utils.email_i18n import get_email_translation
-from zou.app.utils.flask_utils import get_forwarded_ip
+from zou.app.utils.flask_utils import get_client_network, get_forwarded_ip
 
 MAX_LOGIN_FAILED_ATTEMPS = 5
 LOGIN_LOCKOUT_DELAY = timedelta(minutes=1)
@@ -70,6 +70,8 @@ MAX_LOGIN_LOCKOUT_DELAY = timedelta(minutes=15)
 LOGIN_LOCKOUT_STEP = 1000
 APP_LOGIN_CODE_TTL = 60
 EMAIL_OTP_COOLDOWN = 60
+# In seconds. AUTH_RATE_LIMIT applies to each period.
+RATE_LIMIT_PERIOD = 600
 # In seconds. A TOTP is valid during its own period of 30 seconds, the previous
 # one and the next one.
 TOTP_VALIDITY = 90
@@ -1237,6 +1239,33 @@ def get_login_lockout_delay(nb_lockouts):
         LOGIN_LOCKOUT_DELAY * 2 ** min(nb_lockouts, 4),
         MAX_LOGIN_LOCKOUT_DELAY,
     )
+
+
+def count_request_of_client(name):
+    """
+    Count one more request of the given kind for the address of the client.
+    Return True if the address stays below AUTH_RATE_LIMIT.
+    """
+    network = get_client_network()
+    if not config.AUTH_RATE_LIMIT or network is None:
+        return True
+    nb_requests = auth_tokens_store.count_hit(
+        f"rate-{name}-{network}", RATE_LIMIT_PERIOD
+    )
+    return nb_requests <= config.AUTH_RATE_LIMIT
+
+
+def has_client_too_many_failed_logins():
+    """
+    Return True if the address of the client reached AUTH_RATE_LIMIT failed
+    logins. The limit of each account does not stop a client that tries the
+    same password on all the accounts.
+    """
+    network = get_client_network()
+    if not config.AUTH_RATE_LIMIT or network is None:
+        return False
+    nb_failures = int(auth_tokens_store.get(f"rate-login-{network}") or 0)
+    return nb_failures >= config.AUTH_RATE_LIMIT
 
 
 def check_login_failed_attempts(person):

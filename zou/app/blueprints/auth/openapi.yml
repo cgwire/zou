@@ -224,6 +224,8 @@ EmailOTPResource_get:
                 example: true
     400:
       description: email is missing
+    429:
+      description: Too many requests from this IP address
 
 EmailOTPResource_post:
   summary: Enable the email OTP
@@ -340,6 +342,8 @@ FIDOResource_get:
     400:
       description: email is missing, or no FIDO challenge is available for
         this user
+    429:
+      description: Too many requests from this IP address
 
 FIDOResource_post:
   summary: Register a FIDO device
@@ -653,6 +657,8 @@ ResetPasswordResource_post:
   responses:
     200:
       description: The request is received
+    429:
+      description: Too many requests from this IP address
 
 ResetPasswordResource_put:
   summary: Reset the password with a token

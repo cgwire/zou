@@ -47,6 +47,10 @@ if (
 
 AUTH_STRATEGY = os.getenv("AUTH_STRATEGY", "auth_local_classic")
 BCRYPT_LOG_ROUNDS = int(os.getenv("BCRYPT_LOG_ROUNDS", 12))
+# For each IP address and each period of 10 minutes: the failed logins, and
+# the requests for a reset link, a code by email or a FIDO challenge. All the
+# persons of a studio can have the same address. 0 disables the limit.
+AUTH_RATE_LIMIT = int(os.getenv("AUTH_RATE_LIMIT", 100))
 
 KEY_VALUE_STORE = {
     "host": os.getenv("KV_HOST", "localhost"),
