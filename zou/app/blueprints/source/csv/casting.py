@@ -69,7 +69,8 @@ class CastingCsvImportResource(BaseCsvProjectImportResource):
         return episode_name, slugify(sequence["name"])
 
     def get_shot_key(self, shot):
-        sequence_key = self.sequence_map[shot["parent_id"]]
+        # A shot can have no sequence.
+        sequence_key = self.sequence_map.get(shot["parent_id"], ("", ""))
         return *sequence_key, slugify(shot["name"])
 
     def import_row(self, row, project_id):

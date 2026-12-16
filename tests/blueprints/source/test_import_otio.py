@@ -274,6 +274,13 @@ class ImportOTIOEdlTestCase(ApiDBTestCase):
             with open(canary_path) as canary:
                 self.assertEqual(canary.read(), "keep me")
 
+    def test_a_shot_without_sequence_does_not_stop_the_import(self):
+        self.generate_fixture_asset_type()
+        self.generate_fixture_sequence()
+        self.generate_fixture_shot("ORPHAN")
+        self.shot.update({"parent_id": None})
+        self.import_edl("no_offset.edl")
+
     def test_import_edl_updates_existing_shots(self):
         self.import_edl("no_offset.edl")
         shots = shots_service.get_shots()

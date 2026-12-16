@@ -92,6 +92,15 @@ class ImportCsvCastingTestCase(ApiDBTestCase):
         self.assertEqual(link.label, "fixed")
         self.assertEqual(get_shot(self.e01seq01sh01_id)["nb_entities_out"], 2)
 
+    def test_a_shot_without_sequence_does_not_stop_the_import(self):
+        self.shot.update({"parent_id": None})
+        self.upload_csv(
+            f"/import/csv/projects/{self.project_id}/casting", "casting"
+        )
+        self.assertEqual(
+            len(EntityLink.get_all_by(entity_in_id=self.e01seq01sh01_id)), 2
+        )
+
     def test_names_that_join_to_the_same_text_stay_distinct(self):
         self.generate_fixture_episode("E03")
         self.generate_fixture_sequence("1")

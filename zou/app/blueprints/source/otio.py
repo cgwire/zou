@@ -174,7 +174,7 @@ class OTIOBaseResource(MethodView, ArgsMixin):
 
         template = Template(self.naming_convention)
         for shot in shots:
-            sequence_key = self.sequence_map[shot["parent_id"]]
+            sequence_key = self.sequence_map.get(shot["parent_id"], "")
             substitutions = {
                 "project_name": self.project["name"],
                 "sequence_name": sequence_key,
