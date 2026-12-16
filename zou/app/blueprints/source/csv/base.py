@@ -421,5 +421,5 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
                     {},
                     "",
                 )
-            except WrongParameterException:
-                pass
+            except WrongParameterException as e:
+                raise RowException(str(e))
