@@ -724,11 +724,11 @@ SAMLLoginResource_get:
 SAMLSSOResource_post:
   summary: Receive the SAML SSO response
   description: Receive the authentication response of the SAML identity
-    provider. The login must start from the SAML login route, unless
-    SAML_ALLOW_UNSOLICITED is set. If SAML_SUBJECT_ATTRIBUTE is set, this route logs in the person
-    linked to the issuer and the subject of the assertion. The email finds the
-    account at the first login only. If no person has this email, a new person
-    is created.
+    provider. If the login starts from the portal of the provider, start it
+    again from the SAML login route. If SAML_SUBJECT_ATTRIBUTE is set, this
+    route logs in the person linked to the issuer and the subject of the
+    assertion. The email finds the account at the first login only. If no
+    person has this email, a new person is created.
   tags:
     - Authentication
   security: []
@@ -747,7 +747,8 @@ SAMLSSOResource_post:
                 encoded
   responses:
     302:
-      description: The login is successful. Redirect to the home page.
+      description: The login is successful. Redirect to the home page,
+        or to the SAML login route if the login must start again.
     400:
       description: SAML is not enabled, a parameter is wrong, or the account
         is linked to a different identity

@@ -261,9 +261,6 @@ SAML_ENABLED = envtobool("SAML_ENABLED", False)
 SAML_IDP_NAME = os.getenv("SAML_IDP_NAME", "")
 SAML_METADATA_URL = os.getenv("SAML_METADATA_URL", "")
 SAML_SKIP_2FA = envtobool("SAML_SKIP_2FA", False)
-# Accept a login that starts from the portal of the provider. Zou did not ask
-# for it: an attacker can make a victim log in to the account of the attacker.
-SAML_ALLOW_UNSOLICITED = envtobool("SAML_ALLOW_UNSOLICITED", False)
 # The assertion attribute that holds the stable user id of the provider.
 # SAML has no equivalent of the OIDC sub claim. Thus Zou binds the accounts
 # to an identity only if this attribute is set. Without it, Zou matches the

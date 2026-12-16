@@ -100,7 +100,6 @@ Accounts listed in `PROTECTED_ACCOUNTS` always keep the legacy bind (the DN is r
 | `SAML_IDP_NAME` | (none) | Display name shown on the SAML login button |
 | `SAML_METADATA_URL` | (none) | Identity provider metadata URL |
 | `SAML_SKIP_2FA` | false | SAML sessions skip the 2FA setup gate (the identity provider handles MFA) |
-| `SAML_ALLOW_UNSOLICITED` | false | Accept the logins that start from the portal of the provider (the Kitsu tile of Okta or Azure). When false, the login must start from the Kitsu login page |
 | `SAML_SUBJECT_ATTRIBUTE` | (none) | Assertion attribute holding the provider's stable user id (an LDAP `uid`, an `objectGUID`). When set, accounts are bound to it, see [Account binding](#account-binding). When unset, accounts are matched by the NameID email on every login. |
 
 ## OIDC

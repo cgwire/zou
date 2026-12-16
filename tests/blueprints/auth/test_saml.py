@@ -105,24 +105,39 @@ class SamlRoutesTestCase(ApiDBTestCase):
             {"headers": [("Location", "https://idp.example.com/sso")]},
         )
 
-        def post_sso(request_id):
+        def post_sso(request_id, **data):
             client.parse_authn_request_response.return_value = (
                 _fake_authn_response(
                     "jane@example.com", JANE, request_id=request_id
                 )
             )
             return self.app.post(
-                "auth/saml/sso", data={"SAMLResponse": "fake"}
-            ).status_code
+                "auth/saml/sso", data={"SAMLResponse": "fake", **data}
+            )
 
-        self.assertEqual(post_sso(request_id), 400)
+        self.assertEqual(post_sso(request_id).status_code, 400)
+
+        # The tile of the portal: no session, but a login that starts here.
+        response = post_sso(None)
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            response.headers["Location"].endswith("/api/auth/saml/login")
+        )
+        self.assertNotIn("Set-Cookie", response.headers)
+
         self.app.get("auth/saml/login")
-        self.assertEqual(post_sso(None), 400)
-        self.assertEqual(post_sso(request_id), 302)
+        relay_state = client.prepare_for_authenticate.call_args.kwargs[
+            "relay_state"
+        ]
+        response = post_sso(request_id, RelayState=relay_state)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("access_token_cookie", response.headers["Set-Cookie"])
         # A new assertion for the same request.
-        self.assertEqual(post_sso(request_id), 400)
-        with mock.patch.object(config, "SAML_ALLOW_UNSOLICITED", True):
-            self.assertEqual(post_sso(None), 302)
+        self.assertEqual(post_sso(request_id).status_code, 400)
+        # A provider that never gives the request ID: no endless redirect.
+        self.assertEqual(
+            post_sso(None, RelayState=relay_state).status_code, 400
+        )
 
     def test_login_builds_the_client_missing_at_startup(self):
         del self.flask_app.extensions["saml_client"]
