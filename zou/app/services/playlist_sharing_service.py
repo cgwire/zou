@@ -34,6 +34,8 @@ from zou.app.services import (
 )
 from zou.app.utils import auth, events, fields
 
+MAX_GUESTS_PER_SHARE_LINK = 20
+
 # Entity types for which "parent" is a parent record (shot/seq/episode/…).
 # For other types, the entity type name is the logical parent (for
 # example, assets).
@@ -874,21 +876,30 @@ def create_guest(token, first_name, last_name=""):
     the viewer must not get their identity. The viewer keeps their guest id
     and uses it again through get_guest_for_share_link. The guest always
     has ``is_guest=True`` and ``role=client``.
+
+    The route needs no login. Thus a link has a maximum number of guests, and
+    a new guest does not clear the person cache of the whole instance.
     """
     share_link = validate_share_token(token)
     share_link_id = str(share_link["id"])
+    nb_guests = Person.query.filter(
+        Person.is_guest, Person.data["share_link_id"].astext == share_link_id
+    ).count()
+    if nb_guests >= MAX_GUESTS_PER_SHARE_LINK:
+        raise WrongParameterException(
+            f"This link already has {MAX_GUESTS_PER_SHARE_LINK} guests."
+        )
     first_name = (first_name or "Guest").strip()
     last_name = (last_name or "").strip()
 
     guest = Person.create(
         first_name=first_name,
         last_name=last_name,
-        email=f"guest-{uuid.uuid4().hex[:8]}@guest.kitsu",
+        email=f"guest-{uuid.uuid4().hex}@guest.kitsu",
         role="client",
         is_guest=True,
         data={"share_link_id": share_link_id},
     )
-    persons_service.clear_person_cache()
     events.emit("person:new", {"person_id": str(guest.id)})
     return guest.serialize()
 

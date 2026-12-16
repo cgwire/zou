@@ -2,6 +2,7 @@ import io
 import json
 import os
 import uuid
+from unittest import mock
 from zipfile import ZipFile
 
 import pytest
@@ -23,6 +24,7 @@ from zou.app.models.task import Task
 from zou.app.models.task_status import TaskStatus
 from zou.app.services import (
     comments_service,
+    playlist_sharing_service,
     preview_file_states_service as states_service,
     projects_service,
     tasks_service,
@@ -541,6 +543,28 @@ class GuestTestCase(PlaylistSharingTestCase):
         )
         self.assertEqual(guest["first_name"], "John")
         self.assertTrue(guest["is_guest"])
+
+    def test_a_link_has_a_maximum_number_of_guests(self):
+        link, other_link = [
+            self.post(self.share_path(), {}, 201) for _ in range(2)
+        ]
+        self.log_out()
+        path = self.shared_path(link["token"], "/guest")
+        with mock.patch.object(
+            playlist_sharing_service, "MAX_GUESTS_PER_SHARE_LINK", 2
+        ):
+            for name in ("Ann", "Bob"):
+                guest = self.post(path, {"first_name": name}, 201)
+            self.post(path, {"first_name": "Cid"}, 400)
+            # A known viewer still comes back, and the other links still work.
+            self.post(
+                path, {"first_name": "Bob", "guest_id": guest["id"]}, 200
+            )
+            self.post(
+                self.shared_path(other_link["token"], "/guest"),
+                {"first_name": "Cid"},
+                201,
+            )
 
     def test_create_guest_emits_person_new(self):
         """
