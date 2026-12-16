@@ -125,6 +125,8 @@ class EntitiesResource(BaseModelsResource, EntityEventMixin):
             types = [entity_status for entity_status, _ in ENTITY_STATUSES]
             if data["status"] not in types:
                 raise WrongParameterException("Invalid status")
+        if not isinstance(data.get("data") or {}, dict):
+            raise WrongParameterException("data must be a JSON object.")
         return True
 
     def all_entries(self, query=None, relations=False):
@@ -250,9 +252,14 @@ class EntityResource(BaseModelResource, EntityEventMixin):
             self.check_update_permissions(entity_dict, data)
             self.pre_update(entity_dict, data)
 
-            extra_data = copy.copy(entity.data) or {}
             if "data" not in data or data["data"] is None:
                 data["data"] = {}
+            if not isinstance(data["data"], dict):
+                raise WrongParameterException("data must be a JSON object.")
+            # The lock keeps the keys that another request writes between
+            # the read and the commit.
+            entities_service.lock_entity_data(entity)
+            extra_data = copy.copy(entity.data) or {}
             extra_data.update(data["data"])
             data["data"] = extra_data
 

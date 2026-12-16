@@ -114,7 +114,7 @@ class ProjectsResource(BaseModelsResource):
                 key: value for key, value in data.items() if value is not None
             }
 
-        if "project_status_id" not in data:
+        if data.get("project_status_id") is None:
             data["project_status_id"] = (
                 projects_service.get_or_create_open_status()["id"]
             )
@@ -225,6 +225,8 @@ class ProjectResource(BaseModelResource, ArgsMixin):
         return permissions_service.check_manager_project_access(project["id"])
 
     def pre_update(self, project_dict, data):
+        if "project_status_id" in data and data["project_status_id"] is None:
+            raise WrongParameterException("A project must have a status.")
         if "resolution" in data:
             projects_service.validate_resolution(data["resolution"])
         projects_service.validate_fps(data.get("fps"))

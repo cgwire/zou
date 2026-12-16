@@ -187,3 +187,9 @@ class MetadataTestCase(ApiDBTestCase):
         self.delete(f"data/metadata-descriptors/{descriptor['id']}")
         self.assertIsNone(MetadataDescriptor.get(descriptor["id"]))
         self.delete(f"data/metadata-descriptors/{fields.gen_uuid()}", 404)
+
+    def test_a_name_or_a_department_out_of_bounds_is_refused(self):
+        path = f"data/projects/{self.project.id}/metadata-descriptors"
+        data = {"name": "Name", "entity_type": "Asset"}
+        self.post(path, {**data, "name": "n" * 200}, 400)
+        self.post(path, {**data, "departments": [fields.gen_uuid()]}, 404)

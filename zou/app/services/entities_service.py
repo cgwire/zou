@@ -126,6 +126,14 @@ def clear_entity_cache(entity_id):
     cache.cache.delete_memoized(get_full_entity_name, entity_id)
 
 
+def lock_entity_data(entity):
+    """
+    Read again the data of the given active record and lock its row until the
+    next commit.
+    """
+    db.session.refresh(entity, ["data"], with_for_update=True)
+
+
 def _load_entities(entity_ids, *already_loaded):
     """
     Return the serialized entities for the given IDs, keyed by id. Use again

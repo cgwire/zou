@@ -292,6 +292,11 @@ class ProjectTestCase(ApiDBTestCase):
         )
         self.assertIsNone(project["hd_bitrate_compression"])
 
+    def test_a_project_keeps_a_status(self):
+        path = f"data/projects/{self.project.id}"
+        self.put(path, {"project_status_id": None}, 400)
+        self.assertIsNotNone(self.get(path)["project_status_id"])
+
     def test_delete_project(self):
         projects = self.get("data/projects")
         self.assertEqual(len(projects), 3)

@@ -199,3 +199,6 @@ class DayOffTimeSpentTestCase(ApiDBTestCase):
             {"date": "2024-01-01", "end_date": "2024-01-02"},
         )
         self.assertEqual(self.logged_days(), ["2024-01-03", "2024-01-05"])
+
+    def test_create_day_off_needs_its_dates(self):
+        self.post("data/day-offs", {"person_id": self.person_id}, 400)

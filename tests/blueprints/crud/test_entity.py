@@ -125,6 +125,11 @@ class EntityTestCase(ApiDBTestCase):
             self.put(f"data/entities/{self.asset_1_id}", {"ready_for": None})
             refresh_casting_stats.assert_called_once()
 
+    def test_the_data_of_an_entity_is_an_object(self):
+        for data in [["value"], "value"]:
+            with self.subTest(data=data):
+                self.put(f"data/entities/{self.asset.id}", {"data": data}, 400)
+
     def test_update_entity_refusal_is_a_403(self):
         """
         A refusal used to fall into a catch-all and come back as a 400

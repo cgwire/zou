@@ -1,7 +1,9 @@
 from flask import request
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
+from sqlalchemy.exc import IntegrityError
 
+from zou.app.blueprints.crud.base import build_db_error_message
 from zou.app.blueprints.shots.schemas import (
     AddShotToSceneSchema,
     NewEpisodeSchema,
@@ -86,6 +88,9 @@ class ShotResource(MethodView, ArgsMixin):
             # The schema lets the other columns of the entity through, so a
             # relation of a bad shape reaches the model.
             raise WrongParameterException(str(exception))
+        except IntegrityError as exception:
+            # For example, another shot of the sequence has this name.
+            raise WrongParameterException(build_db_error_message(exception))
 
     @jwt_required()
     @swag_from(SPECS["ShotResource_delete"])
