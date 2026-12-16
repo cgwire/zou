@@ -585,6 +585,29 @@ class ProjectTemplateServiceTestCase(ApiDBTestCase):
             },
         )
 
+    def test_every_shared_setting_is_copied(self):
+        """
+        A column that Project and ProjectTemplate share, and that is not in
+        the list, is lost without a message.
+        """
+        shared = {column.key for column in Project.__table__.columns} & {
+            column.key for column in ProjectTemplate.__table__.columns
+        }
+        handled_apart = {
+            "id",
+            "created_at",
+            "updated_at",
+            "name",
+            "description",
+            "file_tree",
+            "data",
+            "default_preview_background_file_id",
+        }
+        self.assertEqual(
+            shared - handled_apart,
+            set(project_templates_service.PRODUCTION_SETTING_FIELDS),
+        )
+
     def test_create_template_from_project(self):
         self._seed_project_with_full_config()
         template = project_templates_service.create_template_from_project(
