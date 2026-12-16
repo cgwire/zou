@@ -43,6 +43,10 @@ class EventsRoutesTestCase(ApiDBTestCase):
         chat = self.get(f"/data/entities/{self.asset.id}/chat")
         db_chat = chats_service.get_chat(self.asset.id)
         self.assertEqual(chat["id"], db_chat["id"])
+        self.assertEqual(
+            [message["text"] for message in chat["messages"]],
+            ["Hello, World!"],
+        )
 
     def test_get_chat_messages(self):
         self.generate_fixture_chat_message()

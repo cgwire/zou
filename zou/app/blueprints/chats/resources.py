@@ -25,7 +25,7 @@ class ChatResource(MethodView):
         """
         permissions_service.check_chat_access(entity_id)
         chat = chats_service.get_chat(entity_id)
-        chat["messages"] = chats_service.get_chat_messages(entity_id)
+        chat["messages"] = chats_service.get_chat_messages(chat["id"])
         return chat
 
 
