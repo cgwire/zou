@@ -310,7 +310,7 @@ def configure_auth():
             return True
         identity_type = payload.get("identity_type")
         if identity_type == "person":
-            return auth_tokens_store.is_revoked(jti)
+            return auth_tokens_store.is_session_revoked(payload)
         elif identity_type in ["bot", "person_api"]:
             return persons_service.is_jti_revoked(jti)
         else:

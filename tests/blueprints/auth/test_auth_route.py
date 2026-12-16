@@ -1,4 +1,5 @@
 import re
+import time
 from datetime import timedelta
 from unittest import mock
 
@@ -1775,6 +1776,37 @@ class ChangePasswordErrorsTestCase(ApiDBTestCase):
         headers = self.get_auth_headers(tokens)
         headers["Content-type"] = "application/json"
         return tokens, headers
+
+    def test_a_change_ends_the_other_sessions(self):
+        stolen, stolen_headers = self.login()
+        current, current_headers = self.login()
+        a_minute_later = time.time() + 60
+        with mock.patch.object(
+            auth_tokens_store.time, "time", return_value=a_minute_later
+        ):
+            response = self.app.post(
+                "auth/change-password",
+                data=json.dumps(
+                    {
+                        "old_password": "secretpassword",
+                        "password": "87654321",
+                        "password_2": "87654321",
+                    }
+                ),
+                headers=current_headers,
+            )
+        self.assertEqual(response.status_code, 200)
+        for tokens, code in [(current, 200), (stolen, 401)]:
+            for path, name in [
+                ("auth/authenticated", "access_token"),
+                ("auth/refresh-token", "refresh_token"),
+            ]:
+                with self.subTest(path=path, code=code):
+                    response = self.app.get(
+                        path,
+                        headers={"Authorization": f"Bearer {tokens[name]}"},
+                    )
+                    self.assertEqual(response.status_code, code)
 
     def test_a_refused_change_leaves_the_password_alone(self):
         """

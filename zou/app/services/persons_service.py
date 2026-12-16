@@ -660,15 +660,19 @@ def create_person(
         return person
 
 
-def update_password(email, password):
+def update_password(email, password, kept_jtis=()):
     """
     Update the password field of the user that has the given email. The
-    pending reset links of that person stop working.
+    pending reset links of that person stop working. Their sessions end,
+    except the ones whose token IDs are in kept_jtis.
     """
     person = get_person_by_email_raw(email)
     # Do this first. Thus, if Redis is not available, the password does
     # not change.
     revoke_reset_tokens(person.email)
+    auth_tokens_store.revoke_sessions(
+        person.id, config.JWT_REFRESH_TOKEN_EXPIRES, kept_jtis
+    )
     person.update({"password": password})
     clear_person_cache()
     logger.info("Password updated", extra={"email": email})

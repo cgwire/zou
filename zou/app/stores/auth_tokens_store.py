@@ -140,3 +140,33 @@ def is_revoked(jti):
     is unreachable, the Redis error goes to the caller.
     """
     return get(jti) == "true"
+
+
+def revoke_sessions(person_id, ttl, kept_jtis=()):
+    """
+    Refuse all the session tokens issued to this person until now, except
+    the ones of kept_jtis. ttl is the longest life of a token, as a
+    timedelta: after it, no old token is left to refuse.
+    """
+    value = {"issued_before": int(time.time()), "kept_jtis": list(kept_jtis)}
+    add(f"revoked-sessions-{person_id}", json.dumps(value), ttl=ttl)
+
+
+def is_session_revoked(payload):
+    """
+    Return True if the session token of the given JWT payload is in the
+    blocklist, or if it comes from before the last call to revoke_sessions
+    for its person.
+    """
+    is_token_revoked, revocation = revoked_tokens_store.mget(
+        payload["jti"], f"revoked-sessions-{payload['sub']}"
+    )
+    if is_token_revoked == "true":
+        return True
+    if revocation is None:
+        return False
+    revocation = json.loads(revocation)
+    return (
+        payload["iat"] < revocation["issued_before"]
+        and payload["jti"] not in revocation["kept_jtis"]
+    )

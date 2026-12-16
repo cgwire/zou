@@ -498,7 +498,12 @@ class ChangePasswordResource(MethodView):
             )
             auth.validate_password(body.password, body.password_2)
             password = auth.encrypt_password(body.password)
-            persons_service.update_password(user["email"], password)
+            token = get_jwt()
+            persons_service.update_password(
+                user["email"],
+                password,
+                kept_jtis=[token["jti"], token.get("refresh_jti")],
+            )
             current_app.logger.info(
                 f"User {user['email']} has changed his password"
             )
