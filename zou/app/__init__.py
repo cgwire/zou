@@ -259,7 +259,7 @@ def configure_auth():
         if not identity.active:
             if identity_type == "person":
                 logout(jti=jti, refresh_jti=refresh_jti)
-            current_app.logger.error(
+            current_app.logger.warning(
                 f"Identity {identity.id} is not active anymore"
             )
             raise InactiveUserException
