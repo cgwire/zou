@@ -12,7 +12,10 @@ from zou.app.exceptions import (
 from zou.app.models.budget import Budget
 from zou.app.models.budget_entry import BudgetEntry
 from zou.app.models.build_job import BuildJob
-from zou.app.models.comment import Comment
+from zou.app.models.chat import ChatParticipant
+from zou.app.models.chat_message import ChatMessage
+from zou.app.models.comment import Comment, mentions_table
+from zou.app.models.day_off import DayOff
 from zou.app.models.desktop_login_log import DesktopLoginLog
 from zou.app.models.entity import (
     Entity,
@@ -41,6 +44,7 @@ from zou.app.services import (
     assets_service,
     base_service,
     breakdown_service,
+    chats_service,
     concepts_service,
     deletion_service,
     edits_service,
@@ -396,6 +400,7 @@ def remove_person(person_id, force=True):
             task.save()
         for task in Task.get_all_by(assigner_id=person_id):
             task.update({"assigner_id": None})
+        _detach_person(person_id)
         for output_file in OutputFile.get_all_by(person_id=person_id):
             output_file.update({"person_id": None})
         for working_file in WorkingFile.get_all_by(person_id=person_id):
@@ -411,6 +416,32 @@ def remove_person(person_id, force=True):
         )
 
     return person.serialize_safe()
+
+
+def _detach_person(person_id):
+    """
+    Remove the rows that have no meaning without the person (news, chat
+    messages, days off, mentions, share links), and clear the references to
+    the person in the rows that stay.
+    """
+    for message in ChatMessage.get_all_by(person_id=person_id):
+        chats_service.delete_chat_message(str(message.id))
+    ChatParticipant.query.filter_by(person_id=person_id).delete()
+    db.session.execute(
+        mentions_table.delete().where(mentions_table.c.person == person_id)
+    )
+    News.delete_all_by(author_id=person_id)
+    DayOff.delete_all_by(person_id=person_id)
+    PlaylistShareLink.delete_all_by(created_by=person_id)
+    for model, field in [
+        (BudgetEntry, "person_id"),
+        (Comment, "editor_id"),
+        (Entity, "created_by"),
+        (EntityVersion, "person_id"),
+        (Playlist, "created_by"),
+    ]:
+        model.query.filter_by(**{field: person_id}).update({field: None})
+    db.session.commit()
 
 
 def remove_asset(asset_id, force=False):

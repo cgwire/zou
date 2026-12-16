@@ -21,8 +21,13 @@ from zou.app.exceptions import (
     SequenceNotFoundException,
     ShotNotFoundException,
 )
+from zou.app.models.budget import Budget
+from zou.app.models.budget_entry import BudgetEntry
+from zou.app.models.chat import Chat
 from zou.app.models.comment import Comment
-from zou.app.models.entity import Entity, EntityLink
+from zou.app.models.day_off import DayOff
+from zou.app.models.entity import Entity, EntityLink, EntityVersion
+from zou.app.models.news import News
 from zou.app.models.output_file import OutputFile
 from zou.app.models.person import Person
 from zou.app.models.playlist import Playlist
@@ -42,6 +47,7 @@ from zou.app.services import (
     assets_service,
     breakdown_service,
     cascade_deletion_service,
+    chats_service,
     concepts_service,
     deletion_service,
     edits_service,
@@ -488,6 +494,61 @@ class RemovePersonTestCase(DeletionTestCase):
         self.assertIsNone(task.assigner_id)
         self.assertEqual(task.assignees, [])
         self.assertEqual(Comment.get(comment_id).acknowledgements, [])
+
+    def test_every_reference_to_the_person_is_handled(self):
+        """
+        One row for each table that points to a person and that outlives
+        the comments and the tasks. A forgotten table refuses the removal
+        of the person after the rest of their data is gone.
+        """
+        person_id = str(self.person.id)
+        self.generate_fixture_day_off("2026-01-05")
+        self.asset.update({"created_by": person_id})
+        playlist = self.generate_fixture_playlist("Dailies")
+        Playlist.get(playlist["id"]).update({"created_by": person_id})
+        PlaylistShareLink.create(
+            token="token", playlist_id=playlist["id"], created_by=person_id
+        )
+        comment_id = self.generate_fixture_comment(
+            person=self.generate_fixture_assigner().serialize()
+        )["id"]
+        comment = Comment.get(comment_id)
+        comment.mentions = [self.person]
+        comment.editor_id = person_id
+        comment.save()
+        version = EntityVersion.create(
+            name="v1", entity_id=self.asset.id, person_id=person_id
+        )
+        News.create(
+            author_id=person_id,
+            task_id=self.task.id,
+            created_at="2026-01-05T10:00:00",
+        )
+        chat = Chat.create(object_id=self.asset.id, object_type="entity")
+        chat.participants = [self.person]
+        chat.save()
+        chats_service.create_chat_message(str(chat.id), person_id, "Hello")
+        budget = Budget.create(
+            project_id=self.project.id, name="Budget", revision=1
+        )
+        entry = BudgetEntry.create(
+            budget_id=budget.id,
+            department_id=self.department.id,
+            person_id=person_id,
+            start_date="2026-01-01",
+            months_duration=1,
+            daily_salary=100,
+        )
+
+        cascade_deletion_service.remove_person(person_id)
+
+        self.assertIsNone(Person.get(person_id))
+        self.assertIsNone(Entity.get(self.asset.id).created_by)
+        self.assertIsNone(Playlist.get(playlist["id"]).created_by)
+        self.assertIsNone(EntityVersion.get(version.id).person_id)
+        self.assertIsNone(BudgetEntry.get(entry.id).person_id)
+        self.assertEqual(Comment.get(comment_id).mentions, [])
+        self.assertEqual(DayOff.query.count(), 0)
 
 
 class EditRemovalTestCase(ApiDBTestCase):
