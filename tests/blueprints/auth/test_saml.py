@@ -377,6 +377,20 @@ class SamlRoutesTestCase(ApiDBTestCase):
         persons_service.clear_person_cache()
         self.assertIsNone(self._sign_in("inactive@example.com", JANE))
 
+    def test_a_response_that_is_not_valid_is_refused(self):
+        parse = self.flask_app.extensions[
+            "saml_client"
+        ].parse_authn_request_response
+        for outcome in (Exception("Assertion expired"), [None]):
+            with self.subTest(outcome=outcome):
+                parse.side_effect = outcome
+                response = self.app.post(
+                    "auth/saml/sso",
+                    data={"SAMLResponse": "fake"},
+                    headers=self.base_headers,
+                )
+                self.assertEqual(response.status_code, 400)
+
     def test_enforced_2fa_restricts_the_session(self):
         config.ENFORCE_2FA = True
         config.SAML_SKIP_2FA = False

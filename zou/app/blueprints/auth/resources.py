@@ -1147,11 +1147,23 @@ class SAMLSSOResource(MethodView):
         """
         if not config.SAML_ENABLED:
             return {"error": "SAML is not enabled."}, 400
-        authn_response = get_saml_client().parse_authn_request_response(
-            request.form["SAMLResponse"], entity.BINDING_HTTP_POST
-        )
-        authn_response.get_identity()
-        email = authn_response.get_subject().text
+        saml_client = get_saml_client()
+        saml_response = request.form["SAMLResponse"]
+        try:
+            authn_response = saml_client.parse_authn_request_response(
+                saml_response, entity.BINDING_HTTP_POST
+            )
+            authn_response.get_identity()
+            email = authn_response.get_subject().text
+        except Exception:
+            # Expired or badly signed assertion, refusal of the provider...
+            # pysaml2 has no common class for them, and returns None for a
+            # response that it cannot read.
+            current_app.logger.warning(
+                "SAML sign-in refused: the response is not valid.",
+                exc_info=True,
+            )
+            return SSO_REFUSED, 400
         person_info = {
             k: (
                 " ".join(v)
