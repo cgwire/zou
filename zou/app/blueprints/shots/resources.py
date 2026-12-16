@@ -1000,6 +1000,7 @@ class ProjectQuotasResource(MethodView, ArgsMixin):
         projects_service.get_project(project_id)
         permissions_service.check_project_access(project_id)
         permissions_service.block_access_to_client()
+        permissions_service.block_access_to_vendor()
         return get_quotas(self, project_id, task_type_id=task_type_id)
 
 
