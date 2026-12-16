@@ -196,6 +196,9 @@ class RemoveTaskTestCase(DeletionTestCase):
         output_file = self.generate_fixture_output_file()
         output_file.update({"source_file_id": working_file_id})
         output_file_id = str(output_file.id)
+        self.generate_fixture_preview_file().update(
+            {"source_file_id": output_file_id}
+        )
         subscription_id = self.generate_fixture_subscription()["id"]
         comment_notification_id = self.generate_fixture_notification()["id"]
         task_notification_id = str(

@@ -182,7 +182,7 @@ def _remove_task(task_id, force, restore_main):
                 source_file_id=working_file.id
             )
             for output_file in output_files:
-                output_file.delete()
+                _remove_output_file(output_file)
             working_file.delete()
 
         comments = Comment.query.filter_by(object_id=task_id)
@@ -237,6 +237,17 @@ def _remove_task(task_id, force, restore_main):
     return task_serialized
 
 
+def _remove_output_file(output_file):
+    """
+    Remove the given output file. Before this, clear the PreviewFile
+    source_file_id references to it.
+    """
+    PreviewFile.query.filter_by(source_file_id=output_file.id).update(
+        {"source_file_id": None}
+    )
+    output_file.delete()
+
+
 def remove_output_files_for_entity(entity_id):
     """
     Remove all the OutputFile rows that reference the given entity
@@ -246,10 +257,7 @@ def remove_output_files_for_entity(entity_id):
     """
     output_files = OutputFile.query.filter_by(entity_id=entity_id).all()
     for output_file in output_files:
-        PreviewFile.query.filter_by(source_file_id=output_file.id).update(
-            {"source_file_id": None}
-        )
-        output_file.delete()
+        _remove_output_file(output_file)
     return output_files
 
 
