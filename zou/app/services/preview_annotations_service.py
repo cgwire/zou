@@ -1,7 +1,6 @@
 import copy
 import math
 import os
-import shutil
 import tempfile
 import zipfile
 
@@ -211,16 +210,12 @@ def _keep_own_objects(
     own = {
         (annotation["time"], drawing_object.get("id"))
         for annotation in previous_annotations
-        for drawing_object in annotation.get("drawing", {}).get(
-            "objects", []
-        )
+        for drawing_object in annotation.get("drawing", {}).get("objects", [])
         if drawing_object.get("person_id") == person_id
         and _is_key(drawing_object.get("id"))
     }
     for annotation in additions + updates:
-        for drawing_object in annotation.get("drawing", {}).get(
-            "objects", []
-        ):
+        for drawing_object in annotation.get("drawing", {}).get("objects", []):
             drawing_object["person_id"] = person_id
     for update in updates:
         drawing = update.setdefault("drawing", {})
@@ -691,10 +686,7 @@ def _build_movie_annotation_entries(preview_file, annotations, base_name):
     If the movie binary is not available, return None. If a failure
     occurs, remove the partial files.
 
-    Sometimes ffmpeg cannot extract the frame of an annotation. Then it
-    returns a path to a file that does not exist, for example when the
-    time of the annotation is after the EOF of the movie. Skip these
-    annotations and continue the bundle.
+    Skip the annotations whose time is after the end of the movie.
     """
     project = preview_files_service.get_project_from_preview_file(
         preview_file["id"]
@@ -709,17 +701,19 @@ def _build_movie_annotation_entries(preview_file, annotations, base_name):
             frame_number = _get_annotation_frame_number(annotation, fps)
             if frame_number is None:
                 continue
-            frame_path = preview_files_service.extract_frame_from_preview_file(
-                preview_file, frame_number
-            )
+            try:
+                frame_path = (
+                    preview_files_service.extract_frame_from_preview_file(
+                        preview_file, frame_number
+                    )
+                )
+            except WrongParameterException:
+                continue
             if frame_path is None:
                 _cleanup_entries(entries)
                 return None
-            if not os.path.exists(frame_path):
-                continue
-            owned_path = _claim_extracted_frame(frame_path)
             rendered = annotations_renderer.render_annotation_on_image(
-                owned_path, annotation
+                frame_path, annotation
             )
             entries.append((f"{base_name}_frame_{frame_number}.png", rendered))
     except Exception:
@@ -756,21 +750,6 @@ def _annotated_frame_base_name(preview_file):
     """
     full_name = preview_files_service.get_preview_file_name(preview_file["id"])
     return os.path.splitext(full_name)[0]
-
-
-def _claim_extracted_frame(extracted_path):
-    """
-    Move the frame that ffmpeg wrote at the fixed
-    `tmp/<movie>_<frame>.png` path to a new mkstemp path. This is
-    necessary because other callers use the same fixed path. For example,
-    the single-frame extract route removes it with `os.remove` in a
-    finally block. Thus, a parallel call can remove the file before the
-    bundler uses it.
-    """
-    fd, owned_path = tempfile.mkstemp(suffix=".png")
-    os.close(fd)
-    shutil.move(extracted_path, owned_path)
-    return owned_path
 
 
 def _cleanup_entries(entries):
