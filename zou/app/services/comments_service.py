@@ -394,22 +394,22 @@ def _run_status_automations(
     """
     if str(task["task_status_id"]) == previous_task_status_id:
         return
-    candidates = []
-    for automation in projects_service.get_project_status_automations(
-        task["project_id"]
-    ):
-        trigger = None
-        if not automation["archived"]:
-            trigger = status_automations_service.get_trigger(automation)
-        if trigger is not None and any(
-            condition["task_type_id"] == task["task_type_id"]
-            for condition in trigger["conditions"]
-        ):
-            candidates.append((automation, trigger))
-    if len(candidates) == 0:
-        return
-
     try:
+        candidates = []
+        for automation in projects_service.get_project_status_automations(
+            task["project_id"]
+        ):
+            trigger = None
+            if not automation["archived"]:
+                trigger = status_automations_service.get_trigger(automation)
+            if trigger is not None and any(
+                condition["task_type_id"] == task["task_type_id"]
+                for condition in trigger["conditions"]
+            ):
+                candidates.append((automation, trigger))
+        if len(candidates) == 0:
+            return
+
         fired = _get_fired_status_automations(
             candidates, task, previous_task_status_id, depth
         )
