@@ -1063,13 +1063,13 @@ class TaskListingTestCase(TaskTestCase):
     def test_open_tasks_priority_filter(self):
         """
         The priority filter used to bind its value as a string against the
-        integer TaskType.priority column and crash. It must filter as an
+        integer priority column and crash. It must filter as an
         integer on the listing and the burndown, and reject non-integer
         values with a 400.
         """
         self.generate_fixture_task()
         self.generate_fixture_shot_task()
-        self.task_type_animation.update({"priority": 3})
+        self.shot_task.update({"priority": 3})
 
         tasks = self.get("/data/tasks/open-tasks?priority=3")
         self.assertEqual(len(tasks["data"]), 1)

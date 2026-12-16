@@ -502,7 +502,7 @@ def _apply_open_tasks_filters(query, filters):
         )
 
     if filters.priority is not None:
-        query = query.filter(TaskType.priority == filters.priority)
+        query = query.filter(Task.priority == filters.priority)
 
     return query
 
