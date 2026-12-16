@@ -622,9 +622,9 @@ def add_entity_to_playlist(playlist_id, entity_id, preview_file_id=None):
 def get_latest_preview_file_ids_for_entities(entity_ids, task_type_id=None):
     """
     Return a map of entity ID to the ID of its latest preview file. The
-    latest preview file has the highest revision. If two have the same
-    revision, created_at decides. If task_type_id is set, use only the
-    preview files uploaded for this task type.
+    latest preview file has the highest revision. If a revision has more than
+    one, take the first position, as the preview of the task. If task_type_id
+    is set, use only the preview files uploaded for this task type.
     """
     if not entity_ids:
         return {}
@@ -635,6 +635,7 @@ def get_latest_preview_file_ids_for_entities(entity_ids, task_type_id=None):
         .order_by(
             Task.entity_id,
             PreviewFile.revision.desc(),
+            PreviewFile.position,
             PreviewFile.created_at.desc(),
         )
     )

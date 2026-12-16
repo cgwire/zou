@@ -717,6 +717,20 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             ],
         )
 
+    def test_the_latest_preview_is_the_first_of_its_revision(self):
+        self.generate_fixture_preview_files()
+        main_id = str(self.preview_file.id)
+        self.generate_fixture_preview_file(
+            revision=2, name="extra", position=2
+        )
+        shot_id = str(self.shot.id)
+        self.assertEqual(
+            playlists_service.get_latest_preview_file_ids_for_entities(
+                [shot_id]
+            ),
+            {shot_id: main_id},
+        )
+
     def test_the_same_couple_is_added_once(self):
         self.generate_fixture_preview_files()
         playlist = Playlist.create(
