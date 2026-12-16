@@ -45,12 +45,7 @@ class Playlist(db.Model, BaseMixin, SerializerMixin):
     )
 
     @classmethod
-    def create_from_import(cls, data):
-        data.pop("type", None)
+    def prepare_import_data(cls, data):
+        data = super().prepare_import_data(data)
         data.pop("build_jobs", None)
-        previous_data = cls.get(data["id"])
-        if previous_data is None:
-            return cls.create(**data), False
-        else:
-            previous_data.update(data)
-            return previous_data, True
+        return data

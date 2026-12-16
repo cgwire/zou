@@ -77,19 +77,14 @@ class PreviewFile(db.Model, BaseMixin, SerializerMixin):
         return f"<PreviewFile {self.id}>"
 
     @classmethod
-    def create_from_import(cls, data):
-        data.pop("type", None)
+    def prepare_import_data(cls, data):
+        data = super().prepare_import_data(data)
         data.pop("comments", None)
         # Older Zou instances still send the dropped is_movie column.
         data.pop("is_movie", None)
-        previous_data = cls.get(data["id"])
         if "status" not in data or data["status"] is None:
             data["status"] = "ready"
-        if previous_data is None:
-            return cls.create(**data), False
-        else:
-            previous_data.update(data)
-            return previous_data, True
+        return data
 
     def present(self):
         return fields.serialize_dict(

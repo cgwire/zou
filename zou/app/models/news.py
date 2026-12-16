@@ -39,8 +39,8 @@ class News(db.Model, BaseMixin, SerializerMixin):
     __table_args__ = (db.Index("ix_news_created_at_id", "created_at", "id"),)
 
     @classmethod
-    def create_from_import(cls, data):
-        data = {
+    def prepare_import_data(cls, data):
+        return {
             "id": data["id"],
             "updated_at": data["created_at"],
             "created_at": data["created_at"],
@@ -50,9 +50,3 @@ class News(db.Model, BaseMixin, SerializerMixin):
             "preview_file_id": data["preview_file_id"],
             "task_id": data["task_id"],
         }
-        previous_data = cls.get(data["id"])
-        if previous_data is None:
-            return cls.create(**data), False
-        else:
-            previous_data.update(data)
-            return previous_data, True

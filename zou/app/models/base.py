@@ -335,14 +335,23 @@ class BaseMixin(object):
         Zou API. Return ``(instance, is_update)``. ``is_update`` is True if the
         method updated a row that exists, and False if it created a row.
         """
-        if "type" in data:
-            del data["type"]
+        data = cls.prepare_import_data(data)
         previous_data = cls.get(data["id"])
         if previous_data is None:
             return cls.create(**data), False
         else:
             previous_data.update(data)
             return previous_data, True
+
+    @classmethod
+    def prepare_import_data(cls, data):
+        """
+        Return the data that create_from_import stores, from the data that
+        comes from the Zou API. Remove the model name that the API adds as
+        ``type``. Override this method to remove or change other fields.
+        """
+        data.pop("type", None)
+        return data
 
     @classmethod
     def create_from_import_list(cls, data_list):
