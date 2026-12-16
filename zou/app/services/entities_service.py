@@ -840,7 +840,7 @@ def get_entities_and_tasks(criterions=None):
                 "id": row.id,
                 "name": row.name,
                 "status": status,
-                "episode_id": str(row.parent_id),
+                "episode_id": row.parent_id,
                 "description": row.description,
                 "frame_in": data.get("frame_in", None),
                 "frame_out": data.get("frame_out", None),

@@ -165,6 +165,24 @@ class EntitiesAndTasksTestCase(ApiDBTestCase):
         self.generate_fixture_task()
         self.generate_fixture_shot_task()
 
+    def test_an_entity_without_parent_has_no_episode(self):
+        """
+        The episode was the text "None".
+        """
+        entity_id = str(self.shot.id)
+        parent_id = str(self.sequence.id)
+
+        def get_listed_episode():
+            return next(
+                entity["episode_id"]
+                for entity in entities_service.get_entities_and_tasks()
+                if entity["id"] == entity_id
+            )
+
+        self.assertEqual(get_listed_episode(), parent_id)
+        self.shot.update({"parent_id": None})
+        self.assertIsNone(get_listed_episode())
+
     def test_get_entities_and_tasks(self):
         self.generate_fixture_sequence_task()
 
