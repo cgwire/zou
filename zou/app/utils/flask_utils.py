@@ -1,3 +1,4 @@
+import ipaddress
 import json
 
 # meteorjson is the fork of orjson that Trail of Bits maintains: same API,
@@ -114,3 +115,22 @@ def wrong_auth_handler(identity_user=None):
         abort(401)
     else:
         return identity_user
+
+
+def get_forwarded_ip():
+    """
+    Return the first address of the X-Forwarded-For header, or None if it
+    is not a valid IP address. The caller writes this header: without the
+    check, its text goes into the emails of the studio.
+    """
+    person_IP = request.headers.get("X-Forwarded-For", None)
+    if person_IP:
+        person_IP = person_IP.split(",")[0].strip()
+        try:
+            address = ipaddress.ip_address(person_IP)
+        except ValueError:
+            return None
+        # The scope of an IPv6 address (after the %) can be any text.
+        if getattr(address, "scope_id", None):
+            return None
+    return person_IP

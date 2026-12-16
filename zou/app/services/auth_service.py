@@ -14,7 +14,7 @@ from fido2.webauthn import (
     AttestedCredentialData,
     PublicKeyCredentialUserEntity,
 )
-from flask import current_app, request, session
+from flask import current_app, session
 from flask_jwt_extended import (
     create_access_token,
     create_refresh_token,
@@ -60,6 +60,7 @@ from zou.app.services import (
 from zou.app.stores import auth_tokens_store
 from zou.app.utils import auth, date_helpers, emails, events
 from zou.app.utils.email_i18n import get_email_translation
+from zou.app.utils.flask_utils import get_forwarded_ip
 
 MAX_LOGIN_FAILED_ATTEMPS = 5
 LOGIN_LOCKOUT_DELAY = timedelta(minutes=1)
@@ -854,7 +855,7 @@ def send_email_otp(person):
         tzinfo=person["timezone"],
         locale=locale,
     )
-    person_IP = request.headers.get("X-Forwarded-For", None) or ""
+    person_IP = get_forwarded_ip() or ""
     subject = get_email_translation(
         locale,
         "auth_otp_subject",

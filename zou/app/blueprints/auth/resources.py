@@ -76,7 +76,7 @@ from zou.app.utils import (
     validation,
 )
 from zou.app.utils.email_i18n import get_email_translation
-from zou.app.utils.flask_utils import is_from_browser
+from zou.app.utils.flask_utils import get_forwarded_ip, is_from_browser
 from zou.app.utils.openapi import load_specs, swag_from
 from zou.app.utils.saml import get_subject_from_ava, saml_client_for
 
@@ -513,7 +513,7 @@ class ChangePasswordResource(MethodView):
                 tzinfo=user["timezone"],
                 locale=locale,
             )
-            person_IP = request.headers.get("X-Forwarded-For", None) or ""
+            person_IP = get_forwarded_ip() or ""
             subject = get_email_translation(
                 locale,
                 "auth_password_changed_subject",
@@ -638,7 +638,7 @@ class ResetPasswordResource(MethodView):
             tzinfo=user["timezone"],
             locale=locale,
         )
-        person_IP = request.headers.get("X-Forwarded-For", None) or ""
+        person_IP = get_forwarded_ip() or ""
         organisation = organisation_service.get_organisation()
         subject = get_email_translation(
             locale,

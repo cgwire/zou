@@ -7,6 +7,7 @@ from zou.app.utils.flask_utils import (
     ORJSONProvider,
     ParsedUserAgent,
     dumps_bytes,
+    get_forwarded_ip,
     is_from_browser,
     rows_response,
 )
@@ -94,3 +95,19 @@ class FlaskUtilsTestCase(unittest.TestCase):
         self.assertEqual(ua.browser, "Chrome")
         self.assertEqual(ua.platform, "Linux")
         self.assertTrue(ua.version.startswith("120"))
+
+    def test_the_forwarded_address_is_never_a_free_text(self):
+        app = Flask(__name__)
+        for header, address in [
+            ("10.0.0.1, 10.0.0.2", "10.0.0.1"),
+            ("2001:db8::1", "2001:db8::1"),
+            ("<b>click here</b>", None),
+            ("fe80::1%<b>click here</b>", None),
+        ]:
+            with self.subTest(header=header):
+                with app.test_request_context(
+                    headers={"X-Forwarded-For": header}
+                ):
+                    self.assertEqual(get_forwarded_ip(), address)
+        with app.test_request_context():
+            self.assertIsNone(get_forwarded_ip())

@@ -1,5 +1,4 @@
 import datetime
-import ipaddress
 
 from flask import current_app, request
 from flask.views import MethodView
@@ -39,6 +38,7 @@ from zou.app.utils import (
     permissions,
     validation,
 )
+from zou.app.utils.flask_utils import get_forwarded_ip
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
@@ -88,21 +88,6 @@ def _check_day_off_read_access(person_id):
     """
     permissions_service.check_person_is_not_bot(person_id)
     return permissions_service.check_day_off_read_access(person_id)
-
-
-def _get_forwarded_ip():
-    """
-    Return the first address of the X-Forwarded-For header, or None if it
-    is not a valid IP address.
-    """
-    person_IP = request.headers.get("X-Forwarded-For", None)
-    if person_IP:
-        person_IP = person_IP.split(",")[0].strip()
-        try:
-            ipaddress.ip_address(person_IP)
-        except ValueError:
-            return None
-    return person_IP
 
 
 def _dates_only(day_off):
@@ -803,7 +788,7 @@ class ChangePasswordForPersonResource(MethodView):
                 f'User {current_user["email"]} has changed the password of {person["email"]}'
             )
             emails_service.send_password_changed_by_admin_email(
-                person, person_IP=_get_forwarded_ip()
+                person, person_IP=get_forwarded_ip()
             )
             return {"success": True}
 
@@ -847,7 +832,7 @@ class DisableTwoFactorAuthenticationPersonResource(MethodView):
                 f'User {current_user["email"]} has disabled the two factor authentication of {person["email"]}'
             )
             emails_service.send_2fa_disabled_by_admin_email(
-                person, person_IP=_get_forwarded_ip()
+                person, person_IP=get_forwarded_ip()
             )
             return {"success": True}
 
