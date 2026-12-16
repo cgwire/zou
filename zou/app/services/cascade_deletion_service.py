@@ -146,6 +146,22 @@ def remove_entities(project_id, entity_ids, force=False):
     return [entity_id for entity_id, _, _ in to_remove]
 
 
+def _remove_entity_dependents(entity_id):
+    """
+    Remove the rows that point to the given entity and that go with it:
+    tasks, versions, subscriptions, links and output files.
+    All the entity removals use it, so that none of them forgets a table.
+    """
+    deletion_service.remove_tasks_for_entity(entity_id)
+    EntityVersion.delete_all_by(entity_id=entity_id)
+    Subscription.delete_all_by(entity_id=entity_id)
+    EntityLink.delete_all_by(entity_in_id=entity_id)
+    EntityLink.delete_all_by(entity_out_id=entity_id)
+    EntityConceptLink.delete_all_by(entity_in_id=entity_id)
+    EntityConceptLink.delete_all_by(entity_out_id=entity_id)
+    deletion_service.remove_output_files_for_entity(entity_id)
+
+
 def remove_episode(episode_id, force=False):
     """
     Remove an episode. With force, first remove all related sequences,
@@ -159,16 +175,9 @@ def remove_episode(episode_id, force=False):
             remove_sequence(sequence.id, force=True)
         for asset in Entity.get_all_by(source_id=episode_id):
             remove_asset(asset.id, force=True)
-        deletion_service.remove_tasks_for_entity(episode_id)
         Playlist.delete_all_by(episode_id=episode_id)
+        _remove_entity_dependents(episode_id)
         ScheduleItem.delete_all_by(object_id=episode_id)
-        EntityVersion.delete_all_by(entity_id=episode_id)
-        Subscription.delete_all_by(entity_id=episode_id)
-        EntityLink.delete_all_by(entity_in_id=episode_id)
-        EntityLink.delete_all_by(entity_out_id=episode_id)
-        EntityConceptLink.delete_all_by(entity_in_id=episode_id)
-        EntityConceptLink.delete_all_by(entity_out_id=episode_id)
-        deletion_service.remove_output_files_for_entity(episode_id)
     try:
         episode.delete()
         events.emit(
@@ -393,20 +402,13 @@ def remove_asset(asset_id, force=False):
             entity["shot_id"] for entity in cast_in if "shot_id" in entity
         }
 
-        deletion_service.remove_tasks_for_entity(asset_id)
+        _remove_entity_dependents(asset_id)
         index_service.remove_asset_index(str(asset_id))
         events.emit(
             "asset:delete",
             {"asset_id": asset_id},
             project_id=str(asset.project_id),
         )
-        EntityVersion.delete_all_by(entity_id=asset_id)
-        Subscription.delete_all_by(entity_id=asset_id)
-        EntityLink.delete_all_by(entity_in_id=asset_id)
-        EntityLink.delete_all_by(entity_out_id=asset_id)
-        EntityConceptLink.delete_all_by(entity_in_id=asset_id)
-        EntityConceptLink.delete_all_by(entity_out_id=asset_id)
-        deletion_service.remove_output_files_for_entity(asset_id)
         for child in Entity.get_all_by(parent_id=asset_id):
             child.update({"parent_id": None})
         asset.delete()
@@ -437,16 +439,7 @@ def remove_shot(shot_id, force=False):
             project_id=str(shot.project_id),
         )
     else:
-        deletion_service.remove_tasks_for_entity(shot_id)
-
-        EntityVersion.delete_all_by(entity_id=shot_id)
-        Subscription.delete_all_by(entity_id=shot_id)
-        EntityLink.delete_all_by(entity_in_id=shot_id)
-        EntityLink.delete_all_by(entity_out_id=shot_id)
-        EntityConceptLink.delete_all_by(entity_in_id=shot_id)
-        EntityConceptLink.delete_all_by(entity_out_id=shot_id)
-        deletion_service.remove_output_files_for_entity(shot_id)
-
+        _remove_entity_dependents(shot_id)
         shot.delete()
         events.emit(
             "shot:delete",
@@ -502,11 +495,8 @@ def remove_sequence(sequence_id, force=False):
             entity_type_id=entity_types_service.get_scene_type()["id"],
         ):
             remove_scene(scene.id)
-        Subscription.delete_all_by(entity_id=sequence_id)
         ScheduleItem.delete_all_by(object_id=sequence_id)
-
-        deletion_service.remove_tasks_for_entity(sequence_id)
-        deletion_service.remove_output_files_for_entity(sequence_id)
+        _remove_entity_dependents(sequence_id)
     try:
         sequence.delete()
         events.emit(
@@ -539,16 +529,8 @@ def remove_edit(edit_id, force=False):
             project_id=str(edit.project_id),
         )
     else:
-        deletion_service.remove_tasks_for_entity(edit_id)
-
-        EntityVersion.delete_all_by(entity_id=edit_id)
-        Subscription.delete_all_by(entity_id=edit_id)
         ScheduleItem.delete_all_by(object_id=edit_id)
-        EntityLink.delete_all_by(entity_in_id=edit_id)
-        EntityLink.delete_all_by(entity_out_id=edit_id)
-        EntityConceptLink.delete_all_by(entity_in_id=edit_id)
-        EntityConceptLink.delete_all_by(entity_out_id=edit_id)
-
+        _remove_entity_dependents(edit_id)
         edit.delete()
         edits_service.clear_edit_cache(edit_id)
         events.emit(
@@ -577,15 +559,7 @@ def remove_concept(concept_id, force=False):
             project_id=str(concept.project_id),
         )
     else:
-        deletion_service.remove_tasks_for_entity(concept_id)
-
-        EntityVersion.delete_all_by(entity_id=concept_id)
-        Subscription.delete_all_by(entity_id=concept_id)
-        EntityLink.delete_all_by(entity_in_id=concept_id)
-        EntityLink.delete_all_by(entity_out_id=concept_id)
-        EntityConceptLink.delete_all_by(entity_in_id=concept_id)
-        EntityConceptLink.delete_all_by(entity_out_id=concept_id)
-
+        _remove_entity_dependents(concept_id)
         concept.delete()
         events.emit(
             "concept:delete",

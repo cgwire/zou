@@ -43,6 +43,7 @@ from zou.app.services import (
     concepts_service,
     deletion_service,
     edits_service,
+    entity_types_service,
     shots_service,
 )
 
@@ -654,6 +655,28 @@ class ShotRemovalTestCase(ShotsTestCase):
             shots_service.get_shot(shot_id)
         with pytest.raises(SceneNotFoundException):
             shots_service.get_scene(scene_id)
+
+    def test_an_edit_and_a_concept_with_an_output_file_are_removed(self):
+        self.generate_shot_task()
+        self.generate_fixture_output_type()
+        self.generate_fixture_software()
+        edit = self.generate_fixture_edit()
+        concept = Entity.create(
+            name="Concept",
+            project_id=self.project.id,
+            entity_type_id=entity_types_service.get_concept_type()["id"],
+        )
+        for entity, remove in [
+            (edit, cascade_deletion_service.remove_edit),
+            (concept, cascade_deletion_service.remove_concept),
+        ]:
+            entity_id = str(entity.id)
+            output_file = self.generate_fixture_output_file(
+                task=self.shot_task, name=entity.name
+            )
+            output_file.update({"entity_id": entity_id})
+            remove(entity_id)
+            self.assertIsNone(Entity.get(entity_id))
 
 
 class RemoveProjectCastingTestCase(ApiDBTestCase):
