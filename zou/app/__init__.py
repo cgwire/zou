@@ -22,6 +22,7 @@ from zou.app.exceptions import (
     ModelWithRelationsDeletionException,
     PersonNotFoundException,
     PreviewProcessingFailedException,
+    TooManyLoginFailedAttempts,
     TwoFactorAuthenticationRequiredException,
     WrongIdFormatException,
     WrongParameterException,
@@ -168,6 +169,21 @@ def indexer_key_error(error):
     return server_error(error)
 
 
+def too_many_login_failures(error):
+    """
+    Answer a lockout as the login route does, for the routes that check a
+    second factor again.
+    """
+    return (
+        jsonify(
+            error=True,
+            too_many_failed_login_attemps=True,
+            message="Too many failed login attempts, retry in a few minutes.",
+        ),
+        400,
+    )
+
+
 def two_factor_auth_required(error):
     return (
         jsonify(
@@ -241,6 +257,9 @@ def register_error_handlers(app):
         indexing.IndexerNotInitializedError, indexer_not_configured
     )
     app.register_error_handler(MeilisearchApiError, indexer_key_error)
+    app.register_error_handler(
+        TooManyLoginFailedAttempts, too_many_login_failures
+    )
     app.register_error_handler(
         TwoFactorAuthenticationRequiredException, two_factor_auth_required
     )

@@ -1592,6 +1592,22 @@ class TOTPTestCase(ApiDBTestCase):
         )
         self.assertTrue(data["wrong_OTP"])
 
+    def test_the_wrong_codes_of_an_open_session_lock_the_account(self):
+        _, headers = self.login()
+        secret = self.enable_totp(headers)
+        for _ in range(auth_service.MAX_LOGIN_FAILED_ATTEMPS):
+            self.call_2fa("delete", "auth/totp", headers, "000000", 400)
+
+        code = pyotp.TOTP(secret).now()
+        for method, path in [
+            ("delete", "auth/totp"),
+            ("put", "auth/recovery-codes"),
+        ]:
+            with self.subTest(path=path):
+                data = self.call_2fa(method, path, headers, code, 400)
+                self.assertTrue(data["too_many_failed_login_attemps"])
+        self.assertTrue(self.get_person().totp_enabled)
+
     def test_login_with_totp(self):
         """
         Login with TOTP code after enabling.

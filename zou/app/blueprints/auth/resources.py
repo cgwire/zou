@@ -123,12 +123,12 @@ def _check_existing_two_factor(body):
     if not auth_service.person_two_factor_authentication_enabled(person):
         return
     try:
-        is_factor_right = auth_service.check_two_factor_authentication(
+        is_factor_right = auth_service.recheck_two_factor_authentication(
             person,
-            body.totp,
-            body.email_otp,
-            body.fido_authentication_response,
-            body.recovery_code,
+            totp=body.totp,
+            email_otp=body.email_otp,
+            fido_authentication_response=body.fido_authentication_response,
+            recovery_code=body.recovery_code,
         )
     except MissingOTPException:
         is_factor_right = False
@@ -753,12 +753,12 @@ class TOTPResource(MethodView):
             # uses up a recovery code or an email code.
             if not person["totp_enabled"]:
                 raise TOTPNotEnabledException
-            if not auth_service.check_two_factor_authentication(
+            if not auth_service.recheck_two_factor_authentication(
                 person,
-                body.totp,
-                body.email_otp,
-                body.fido_authentication_response,
-                body.recovery_code,
+                totp=body.totp,
+                email_otp=body.email_otp,
+                fido_authentication_response=body.fido_authentication_response,
+                recovery_code=body.recovery_code,
             ):
                 raise WrongOTPException
             auth_service.disable_totp(person["id"])
@@ -882,12 +882,12 @@ class EmailOTPResource(MethodView, ArgsMixin):
             # uses up a recovery code or an email code.
             if not person["email_otp_enabled"]:
                 raise EmailOTPNotEnabledException
-            if not auth_service.check_two_factor_authentication(
+            if not auth_service.recheck_two_factor_authentication(
                 person,
-                body.totp,
-                body.email_otp,
-                body.fido_authentication_response,
-                body.recovery_code,
+                totp=body.totp,
+                email_otp=body.email_otp,
+                fido_authentication_response=body.fido_authentication_response,
+                recovery_code=body.recovery_code,
             ):
                 raise WrongOTPException
             auth_service.disable_email_otp(person["id"])
@@ -1014,12 +1014,12 @@ class FIDOResource(MethodView, ArgsMixin):
             # key is already removed.
             if body.device_name not in person["fido_devices"]:
                 raise FIDODeviceNotFoundException
-            if not auth_service.check_two_factor_authentication(
+            if not auth_service.recheck_two_factor_authentication(
                 person,
-                body.totp,
-                body.email_otp,
-                body.fido_authentication_response,
-                body.recovery_code,
+                totp=body.totp,
+                email_otp=body.email_otp,
+                fido_authentication_response=body.fido_authentication_response,
+                recovery_code=body.recovery_code,
             ):
                 raise WrongOTPException
             auth_service.unregister_fido(person["id"], body.device_name)
@@ -1062,12 +1062,12 @@ class RecoveryCodesResource(MethodView):
                 person
             ):
                 raise NoTwoFactorAuthenticationEnabled
-            if not auth_service.check_two_factor_authentication(
+            if not auth_service.recheck_two_factor_authentication(
                 person,
-                body.totp,
-                body.email_otp,
-                body.fido_authentication_response,
-                body.recovery_code,
+                totp=body.totp,
+                email_otp=body.email_otp,
+                fido_authentication_response=body.fido_authentication_response,
+                recovery_code=body.recovery_code,
             ):
                 raise WrongOTPException
             otp_recovery_codes = auth_service.generate_new_recovery_codes(

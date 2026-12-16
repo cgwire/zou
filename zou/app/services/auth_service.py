@@ -512,6 +512,23 @@ def check_two_factor_authentication(
         )
 
 
+def recheck_two_factor_authentication(person, **codes):
+    """
+    Check a second factor again for a person who is logged in: same codes
+    and same result as check_two_factor_authentication. The failures count
+    as failed logins. Without this, the holder of an open session can try
+    all the codes, then remove the second factor. If the account is in a
+    lockout window, raise TooManyLoginFailedAttempts.
+    """
+    login_failed_attemps = check_login_failed_attempts(person)
+    if not check_two_factor_authentication(person, **codes):
+        add_login_failed_attempt(person["id"])
+        return False
+    if login_failed_attemps > 0:
+        update_login_failed_attempts(person["id"], 0)
+    return True
+
+
 def person_two_factor_authentication_enabled(person):
     """
     Return True if the given person has one or more enabled 2FA methods.
