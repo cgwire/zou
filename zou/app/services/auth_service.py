@@ -903,7 +903,9 @@ def send_email_otp(person):
     email_html_body = templates_service.generate_html_body(
         title, html, locale=locale
     )
-    emails.send_email(subject, email_html_body, person["email"], locale=locale)
+    emails.send_email_in_background(
+        subject, email_html_body, person["email"], locale=locale
+    )
     return True
 
 

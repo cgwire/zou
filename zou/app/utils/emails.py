@@ -1,6 +1,7 @@
 import logging
 import re
 import smtplib
+import threading
 from email import charset as email_charset
 from html.parser import HTMLParser
 from io import StringIO
@@ -77,6 +78,17 @@ def send_email(subject, html, recipient_email, body=None, locale=None):
                         f"(subject: {subject})",
                         exc_info=True,
                     )
+
+
+def send_email_in_background(*args, **kwargs):
+    """
+    Same as send_email, without a wait for the SMTP server. Use it on the
+    public routes: the duration of the answer must not tell that an account
+    exists.
+    """
+    threading.Thread(
+        target=send_email, args=args, kwargs=kwargs, daemon=True
+    ).start()
 
 
 def is_recipient_refusal(exception):

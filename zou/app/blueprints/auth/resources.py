@@ -657,7 +657,7 @@ class ResetPasswordResource(MethodView):
         email_html_body = templates_service.generate_html_body(
             title, html, locale=locale
         )
-        emails.send_email(
+        emails.send_email_in_background(
             subject, email_html_body, user["email"], locale=locale
         )
         return {"success": "Reset token sent"}
@@ -796,9 +796,7 @@ class EmailOTPResource(MethodView, ArgsMixin):
         # Answer with the same status and the same body, whether or not the
         # account exists, is active and has OTP by email enabled. Then
         # nobody can use this public endpoint to enumerate the registered
-        # users. The response time is still longer in the one branch that
-        # sends the OTP email, because emails.send_email uses SMTP
-        # synchronously.
+        # users.
         generic_response = {"success": True}
         try:
             person = persons_service.get_person_by_email_desktop_login(

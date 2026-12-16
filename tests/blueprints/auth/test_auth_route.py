@@ -503,7 +503,9 @@ class AuthTestCase(ApiDBTestCase):
     def test_reset_password_sends_nothing_to_an_inactive_account(self):
         self.person.update({"active": False})
         persons_service.clear_person_cache()
-        with mock.patch("zou.app.utils.emails.send_email") as send_email:
+        with mock.patch(
+            "zou.app.utils.emails.send_email_in_background"
+        ) as send_email:
             response = self.post(
                 "auth/reset-password", {"email": self.person.email}, 200
             )
@@ -516,7 +518,9 @@ class AuthTestCase(ApiDBTestCase):
         link works once, and setting the password cancels the other one.
         """
         email = self.user["email"]
-        with mock.patch("zou.app.utils.emails.send_email") as send_email:
+        with mock.patch(
+            "zou.app.utils.emails.send_email_in_background"
+        ) as send_email:
             self.post("auth/reset-password", {"email": email}, 200)
             self.post("auth/reset-password", {"email": email.upper()}, 200)
         first, second = [
@@ -1295,7 +1299,9 @@ class EmailOTPTestCase(ApiDBTestCase):
         email = self.credentials["email"]
         key = f"email-otp-count-{email}"
         auth_tokens_store.delete(key)
-        with mock.patch.object(auth_service.emails, "send_email") as send:
+        with mock.patch.object(
+            auth_service.emails, "send_email_in_background"
+        ) as send:
             self.app.get(f"auth/email-otp?email={email}")
             count = auth_tokens_store.get(key)
             self.app.get(f"auth/email-otp?email={email}")
