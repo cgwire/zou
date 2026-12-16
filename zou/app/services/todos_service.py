@@ -574,12 +574,14 @@ def get_open_tasks(filters, order_by=None, limit=200, page=None):
     query = _apply_open_tasks_filters(query, filters)
     query_stats = _apply_open_tasks_filters(query_stats, filters)
 
+    if order_by is not None:
+        query = query.order_by(order_by)
+    # The ID makes the order total: without it, two pages can overlap.
+    query = query.order_by(Task.id)
+
     limit = max(limit, 1)
     if page is not None and int(page) > 0:
         query = query.offset((page - 1) * limit)
-
-    if order_by is not None:
-        query = query.order_by(order_by)
 
     query_stats_status = query_stats.group_by(TaskStatus.id).add_columns(
         TaskStatus.id
@@ -630,7 +632,6 @@ def get_open_tasks(filters, order_by=None, limit=200, page=None):
     }
 
     if len(tasks) > 0:
-        count = query.count()
         stats = query_stats.one()
         stats_status = query_stats_status.all()
         statuses_stats = [
@@ -643,11 +644,11 @@ def get_open_tasks(filters, order_by=None, limit=200, page=None):
             "stats": {
                 "total_duration": stats.total_duration,
                 "total_estimation": stats.total_estimation,
-                "total": count,
+                "total": stats.amount,
                 "status": statuses_stats,
             },
             "limit": limit,
-            "is_more": (page or 1) * limit < count,
+            "is_more": (page or 1) * limit < stats.amount,
             "page": page or 1,
         }
     return result
