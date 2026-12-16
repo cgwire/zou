@@ -160,6 +160,8 @@ class SharedPlaylistCommentsResource(MethodView):
             task_status_id=task_status_id,
             text=body.text or "",
             checklist=body.checklist or [],
+            # A hashtag would post on tasks outside the shared playlist.
+            with_hashtags=False,
         )
         return comment, 201
 

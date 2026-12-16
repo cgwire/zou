@@ -702,6 +702,19 @@ class GuestCommentTestCase(PlaylistSharingTestCase):
         comment = self.post_guest_comment(link, guest)
         self.assertEqual(comment["text"], "Great work!")
 
+    def test_a_hashtag_of_a_guest_stays_on_the_shared_task(self):
+        sibling = Task.create(
+            name="Modeling",
+            project_id=self.project.id,
+            task_type_id=self.task_type_modeling.id,
+            task_status_id=self.task_status.id,
+            entity_id=self.asset.id,
+        )
+        link, guest = self.guest_on_a_share_link()
+        self.post_guest_comment(link, guest, text="Great #all")
+        self.assertEqual(len(Comment.get_all_by(object_id=self.task.id)), 1)
+        self.assertEqual(Comment.get_all_by(object_id=sibling.id), [])
+
     def test_guest_comment_rejects_foreign_guest(self):
         """
         A guest_id from share link A cannot be replayed to post a
