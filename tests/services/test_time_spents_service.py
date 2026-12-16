@@ -109,6 +109,29 @@ class TimeSpentTableTestCase(TimeSpentsTestCase):
         self.assertEqual(week_table["23"][self.person_id], 800)
         self.assertNotIn("1", week_table)
 
+    def test_a_week_belongs_to_the_table_of_its_iso_year(self):
+        """
+        The 29th of December 2025 is in the week 1 of 2026. The civil year
+        put it in the week 1 of 2025, eleven months before.
+        """
+        TimeSpent.delete_all_by(person_id=self.person_id)
+        for date, duration in [("2025-01-02", 60), ("2025-12-29", 120)]:
+            time_spents_service.create_or_update_time_spent(
+                self.task_id, self.person_id, date, duration
+            )
+        for year, expected in [("2025", 60), ("2026", 120)]:
+            with self.subTest(year=year):
+                table = time_spents_service.get_week_table(
+                    year, person_id=self.person_id
+                )
+                self.assertEqual(
+                    {week: dict(row) for week, row in table.items()},
+                    {"1": {self.person_id: expected}},
+                )
+        self.assertRaises(
+            WrongDateFormatException, time_spents_service.get_week_table, "x"
+        )
+
     def test_get_day_table(self):
         day_table = time_spents_service.get_day_table("2018", "06")
         self.assertEqual(day_table["3"][self.person_id], 600)

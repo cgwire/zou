@@ -262,6 +262,7 @@ def get_yearly_table(
         department_ids=department_ids,
         scope=scope,
         studio_id=studio_id,
+        is_iso_year=detail_level == "week",
     )
     return get_table_from_time_spents(time_spents, detail_level)
 
@@ -273,10 +274,12 @@ def get_time_spents_for_year(
     department_ids=None,
     scope=None,
     studio_id=None,
+    is_iso_year=False,
 ):
     """
     Return all time spents for the given year, or for all years if year is
-    None. If the year is not valid, raise WrongDateFormatException.
+    None. An ISO year contains only full weeks. If the year is not valid,
+    raise WrongDateFormatException.
     """
     query = TimeSpent.query
 
@@ -284,7 +287,10 @@ def get_time_spents_for_year(
         query = query.filter(TimeSpent.person_id == person_id)
 
     if year is not None:
-        start, end = date_helpers.get_year_interval(year)
+        if is_iso_year:
+            start, end = date_helpers.get_iso_year_interval(year)
+        else:
+            start, end = date_helpers.get_year_interval(year)
         query = query.filter(TimeSpent.date >= start, TimeSpent.date < end)
 
     query = _apply_time_spent_filters(
