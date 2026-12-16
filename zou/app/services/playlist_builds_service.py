@@ -255,7 +255,10 @@ def _run_concatenation(playlist, job, tmp_file_paths, movie_file_path, params):
     message = None
     try:
         result = movie.build_playlist_movie(
-            tmp_file_paths, movie_file_path, **params._asdict()
+            tmp_file_paths,
+            movie_file_path,
+            width=params.width,
+            height=params.height,
         )
         message = result.get("message") or None
         if result["success"] and os.path.exists(movie_file_path):

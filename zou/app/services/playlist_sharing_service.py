@@ -474,7 +474,7 @@ def add_guest_comment_attachments(comment_id, guest_id, files, token):
     return _serialize_enriched_comment(comment_id)
 
 
-def download_shared_attachment(token, attachment_id, file_name):
+def download_shared_attachment(token, attachment_id):
     """
     Serve an attachment file of a comment that this share link shows. The
     comment is a guest comment, or has for_client=True, on a task of the

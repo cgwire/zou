@@ -601,12 +601,11 @@ def has_soundtrack(file_path):
     return len(audio["streams"]) > 0
 
 
-def build_playlist_movie(tmp_file_paths, movie_file_path, width, height, fps):
+def build_playlist_movie(tmp_file_paths, movie_file_path, width, height):
     """
     Build a single movie file from a playlist. If a movie has no
     soundtrack, first add a silent one in place. Then concatenate the
-    movies. The function does not use fps: the output has the frame rate
-    of the first movie. Returns a dict with a success flag and a message.
+    movies. The output has the frame rate of the first movie. Returns a dict with a success flag and a message.
     """
     in_files = []
     result = {"message": "", "success": False}

@@ -721,7 +721,7 @@ class SharedCommentTestCase(SharedPlaylistTestCase):
             return_value="/tmp/note.png",
         ), patch("flask.send_file") as send_file:
             playlist_sharing_service.download_shared_attachment(
-                token, attachment_id, "note.png"
+                token, attachment_id
             )
         return send_file
 
@@ -751,7 +751,6 @@ class SharedCommentTestCase(SharedPlaylistTestCase):
             playlist_sharing_service.download_shared_attachment,
             token,
             attachment_id,
-            "note.png",
         )
 
     def test_download_refused_on_an_attachment_without_comment(self):
@@ -764,7 +763,6 @@ class SharedCommentTestCase(SharedPlaylistTestCase):
             playlist_sharing_service.download_shared_attachment,
             token,
             str(attachment.id),
-            "note.png",
         )
 
     def test_download_refused_on_a_task_outside_the_playlist(self):
@@ -775,7 +773,6 @@ class SharedCommentTestCase(SharedPlaylistTestCase):
             playlist_sharing_service.download_shared_attachment,
             token,
             attachment_id,
-            "note.png",
         )
 
 

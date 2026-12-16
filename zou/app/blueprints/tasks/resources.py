@@ -985,7 +985,6 @@ class OpenTasksResource(MethodView, ArgsMixin):
                 ("start_date", None, False, str),
                 ("due_date", None, False, str),
                 ("priority", None, False, int),
-                ("group_by", None, False, str),
                 ("page", None, False, int),
                 ("limit", 100, False, int),
             ]

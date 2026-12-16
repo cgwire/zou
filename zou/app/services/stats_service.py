@@ -306,7 +306,6 @@ def get_episode_retake_stats_for_project(project_id, only_assigned=False):
             results,
             str(episode_id),
             str(task_type_id),
-            is_retake,
             is_done,
             retake_count,
             nb_frames,
@@ -403,7 +402,6 @@ def _add_evolution_stats(
     results,
     episode_id,
     task_type_id,
-    is_retake,
     is_done,
     retake_count,
     nb_frames,
@@ -419,7 +417,7 @@ def _add_evolution_stats(
         max_retake_count = results[key1][key2]["max_retake_count"]
         evolution_data = results[key1][key2]["evolution"]
         # A task counts as a retake at each take up to its retake count. At
-        # the later takes, it counts as done or other. is_retake is not used.
+        # the later takes, it counts as done or other.
         for i in range(1, max_retake_count + 1):
             take_number = str(i)
             if take_number not in evolution_data:

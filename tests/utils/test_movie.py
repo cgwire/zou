@@ -468,7 +468,7 @@ class MovieTestCase(unittest.TestCase):
             videos.append((video, None))
 
         out = str(Path(self.tmpdir) / "out-tmcd.mp4")
-        result = movie.build_playlist_movie(videos, out, 320, 240, fps=25)
+        result = movie.build_playlist_movie(videos, out, 320, 240)
         self.assertTrue(result.get("success"))
         self.assertFalse(result.get("message"))
         self.assertEqual(movie.get_movie_size(out), (320, 240))
@@ -502,7 +502,7 @@ class MovieTestCase(unittest.TestCase):
             videos.append((video, None))
 
         out = str(Path(self.tmpdir) / "out-audio-first.mp4")
-        result = movie.build_playlist_movie(videos, out, 320, 240, fps=25)
+        result = movie.build_playlist_movie(videos, out, 320, 240)
         self.assertTrue(result.get("success"))
         self.assertFalse(result.get("message"))
         self.assertEqual(movie.get_movie_size(out), (320, 240))
@@ -541,7 +541,7 @@ class MovieTestCase(unittest.TestCase):
             videos.append((normalized, None))
 
         out = str(Path(self.tmpdir) / "out-frame_count.mp4")
-        result = movie.build_playlist_movie(videos, out, 320, 240, fps=24)
+        result = movie.build_playlist_movie(videos, out, 320, 240)
         self.assertTrue(result.get("success"))
         self.assertFalse(result.get("message"))
         probe = ffmpeg.probe(out, select_streams="v", count_frames=None)
@@ -614,7 +614,7 @@ class MovieTestCase(unittest.TestCase):
                     )
                     out = str(Path(self.tmpdir) / "out-mixed.mp4")
                     result = movie.build_playlist_movie(
-                        [(path, None) for path in paths], out, 320, 240, fps=25
+                        [(path, None) for path in paths], out, 320, 240
                     )
                     self.assertTrue(result["success"])
                     self.assertFalse(result["message"])
@@ -637,7 +637,6 @@ class MovieTestCase(unittest.TestCase):
             out,
             320,
             240,
-            fps=25,
         )
 
         self.assertTrue(result["success"])

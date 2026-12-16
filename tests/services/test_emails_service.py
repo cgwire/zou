@@ -431,7 +431,7 @@ class SenderTestCase(EmailsServiceTestCase):
                 )
             ),
             "reply": lambda: emails_service.send_reply_notification(
-                person_id, author_id, self.comment, self.task_dict, self.reply
+                person_id, author_id, self.task_dict, self.reply
             ),
             "comment": lambda: emails_service.send_comment_notification(
                 person_id, author_id, self.comment, self.task_dict

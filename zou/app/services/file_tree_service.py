@@ -45,12 +45,11 @@ _FILE_TREE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def get_working_file_name(
-    task, mode="working", software=None, output_type=None, name="", revision=1
+    task, mode="working", software=None, name="", revision=1
 ):
     """
     Render the working file name of the given task with the file name
-    template of its project. output_type is accepted to match the output
-    variant. The working templates have no <OutputType> token.
+    template of its project.
     """
     entity = entities_service.get_entity(task["entity_id"])
     project = get_project_of_entity(entity)
@@ -145,7 +144,6 @@ def get_working_folder_path(
     task,
     mode="working",
     software=None,
-    output_type=None,
     name="",
     revision=1,
     sep=os.sep,

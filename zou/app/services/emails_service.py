@@ -310,7 +310,7 @@ def get_task_descriptors(person_id, task):
     return author, task_name, task_url
 
 
-def send_reply_notification(person_id, author_id, comment, task, reply):
+def send_reply_notification(person_id, author_id, task, reply):
     """
     Send a notification email to the person that has the given person ID.
     The email says that a new reply was posted. The email content uses the

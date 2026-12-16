@@ -290,7 +290,7 @@ class SharedPlaylistAttachmentFileResource(MethodView):
         """
         try:
             return playlist_sharing_service.download_shared_attachment(
-                token, attachment_file_id, file_name
+                token, attachment_file_id
             )
         except playlist_sharing_service.GuestCommentNotFound:
             return {"error": "Attachment not found"}, 404
