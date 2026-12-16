@@ -53,3 +53,10 @@ class DesktopLoginLogsTestCase(ApiDBTestCase):
         self.post(self.path, {"date": self.now()}, 403)
         self.log_in_admin()
         self.assertEqual(self.get(self.path), [])
+
+    def test_a_manager_cannot_read_the_logs_of_someone_else(self):
+        self.generate_fixture_user_manager()
+        self.log_in_manager()
+        self.get(self.path, 403)
+        own_path = f"/data/persons/{self.user_manager['id']}"
+        self.assertEqual(self.get(f"{own_path}/desktop-login-logs"), [])

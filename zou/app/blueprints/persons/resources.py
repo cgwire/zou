@@ -133,13 +133,7 @@ class DesktopLoginsResource(MethodView):
         """
         Get desktop login logs
         """
-        current_user = persons_service.get_current_user()
-        if (
-            current_user["id"] != person_id
-            and not permissions.has_manager_permissions()
-        ):
-            raise permissions.PermissionDenied
-
+        permissions_service.check_person_access(person_id)
         persons_service.get_person(person_id)
         return persons_service.get_desktop_login_logs(person_id)
 
