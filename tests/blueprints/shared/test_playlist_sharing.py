@@ -1062,6 +1062,34 @@ class GuestCommentTestCase(PlaylistSharingTestCase):
         self.assertEqual(len(result["attachment_files"]), 1)
         self.assertEqual(result["attachment_files"][0]["name"], "th01.png")
 
+    def test_the_attachments_of_a_guest_are_limited(self):
+        link, guest, comment = self._guest_comment()
+        path = self.shared_path(
+            link["token"], f"/comments/{comment['id']}/attachments"
+        )
+
+        def attach(nb_files, size=1):
+            data = {
+                f"file-{index}": (io.BytesIO(b"a" * size), f"{index}.txt")
+                for index in range(nb_files)
+            }
+            return self.app.post(
+                path, data={**data, "guest_id": guest["id"]}
+            ).status_code
+
+        with mock.patch.object(
+            playlist_sharing_service, "MAX_GUEST_ATTACHMENT_SIZE", 1000
+        ):
+            self.assertEqual(attach(1, size=1001), 400)
+            self.assertEqual(attach(1, size=20_000), 413)
+            self.assertEqual(attach(9, size=1), 201)
+            self.assertEqual(attach(2), 400)
+            self.assertEqual(attach(1), 201)
+        self.assertEqual(
+            AttachmentFile.query.filter_by(comment_id=comment["id"]).count(),
+            10,
+        )
+
     def test_the_comment_list_carries_guest_attachments(self):
         """
         The list is what the page reloads from: an attachment missing there

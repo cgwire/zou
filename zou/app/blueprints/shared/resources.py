@@ -264,6 +264,11 @@ class SharedPlaylistCommentAttachmentsResource(MethodView):
         if not share_link.get("can_comment", True):
             return {"error": "Comments are disabled for this link"}, 403
 
+        # Before the form is read: the server stores the body while it reads.
+        request.max_content_length = (
+            playlist_sharing_service.MAX_ATTACHMENTS_PER_GUEST_COMMENT
+            * playlist_sharing_service.MAX_GUEST_ATTACHMENT_SIZE
+        )
         guest_id = request.form.get("guest_id") or (
             request.args.get("guest_id")
         )
