@@ -632,6 +632,16 @@ class AssetInstanceTestCase(BreakdownTestCase):
             "Rabbit_0005",
         )
 
+    def test_an_instance_enters_a_shot_once(self):
+        instance = self.new_scene_instance(self.asset_id)
+        self.new_shot_instance(instance["id"])
+        self.new_shot_instance(instance["id"])
+
+        instances = breakdown_service.get_asset_instances_for_shot(
+            self.shot_id
+        )
+        self.assertEqual(len(instances[str(self.asset_id)]), 1)
+
     def test_the_instances_of_a_scene_are_numbered_in_order(self):
         self.assertEqual(
             breakdown_service.get_asset_instances_for_scene(self.scene_id), {}

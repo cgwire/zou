@@ -1214,6 +1214,8 @@ def add_asset_instance_to_shot(shot_id, asset_instance_id):
                 f"Asset instance {asset_instance_id} is not in the project "
                 "of the shot."
             )
+    if asset_instance in shot.instance_casting:
+        return shot.serialize()
     shot.instance_casting.append(asset_instance)
     shot.save()
 
