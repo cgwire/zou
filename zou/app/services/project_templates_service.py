@@ -58,6 +58,14 @@ PRODUCTION_SETTING_FIELDS = [
     "is_client_task_panel_visible",
 ]
 
+TASK_TYPE_LINK_COLUMNS = (
+    "priority",
+    "hd_bitrate_compression",
+    "ld_bitrate_compression",
+    "is_client_visible",
+)
+TASK_STATUS_LINK_COLUMNS = ("priority", "roles_for_board", "is_client_allowed")
+
 
 def clear_project_template_cache():
     """
@@ -812,97 +820,120 @@ def create_template_from_project(project_id, name, description=None):
     template_data["data"] = dict(project.data) if project.data else None
     template_data["metadata_descriptors"] = _snapshot_descriptors(project_id)
 
-    try:
-        template = ProjectTemplate.create(**template_data)
-    except IntegrityError:
-        raise WrongParameterException(
-            "A project template with this name already exists"
-        )
-
-    # Make a snapshot of the link tables.
     from zou.app.models.project import (
+        ProjectAssetTypeLink,
         ProjectAssetTypeTaskTypeLink,
+        ProjectPreviewBackgroundFileLink,
+        ProjectStatusAutomationLink,
         ProjectTaskStatusLink,
         ProjectTaskTypeLink,
         ProjectTaskTypeTaskStatusLink,
     )
 
-    task_type_links = ProjectTaskTypeLink.get_all_by(project_id=project_id)
-    for link in task_type_links:
-        ProjectTemplateTaskTypeLink.create(
-            project_template_id=template.id,
-            task_type_id=link.task_type_id,
-            priority=link.priority,
-            hd_bitrate_compression=link.hd_bitrate_compression,
-            ld_bitrate_compression=link.ld_bitrate_compression,
-            is_client_visible=link.is_client_visible,
+    try:
+        template = ProjectTemplate.create_no_commit(**template_data)
+        db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        raise WrongParameterException(
+            "A project template with this name already exists"
         )
 
-    task_status_links = ProjectTaskStatusLink.get_all_by(project_id=project_id)
-    for link in task_status_links:
-        ProjectTemplateTaskStatusLink.create(
-            project_template_id=template.id,
-            task_status_id=link.task_status_id,
-            priority=link.priority,
-            roles_for_board=link.roles_for_board,
-            is_client_allowed=link.is_client_allowed,
+    # Make a snapshot of the link tables, in the same commit as the
+    # template.
+    owner = {"project_template_id": template.id}
+    try:
+        _copy_missing_links(
+            ProjectTemplateTaskTypeLink,
+            ProjectTaskTypeLink.query.filter_by(project_id=project_id),
+            "task_type_id",
+            TASK_TYPE_LINK_COLUMNS,
+            **owner,
         )
-
-    for asset_type in project.asset_types:
-        db.session.add(
-            ProjectTemplateAssetTypeLink(
-                project_template_id=template.id,
-                asset_type_id=asset_type.id,
+        _copy_missing_links(
+            ProjectTemplateTaskStatusLink,
+            ProjectTaskStatusLink.query.filter_by(project_id=project_id),
+            "task_status_id",
+            TASK_STATUS_LINK_COLUMNS,
+            **owner,
+        )
+        _copy_missing_links(
+            ProjectTemplateAssetTypeLink,
+            ProjectAssetTypeLink.query.filter_by(project_id=project_id),
+            "asset_type_id",
+            **owner,
+        )
+        _copy_missing_links(
+            ProjectTemplateAssetTypeTaskTypeLink,
+            _links_in_settings(
+                ProjectAssetTypeTaskTypeLink.query.filter_by(
+                    project_id=project_id
+                ),
+                project,
+            ),
+            "asset_type_id",
+            ("task_type_id",),
+            **owner,
+        )
+        _copy_missing_links(
+            ProjectTemplateTaskTypeTaskStatusLink,
+            _status_links_in_settings(
+                ProjectTaskTypeTaskStatusLink.query.filter_by(
+                    project_id=project_id
+                ),
+                project,
+            ),
+            "task_type_id",
+            ("task_status_id",),
+            **owner,
+        )
+        _copy_missing_links(
+            ProjectTemplateStatusAutomationLink,
+            ProjectStatusAutomationLink.query.filter_by(project_id=project_id),
+            "status_automation_id",
+            **owner,
+        )
+        _copy_missing_links(
+            ProjectTemplatePreviewBackgroundFileLink,
+            ProjectPreviewBackgroundFileLink.query.filter_by(
+                project_id=project_id
+            ),
+            "preview_background_file_id",
+            **owner,
+        )
+        if project.default_preview_background_file_id is not None:
+            template.default_preview_background_file_id = (
+                project.default_preview_background_file_id
             )
-        )
-
-    for link in _links_in_settings(
-        ProjectAssetTypeTaskTypeLink.query.filter_by(project_id=project_id),
-        project,
-    ):
-        db.session.add(
-            ProjectTemplateAssetTypeTaskTypeLink(
-                project_template_id=template.id,
-                asset_type_id=link.asset_type_id,
-                task_type_id=link.task_type_id,
-            )
-        )
-
-    for link in _status_links_in_settings(
-        ProjectTaskTypeTaskStatusLink.query.filter_by(project_id=project_id),
-        project,
-    ):
-        db.session.add(
-            ProjectTemplateTaskTypeTaskStatusLink(
-                project_template_id=template.id,
-                task_type_id=link.task_type_id,
-                task_status_id=link.task_status_id,
-            )
-        )
-
-    for automation in project.status_automations:
-        db.session.add(
-            ProjectTemplateStatusAutomationLink(
-                project_template_id=template.id,
-                status_automation_id=automation.id,
-            )
-        )
-
-    for background in project.preview_background_files:
-        db.session.add(
-            ProjectTemplatePreviewBackgroundFileLink(
-                project_template_id=template.id,
-                preview_background_file_id=background.id,
-            )
-        )
-    if project.default_preview_background_file_id is not None:
-        template.default_preview_background_file_id = (
-            project.default_preview_background_file_id
-        )
-    db.session.commit()
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
 
     _notify_template_change(template.id, action="new")
     return template.serialize()
+
+
+def _copy_missing_links(model, links, key, columns=(), **owner):
+    """
+    Add to the session a `model` row of the owner for each link whose `key`
+    value the owner does not have yet. Copy `key` and `columns` from the
+    link. Do not commit.
+    """
+    existing = {
+        value
+        for (value,) in model.query.filter_by(**owner).with_entities(
+            getattr(model, key)
+        )
+    }
+    db.session.add_all(
+        model(
+            **owner,
+            **{column: getattr(link, column) for column in (key, *columns)},
+        )
+        for link in links
+        if getattr(link, key) not in existing
+    )
 
 
 def _snapshot_descriptors(project_id):
@@ -979,153 +1010,104 @@ def apply_template_to_project(project_id, template_id, override_settings=None):
     elif template.data is not None:
         settings_to_apply["data"] = dict(template.data)
 
-    if settings_to_apply:
-        project.update(settings_to_apply)
-
     from zou.app.models.project import (
         ProjectAssetTypeLink,
         ProjectAssetTypeTaskTypeLink,
+        ProjectPreviewBackgroundFileLink,
         ProjectStatusAutomationLink,
         ProjectTaskStatusLink,
         ProjectTaskTypeLink,
         ProjectTaskTypeTaskStatusLink,
     )
 
-    for link in ProjectTemplateTaskTypeLink.get_all_by(
-        project_template_id=template.id
-    ):
-        existing = ProjectTaskTypeLink.get_by(
-            project_id=project.id, task_type_id=link.task_type_id
+    # One commit: an error leaves the project as it was, not half
+    # configured. The links are additive: an existing link stays, and an
+    # asset type or a task type that already has its workflow or its task
+    # statuses in the project keeps them.
+    owner = {"project_id": project.id}
+    try:
+        if settings_to_apply:
+            project.update_no_commit(settings_to_apply)
+        _copy_missing_links(
+            ProjectTaskTypeLink,
+            ProjectTemplateTaskTypeLink.query.filter_by(
+                project_template_id=template.id
+            ),
+            "task_type_id",
+            TASK_TYPE_LINK_COLUMNS,
+            **owner,
         )
-        if existing is None:
-            ProjectTaskTypeLink.create(
-                project_id=project.id,
-                task_type_id=link.task_type_id,
-                priority=link.priority,
-                hd_bitrate_compression=link.hd_bitrate_compression,
-                ld_bitrate_compression=link.ld_bitrate_compression,
-                is_client_visible=link.is_client_visible,
-            )
-
-    for link in ProjectTemplateTaskStatusLink.get_all_by(
-        project_template_id=template.id
-    ):
-        existing = ProjectTaskStatusLink.get_by(
-            project_id=project.id, task_status_id=link.task_status_id
+        _copy_missing_links(
+            ProjectTaskStatusLink,
+            ProjectTemplateTaskStatusLink.query.filter_by(
+                project_template_id=template.id
+            ),
+            "task_status_id",
+            TASK_STATUS_LINK_COLUMNS,
+            **owner,
         )
-        if existing is None:
-            ProjectTaskStatusLink.create(
-                project_id=project.id,
-                task_status_id=link.task_status_id,
-                priority=link.priority,
-                roles_for_board=link.roles_for_board,
-                is_client_allowed=link.is_client_allowed,
-            )
-
-    for link in ProjectTemplateAssetTypeLink.query.filter_by(
-        project_template_id=template.id
-    ).all():
-        existing = ProjectAssetTypeLink.query.filter_by(
-            project_id=project.id, asset_type_id=link.asset_type_id
-        ).first()
-        if existing is None:
-            new_link = ProjectAssetTypeLink(
-                project_id=project.id, asset_type_id=link.asset_type_id
-            )
-            db.session.add(new_link)
-
-    # Additive, like the other links: if the project already sets a workflow
-    # for an asset type, this workflow does not change.
-    asset_types_with_workflow = {
-        link.asset_type_id
-        for link in ProjectAssetTypeTaskTypeLink.query.filter_by(
-            project_id=project.id
-        ).all()
-    }
-    for link in _links_in_settings(
-        ProjectTemplateAssetTypeTaskTypeLink.query.filter_by(
-            project_template_id=template.id
-        ),
-        template,
-    ):
-        if link.asset_type_id not in asset_types_with_workflow:
-            db.session.add(
-                ProjectAssetTypeTaskTypeLink(
-                    project_id=project.id,
-                    asset_type_id=link.asset_type_id,
-                    task_type_id=link.task_type_id,
-                )
-            )
-
-    # Additive too: a task type that already has its task statuses in the
-    # project keeps them.
-    task_types_with_statuses = {
-        link.task_type_id
-        for link in ProjectTaskTypeTaskStatusLink.query.filter_by(
-            project_id=project.id
-        ).all()
-    }
-    for link in _status_links_in_settings(
-        ProjectTemplateTaskTypeTaskStatusLink.query.filter_by(
-            project_template_id=template.id
-        ),
-        template,
-    ):
-        if link.task_type_id not in task_types_with_statuses:
-            db.session.add(
-                ProjectTaskTypeTaskStatusLink(
-                    project_id=project.id,
-                    task_type_id=link.task_type_id,
-                    task_status_id=link.task_status_id,
-                )
-            )
-
-    for link in ProjectTemplateStatusAutomationLink.query.filter_by(
-        project_template_id=template.id
-    ).all():
-        existing = ProjectStatusAutomationLink.query.filter_by(
-            project_id=project.id,
-            status_automation_id=link.status_automation_id,
-        ).first()
-        if existing is None:
-            new_link = ProjectStatusAutomationLink(
-                project_id=project.id,
-                status_automation_id=link.status_automation_id,
-            )
-            db.session.add(new_link)
-
-    from zou.app.models.project import ProjectPreviewBackgroundFileLink
-
-    for link in ProjectTemplatePreviewBackgroundFileLink.query.filter_by(
-        project_template_id=template.id
-    ).all():
-        existing = ProjectPreviewBackgroundFileLink.query.filter_by(
-            project_id=project.id,
-            preview_background_file_id=link.preview_background_file_id,
-        ).first()
-        if existing is None:
-            new_link = ProjectPreviewBackgroundFileLink(
-                project_id=project.id,
-                preview_background_file_id=link.preview_background_file_id,
-            )
-            db.session.add(new_link)
-
-    db.session.commit()
-
-    # If the template has a default background and the target does not, apply
-    # it.
-    if (
-        template.default_preview_background_file_id is not None
-        and "default_preview_background_file_id" not in override_settings
-        and project.default_preview_background_file_id is None
-    ):
-        project.update(
-            {
-                "default_preview_background_file_id": (
-                    template.default_preview_background_file_id
-                )
-            }
+        _copy_missing_links(
+            ProjectAssetTypeLink,
+            ProjectTemplateAssetTypeLink.query.filter_by(
+                project_template_id=template.id
+            ),
+            "asset_type_id",
+            **owner,
         )
+        _copy_missing_links(
+            ProjectAssetTypeTaskTypeLink,
+            _links_in_settings(
+                ProjectTemplateAssetTypeTaskTypeLink.query.filter_by(
+                    project_template_id=template.id
+                ),
+                template,
+            ),
+            "asset_type_id",
+            ("task_type_id",),
+            **owner,
+        )
+        _copy_missing_links(
+            ProjectTaskTypeTaskStatusLink,
+            _status_links_in_settings(
+                ProjectTemplateTaskTypeTaskStatusLink.query.filter_by(
+                    project_template_id=template.id
+                ),
+                template,
+            ),
+            "task_type_id",
+            ("task_status_id",),
+            **owner,
+        )
+        _copy_missing_links(
+            ProjectStatusAutomationLink,
+            ProjectTemplateStatusAutomationLink.query.filter_by(
+                project_template_id=template.id
+            ),
+            "status_automation_id",
+            **owner,
+        )
+        _copy_missing_links(
+            ProjectPreviewBackgroundFileLink,
+            ProjectTemplatePreviewBackgroundFileLink.query.filter_by(
+                project_template_id=template.id
+            ),
+            "preview_background_file_id",
+            **owner,
+        )
+        # If the template has a default background and the target does
+        # not, apply it.
+        if (
+            template.default_preview_background_file_id is not None
+            and "default_preview_background_file_id" not in override_settings
+            and project.default_preview_background_file_id is None
+        ):
+            project.default_preview_background_file_id = (
+                template.default_preview_background_file_id
+            )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
 
     descriptors_snapshot = template.metadata_descriptors or []
     for descriptor in descriptors_snapshot:
