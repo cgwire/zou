@@ -19,7 +19,6 @@ from zou.app import db
 from zou.app.exceptions import (
     CommentNotFoundException,
     ModelWithRelationsDeletionException,
-    PreviewBackgroundFileNotFoundException,
     PreviewFileNotFoundException,
 )
 from zou.app.models.asset_instance import AssetInstance
@@ -471,21 +470,6 @@ def _restore_entity_main_preview(entity):
             main_preview_file = None
     if main_preview_file is None:
         tasks_service.unset_entity_main_preview(entity.id)
-
-
-def remove_preview_background_file_by_id(
-    preview_background_file_id, force=False
-):
-    """
-    Remove all the files related to the preview background file that has the
-    given ID, and its entry in the database.
-    """
-    preview_background_file = PreviewBackgroundFile.get(
-        preview_background_file_id
-    )
-    if preview_background_file is None:
-        raise PreviewBackgroundFileNotFoundException
-    return remove_preview_background_file(preview_background_file, force=force)
 
 
 def remove_empty_preview_background_file(preview_background_file_id):

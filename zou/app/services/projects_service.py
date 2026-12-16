@@ -108,9 +108,7 @@ def open_project_ids():
     return [project["id"] for project in open_projects()]
 
 
-def get_projects_with_extra_data(
-    query, for_client=False, vendor_departments=None
-):
+def get_projects_with_extra_data(query):
     """
     Run the given project query and return the projects as dicts with
     their extra data:
@@ -124,7 +122,7 @@ def get_projects_with_extra_data(
     projects_list = with_project_relations(query).all()
     project_ids = [project.id for project in projects_list]
     return serialize_projects_with_extra_data(
-        projects_list, [(project_ids, for_client, vendor_departments)]
+        projects_list, [(project_ids, False, None)]
     )
 
 

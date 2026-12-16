@@ -71,7 +71,6 @@ def get_working_file_name(
 def get_output_file_name(
     entity,
     mode="output",
-    software=None,
     output_type=None,
     task_type=None,
     name="",
@@ -91,7 +90,6 @@ def get_output_file_name(
         mode,
         entity=entity,
         task_type=task_type,
-        software=software,
         output_type=output_type,
         name=name,
         revision=revision,
@@ -178,7 +176,6 @@ def get_working_folder_path(
 def get_output_folder_path(
     entity,
     mode="output",
-    software=None,
     output_type=None,
     task_type=None,
     name="",
@@ -200,7 +197,6 @@ def get_output_folder_path(
         folder_template,
         entity=entity,
         task_type=task_type,
-        software=software,
         output_type=output_type,
         name=name,
         representation=representation,

@@ -64,21 +64,19 @@ def clear_person_cache():
 
 
 @cache.memoize_function(120)
-def get_persons(minimal=False, include_guests=False):
+def get_persons(minimal=False):
     """
     Return all the persons of the database as safe dicts. If minimal is
     set, return minimal dicts. Never include the preview accounts.
 
-    By default, do not include the guests (created by the shared playlist
-    flow). They are not part of the studio team. Else, they show in the
-    user context payload, the people page and many person dropdowns. To
-    include them, give ``include_guests=True``.
+    Do not include the guests (created by the shared playlist flow). They
+    are not part of the studio team. Else, they show in the user context
+    payload, the people page and many person dropdowns.
     """
     persons = []
     query = Person.query.options(selectinload(Person.departments))
     query = query.filter(Person.preview_project_id.is_(None))
-    if not include_guests:
-        query = query.filter(Person.is_guest.is_(False))
+    query = query.filter(Person.is_guest.is_(False))
     for person in query.all():
         if minimal:
             persons.append(person.present_minimal(relations=True))
@@ -392,15 +390,15 @@ def get_person_by_email_raw(email):
 
 
 @cache.memoize_function(120)
-def get_person_by_email(email, unsafe=False, relations=False):
+def get_person_by_email(email, unsafe=False):
     """
     Return the person that has the given email as a dict.
     """
     person = get_person_by_email_raw(email)
     if unsafe:
-        return person.serialize(relations=relations)
+        return person.serialize()
     else:
-        return person.serialize_safe(relations=relations)
+        return person.serialize_safe()
 
 
 def is_email_used(email, exclude_id=None):

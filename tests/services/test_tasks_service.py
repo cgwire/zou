@@ -426,18 +426,6 @@ class TaskTypeReaderTestCase(TaskTestCase):
         task_types = tasks_service.get_task_types_for_entity(self.asset.id)
         self.assertEqual(len(task_types), 1)
 
-    def test_get_task_types_for_shot(self):
-        task_types = tasks_service.get_task_types_for_shot(self.shot.id)
-        self.assertEqual(len(task_types), 1)
-        self.assertEqual(task_types[0]["id"], str(self.task_type_animation.id))
-
-    def test_get_task_types_for_scene(self):
-        self.generate_fixture_scene()
-        self.generate_fixture_scene_task()
-        task_types = tasks_service.get_task_types_for_scene(self.scene.id)
-        self.assertEqual(len(task_types), 1)
-        self.assertEqual(task_types[0]["id"], str(self.task_type_animation.id))
-
     def test_get_task_types_for_sequence(self):
         self.generate_fixture_sequence_task()
         task_types = tasks_service.get_task_types_for_sequence(

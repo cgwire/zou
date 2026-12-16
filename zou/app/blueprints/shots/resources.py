@@ -188,7 +188,7 @@ class ShotTaskTypesResource(MethodView):
         shot = shots_service.get_shot(shot_id)
         permissions_service.check_project_access(shot["project_id"])
         permissions_service.check_entity_access(shot["id"])
-        return tasks_service.get_task_types_for_shot(shot_id)
+        return tasks_service.get_task_types_for_entity(shot_id)
 
 
 class ShotTasksResource(MethodView, ArgsMixin):
@@ -861,7 +861,7 @@ class SceneTaskTypesResource(MethodView):
         scene = shots_service.get_scene(scene_id)
         permissions_service.check_project_access(scene["project_id"])
         permissions_service.check_entity_access(scene["id"])
-        return tasks_service.get_task_types_for_scene(scene_id)
+        return tasks_service.get_task_types_for_entity(scene_id)
 
 
 class SceneTasksResource(MethodView):

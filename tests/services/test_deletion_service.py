@@ -9,7 +9,6 @@ from zou.app import db
 from zou.app.exceptions import (
     CommentNotFoundException,
     ModelWithRelationsDeletionException,
-    PreviewBackgroundFileNotFoundException,
     PreviewFileNotFoundException,
 )
 from zou.app.models.attachment_file import AttachmentFile
@@ -406,10 +405,6 @@ class RemovePreviewFileTestCase(DeletionTestCase):
     def test_remove_preview_file_by_id_not_found(self):
         with self.assertRaises(PreviewFileNotFoundException):
             deletion_service.remove_preview_file_by_id(UNKNOWN)
-
-    def test_remove_preview_background_file_not_found(self):
-        with self.assertRaises(PreviewBackgroundFileNotFoundException):
-            deletion_service.remove_preview_background_file_by_id(UNKNOWN)
 
 
 class RestoreMainPreviewTestCase(DeletionTestCase):

@@ -158,12 +158,12 @@ def get_tasks_for_shot(shot_id, relations=False):
     return get_task_dicts_for_entity(shot["id"], relations=relations)
 
 
-def get_tasks_for_scene(scene_id, relations=False):
+def get_tasks_for_scene(scene_id):
     """
     Return all tasks of the given scene.
     """
     scene = shots_service.get_scene(scene_id)
-    return get_task_dicts_for_entity(scene["id"], relations=relations)
+    return get_task_dicts_for_entity(scene["id"])
 
 
 def get_tasks_for_sequence(sequence_id, relations=False):
@@ -436,20 +436,6 @@ def add_last_comments_to_tasks(tasks):
         task["last_comment"] = task_comment_map.get(task["id"], {})
 
 
-def get_task_types_for_shot(shot_id):
-    """
-    Return all task types that have a task linked to the given shot.
-    """
-    return get_task_types_for_entity(shot_id)
-
-
-def get_task_types_for_scene(scene_id):
-    """
-    Return all task types that have a task linked to the given scene.
-    """
-    return get_task_types_for_entity(scene_id)
-
-
 def get_task_types_for_sequence(sequence_id):
     """
     Return all task types that have a task linked to the given sequence.
@@ -464,13 +450,6 @@ def get_task_types_for_sequence(sequence_id):
         .all()
     )
     return fields.serialize_models(task_types)
-
-
-def get_task_types_for_asset(asset_id):
-    """
-    Return all task types that have a task linked to the given asset.
-    """
-    return get_task_types_for_entity(asset_id)
 
 
 def get_task_types_for_episode(episode_id):
@@ -489,13 +468,6 @@ def get_task_types_for_episode(episode_id):
         .all()
     )
     return fields.serialize_models(task_types)
-
-
-def get_task_types_for_concept(concept_id):
-    """
-    Return all task types that have a task linked to the given concept.
-    """
-    return get_task_types_for_entity(concept_id)
 
 
 def get_task_types_for_entity(entity_id):
@@ -523,13 +495,6 @@ def get_task_types_for_project(project_id):
         .all()
     )
     return fields.serialize_models(task_types)
-
-
-def get_task_types_for_edit(edit_id):
-    """
-    Return all task types that have a task linked to the given edit.
-    """
-    return get_task_types_for_entity(edit_id)
 
 
 def get_next_preview_revision(task_id):
@@ -897,7 +862,7 @@ def create_tasks_for_entity(entity, task_types=None):
     )
 
 
-def create_task(task_type, entity, name="main"):
+def create_task(task_type, entity):
     """
     Create a new task for the given task type and entity. If the task
     already exists, return None.
@@ -912,7 +877,7 @@ def create_task(task_type, entity, name="main"):
         except RuntimeError:
             current_user_id = None
         task = Task.create(
-            name=name,
+            name="main",
             duration=0,
             estimation=0,
             completion_rate=0,

@@ -239,13 +239,6 @@ class PersonListTestCase(PersonsTestCase):
             str(guest.id),
             [person["id"] for person in persons_service.get_persons()],
         )
-        self.assertIn(
-            str(guest.id),
-            [
-                person["id"]
-                for person in persons_service.get_persons(include_guests=True)
-            ],
-        )
 
     def test_get_active_persons(self):
         # Created last and sorting first, so the order is the query's and

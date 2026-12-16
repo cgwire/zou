@@ -507,7 +507,7 @@ def _apply_open_tasks_filters(query, filters):
     return query
 
 
-def get_open_tasks(filters, order_by=None, limit=200, page=None):
+def get_open_tasks(filters, limit=200, page=None):
     """
     Return a page of the tasks of open projects that match the given
     filters. The page is a dict with data, stats, limit, is_more and page.
@@ -574,8 +574,6 @@ def get_open_tasks(filters, order_by=None, limit=200, page=None):
     query = _apply_open_tasks_filters(query, filters)
     query_stats = _apply_open_tasks_filters(query_stats, filters)
 
-    if order_by is not None:
-        query = query.order_by(order_by)
     # The ID makes the order total: without it, two pages can overlap.
     query = query.order_by(Task.id)
 
