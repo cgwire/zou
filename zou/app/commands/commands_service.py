@@ -811,15 +811,17 @@ def generate_preview_extra(
         episodes = []
     with app.app_context():
         preview_maintenance_service.generate_preview_extra(
-            project=project,
-            entity_id=entity_id,
-            episodes=episodes,
-            only_shots=only_shots,
-            only_assets=only_assets,
-            force_regenerate_tiles=force_regenerate_tiles,
-            with_thumbnails=with_thumbnails,
-            with_metadata=with_metadata,
-            with_tiles=with_tiles,
+            preview_maintenance_service.PreviewExtraOptions(
+                project=project,
+                entity_id=entity_id,
+                episodes=episodes,
+                only_shots=only_shots,
+                only_assets=only_assets,
+                force_regenerate_tiles=force_regenerate_tiles,
+                with_thumbnails=with_thumbnails,
+                with_metadata=with_metadata,
+                with_tiles=with_tiles,
+            ),
             progress=get_progress("Generating preview extras", progress),
         )
 

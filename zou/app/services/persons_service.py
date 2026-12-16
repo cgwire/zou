@@ -174,17 +174,13 @@ def get_person_raw(person_id):
 
 
 @cache.memoize_function(120)
-def get_person(
-    person_id, unsafe=False, relations=True, minimal=False, with_email=False
-):
+def get_person(person_id, relations=True, minimal=False, with_email=False):
     """
     Return the given person as a dict. A minimal dict gets the email only if
     with_email is True.
     """
     person = get_person_raw(person_id)
-    if unsafe:
-        return person.serialize(relations=relations)
-    elif minimal and with_email:
+    if minimal and with_email:
         return person.present_minimal_with_email(relations=relations)
     elif minimal:
         return person.present_minimal(relations=relations)
@@ -578,16 +574,15 @@ def create_person(
     studio_id=None,
     country=None,
     active=True,
-    serialize=True,
 ):
     """
     Create a person entry in the database. This function does not change
     the password. Thus, give an encrypted password. Index the person, emit
     person:new and clear the person cache.
 
-    Return the serialized person, with an access token for a bot. If
-    serialize is False, return the active record. If the expiration date is
-    in the past or not valid, raise WrongParameterException.
+    Return the serialized person, with an access token for a bot. If the
+    expiration date is in the past or not valid, raise
+    WrongParameterException.
     """
     if departments is None:
         departments = []
@@ -639,16 +634,12 @@ def create_person(
         "Person created",
         extra={"person_id": str(person.id), "email": email},
     )
-    if serialize:
-        if is_bot:
-            return {
-                "access_token": access_token,
-                **person.serialize(relations=True),
-            }
-        else:
-            return person.serialize(relations=True)
-    else:
-        return person
+    if is_bot:
+        return {
+            "access_token": access_token,
+            **person.serialize(relations=True),
+        }
+    return person.serialize(relations=True)
 
 
 def update_password(email, password):

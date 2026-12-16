@@ -1,6 +1,8 @@
+import dataclasses
 import logging
 import os
 from collections import Counter
+from typing import Optional
 
 import redis
 from sqlalchemy.orm import aliased
@@ -301,34 +303,43 @@ def _has_stored_tile(preview_file_id):
     )
 
 
-def generate_preview_extra(
-    project=None,
-    entity_id=None,
-    episodes=None,
-    only_shots=False,
-    only_assets=False,
-    force_regenerate_tiles=False,
-    with_tiles=False,
-    with_metadata=False,
-    with_thumbnails=False,
-    progress=None,
-):
+@dataclasses.dataclass
+class PreviewExtraOptions:
+    """
+    The previews that generate_preview_extra selects (project, entity_id,
+    episodes, only_shots, only_assets) and the extras that it builds
+    (with_tiles, with_metadata, with_thumbnails).
+    """
+
+    project: Optional[str] = None
+    entity_id: Optional[str] = None
+    episodes: Optional[list] = None
+    only_shots: bool = False
+    only_assets: bool = False
+    with_tiles: bool = False
+    with_metadata: bool = False
+    with_thumbnails: bool = False
+    force_regenerate_tiles: bool = False
+
+
+def generate_preview_extra(options=None, progress=None):
     """
     Process the mp4 and png previews of open projects that are not
     broken, missing or processing. For each preview, do these steps:
-    - build the tiles (with_tiles)
-    - calculate the size data again (with_metadata)
-    - build the thumbnails (with_thumbnails).
+    - build the tiles (options.with_tiles)
+    - calculate the size data again (options.with_metadata)
+    - build the thumbnails (options.with_thumbnails).
     Return the number of previews found.
     """
+    options = options or PreviewExtraOptions()
     progress = progress or NullProgress()
     logger.info("Generating preview extras...")
     query = _build_preview_extra_query(
-        project=project,
-        entity_id=entity_id,
-        episodes=episodes,
-        only_shots=only_shots,
-        only_assets=only_assets,
+        project=options.project,
+        entity_id=options.entity_id,
+        episodes=options.episodes,
+        only_shots=options.only_shots,
+        only_assets=options.only_assets,
     )
 
     total = query.count()
@@ -381,20 +392,20 @@ def generate_preview_extra(
                         config, file_store, "original", preview_file
                     )
                 )
-            if with_tiles:
+            if options.with_tiles:
                 preview_files_service.generate_tiles(
                     file_store,
                     preview_file,
                     preview_file_path,
                     total,
                     index + 1,
-                    force=force_regenerate_tiles,
+                    force=options.force_regenerate_tiles,
                 )
-            if with_metadata:
+            if options.with_metadata:
                 _reset_preview_file_metadata(
                     preview_file, preview_file_path, total, index + 1
                 )
-            if with_thumbnails:
+            if options.with_thumbnails:
                 preview_files_service.generate_thumbnails(
                     preview_file, preview_file_path, total, index + 1
                 )

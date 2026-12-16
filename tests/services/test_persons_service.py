@@ -47,7 +47,7 @@ class PersonReadTestCase(PersonsTestCase):
     def test_get_person_hides_the_credentials(self):
         """
         Everything that authenticates a person is stripped unless the
-        caller asks for the unsafe form, which only the account owner's
+        caller serializes the raw person, which only the account owner's
         own routes do.
         """
         self.person.update({"totp_secret": "a-secret", "jti": "a-token-id"})
@@ -56,7 +56,7 @@ class PersonReadTestCase(PersonsTestCase):
         for field in ("password", "totp_secret", "jti", "otp_recovery_codes"):
             self.assertNotIn(field, safe)
 
-        unsafe = persons_service.get_person(self.person_id, unsafe=True)
+        unsafe = persons_service.get_person_raw(self.person_id).serialize()
         self.assertEqual(unsafe["totp_secret"], "a-secret")
 
     def test_get_person_by_email(self):
@@ -405,7 +405,7 @@ class PersonWriteTestCase(PersonsTestCase):
         self.assertNotIn("login_failed_attemps", person)
         self.assertNotIn("last_login_failed", person)
 
-        person = persons_service.get_person(self.person_id, unsafe=True)
+        person = persons_service.get_person_raw(self.person_id).serialize()
         self.assertIn("login_failed_attemps", person)
 
     def test_create_person(self):

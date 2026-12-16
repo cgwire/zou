@@ -513,7 +513,9 @@ class GeneratePreviewExtraTestCase(PreviewFileTestCase):
             side_effect=high_def_hiccup,
         ):
             preview_maintenance_service.generate_preview_extra(
-                with_metadata=True
+                preview_maintenance_service.PreviewExtraOptions(
+                    with_metadata=True
+                )
             )
         preview_file = PreviewFile.get(self.preview_file.id)
         self.assertEqual(preview_file.width, 1920)
@@ -528,7 +530,9 @@ class GeneratePreviewExtraTestCase(PreviewFileTestCase):
         preview_file = self.a_picture()
         path = store_original_picture(str(preview_file.id))
 
-        preview_maintenance_service.generate_preview_extra(with_metadata=True)
+        preview_maintenance_service.generate_preview_extra(
+            preview_maintenance_service.PreviewExtraOptions(with_metadata=True)
+        )
 
         preview_file = PreviewFile.get(preview_file.id)
         self.assertEqual(
@@ -543,7 +547,9 @@ class GeneratePreviewExtraTestCase(PreviewFileTestCase):
         store_original_picture(preview_file_id)
 
         preview_maintenance_service.generate_preview_extra(
-            with_thumbnails=True
+            preview_maintenance_service.PreviewExtraOptions(
+                with_thumbnails=True
+            )
         )
 
         self.assertTrue(
@@ -563,7 +569,11 @@ class GeneratePreviewExtraTestCase(PreviewFileTestCase):
             "generate_tile",
             return_value=tile_path,
         ):
-            preview_maintenance_service.generate_preview_extra(with_tiles=True)
+            preview_maintenance_service.generate_preview_extra(
+                preview_maintenance_service.PreviewExtraOptions(
+                    with_tiles=True
+                )
+            )
 
         self.assertTrue(file_store.exists_picture("tiles", preview_file_id))
 
