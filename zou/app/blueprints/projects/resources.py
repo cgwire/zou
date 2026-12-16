@@ -901,9 +901,7 @@ class ProductionTimeSpentsResource(MethodView, ArgsMixin):
         """
         Get production time spents
         """
-        permissions_service.check_project_access(project_id)
-        permissions_service.block_access_to_client()
-        permissions_service.block_access_to_vendor()
+        permissions_service.check_manager_project_access(project_id)
         return time_spents_service.get_time_spents_for_project(
             project_id, **self.get_paging()
         )
