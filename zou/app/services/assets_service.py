@@ -523,13 +523,16 @@ def create_asset(
 ):
     """
     Create a new asset from the given parameters, index it and emit an
-    asset:new event. If source_id is shorter than a UUID, ignore it. A bulk
+    asset:new event. If source_id is shorter than a UUID, ignore it. If it is
+    not an episode of the project, raise WrongParameterException. A bulk
     import passes index=False and indexes all its assets at the end.
     """
     project = projects_service.get_project_raw(project_id)
     asset_type = entity_types_service.get_asset_type_raw(asset_type_id)
     if source_id is not None and len(source_id) < 36:
         source_id = None
+    if source_id is not None:
+        entities_service.check_episode_of_project(source_id, project_id)
     asset = Entity.create(
         project_id=project_id,
         entity_type_id=asset_type_id,

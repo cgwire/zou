@@ -1,7 +1,10 @@
+import uuid
+
 from tests.base import ApiDBTestCase
 from tests.services.cases import AssetsTestCase
 from zou.app.exceptions import (
     AssetNotFoundException,
+    WrongParameterException,
 )
 from zou.app.models.entity import Entity, EntityLink
 from zou.app.services import (
@@ -288,6 +291,27 @@ class SharedAssetTestCase(AssetsTestCase):
     """
     An asset of one production cast into the shots of another one.
     """
+
+    def test_create_asset_refuses_an_episode_of_another_project(self):
+        self.generate_fixture_project_standard()
+        elsewhere = self.generate_fixture_episode(
+            "E01", project_id=self.project_standard.id
+        )
+        for source_id in [
+            str(elsewhere.id),
+            str(self.shot.id),
+            str(uuid.uuid4()),
+        ]:
+            with self.subTest(source_id=source_id):
+                with self.assertRaises(WrongParameterException):
+                    assets_service.create_asset(
+                        self.project.id,
+                        self.asset_type.id,
+                        "Lamp",
+                        "",
+                        {},
+                        source_id=source_id,
+                    )
 
     def test_set_shared_assets_of_an_asset_type(self):
         character = self.a_character()

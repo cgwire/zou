@@ -6,6 +6,7 @@ from zou.app import db
 from zou.app.exceptions import (
     EntityLinkNotFoundException,
     EntityNotFoundException,
+    WrongParameterException,
 )
 from zou.app.models.entity import Entity, EntityConceptLink, EntityLink
 from zou.app.models.entity_type import EntityType
@@ -329,6 +330,25 @@ def remove_entity_links_no_commit(entity):
     EntityLink.delete_all_by_no_commit(entity_out_id=entity["id"])
     EntityConceptLink.delete_all_by_no_commit(entity_in_id=entity["id"])
     EntityConceptLink.delete_all_by_no_commit(entity_out_id=entity["id"])
+
+
+def check_episode_of_project(episode_id, project_id):
+    """
+    If the given ID is not an episode of the given project, raise
+    WrongParameterException.
+    """
+    try:
+        episode = get_entity(episode_id)
+    except EntityNotFoundException:
+        episode = None
+    if (
+        episode is None
+        or not entity_types_service.is_episode(episode)
+        or episode["project_id"] != str(project_id)
+    ):
+        raise WrongParameterException(
+            f"{episode_id} is not an episode of this project."
+        )
 
 
 def get_entity_raw(entity_id):
