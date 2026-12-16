@@ -67,6 +67,21 @@ class TasksResource(BaseModelsResource, ArgsMixin):
             )
         return query
 
+    def get_filterable_column_names(self):
+        """
+        A client gets the studio fields of a task blank. Without this, the
+        filters tell their values: ?estimation=960 gives only the tasks that
+        match.
+        """
+        names = super().get_filterable_column_names()
+        if not user_service.get_project_ids_with_roles("client"):
+            return names
+        return [
+            name
+            for name in names
+            if name not in entities_service.CLIENT_BLANK_TASK_VALUES
+        ]
+
     def serialize_list(self, entries, relations=False):
         tasks = super().serialize_list(entries, relations=relations)
         client_project_ids = set(

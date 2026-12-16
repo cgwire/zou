@@ -66,6 +66,11 @@ class TaskTestCase(ApiDBTestCase):
         tasks = self.get("data/tasks")
         self.assertEqual(len(tasks), 3)
         self.assertEqual({task["assigner_id"] for task in tasks}, {None})
+        for query in ["estimation=0", f"assignees={artist_id}"]:
+            self.get(f"data/tasks?{query}", 400)
+        self.assertEqual(
+            len(self.get(f"data/tasks?project_id={self.project.id}")), 3
+        )
 
     def test_create_task(self):
         data = {
