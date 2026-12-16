@@ -468,3 +468,41 @@ class SearchFilterGroupTestCase(SavedSearchTestCase):
                 search_filters_service.remove_filter,
                 "wrong",
             )
+
+    def test_a_private_group_takes_the_filters_of_its_owner_only(self):
+        with self.as_user(self.user_manager):
+            group = self.a_group()
+        with self.as_user(self.user_cg_artist):
+            search_filter = self.a_filter()
+            self.assertRaises(
+                SearchFilterGroupNotFoundException,
+                self.a_filter,
+                "two",
+                search_filter_group_id=group["id"],
+            )
+            self.assertRaises(
+                SearchFilterGroupNotFoundException,
+                search_filters_service.update_filter,
+                search_filter["id"],
+                {"search_filter_group_id": group["id"]},
+            )
+
+    def test_sharing_a_group_leaves_the_filters_of_others_private(self):
+        with self.as_user(self.user_manager):
+            group = self.a_group()
+        with self.as_user(self.user_cg_artist):
+            search_filter = self.a_filter()
+        # Such a row comes from before the check on the owner of the group.
+        SearchFilter.get(search_filter["id"]).update(
+            {"search_filter_group_id": group["id"]}
+        )
+
+        with self.as_user(self.user_manager):
+            search_filters_service.update_filter_group(
+                group["id"], {"is_shared": True}
+            )
+
+        self.assertEqual(self.sharings(group, search_filter), (True, False))
+        self.assertIsNone(
+            SearchFilter.get(search_filter["id"]).search_filter_group_id
+        )

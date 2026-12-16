@@ -123,6 +123,7 @@ def create_filter(
 
     if search_filter_group_id is not None:
         search_filter_group = _get_group(search_filter_group_id)
+        _check_group_accepts_owner(search_filter_group, current_user["id"])
         _check_group_is_in_project(search_filter_group, project_id)
         if is_shared != search_filter_group.is_shared:
             raise WrongParameterException(
@@ -180,6 +181,9 @@ def update_filter(search_filter_id, data):
         if str(search_filter_group_id) != str(
             search_filter.search_filter_group_id
         ):
+            _check_group_accepts_owner(
+                search_filter_group, search_filter.person_id
+            )
             _check_group_is_in_project(
                 search_filter_group, search_filter.project_id
             )
@@ -392,6 +396,7 @@ def update_filter_group(search_filter_group_id, data):
     _check_new_name_is_free(search_filter_group, data)
 
     former_department_id = search_filter_group.department_id
+    was_shared = search_filter_group.is_shared
     search_filter_group.update(data)
 
     if str(search_filter_group.department_id) != str(former_department_id):
@@ -415,12 +420,27 @@ def update_filter_group(search_filter_group_id, data):
         # group, not of the body. update_filter refuses all changes to a
         # filter whose is_shared is not the same as its group. If the
         # values are different, the filters stay locked permanently.
-        if (
-            SearchFilter.query.filter_by(
-                search_filter_group_id=search_filter_group_id
-            ).update({"is_shared": search_filter_group.is_shared})
-            > 0
-        ):
+        # This applies to the filters of the owner in the project of the
+        # group only. If the group changes, the other filters leave it and
+        # keep their value: the caller does not decide for them.
+        group_filters = SearchFilter.query.filter_by(
+            search_filter_group_id=search_filter_group_id
+        )
+        changed = 0
+        if search_filter_group.is_shared != was_shared:
+            changed = group_filters.filter(
+                or_(
+                    SearchFilter.person_id != search_filter_group.person_id,
+                    SearchFilter.project_id.is_distinct_from(
+                        search_filter_group.project_id
+                    ),
+                )
+            ).update({"search_filter_group_id": None})
+        changed += group_filters.filter_by(
+            person_id=search_filter_group.person_id,
+            project_id=search_filter_group.project_id,
+        ).update({"is_shared": search_filter_group.is_shared})
+        if changed > 0:
             SearchFilter.query.session.commit()
             clear_filter_cache()
 
@@ -532,6 +552,17 @@ def _get_group(search_filter_group_id):
     if search_filter_group is None:
         raise SearchFilterGroupNotFoundException
     return search_filter_group
+
+
+def _check_group_accepts_owner(search_filter_group, person_id):
+    """
+    Only the owner of a private group can put filters in it. For all other
+    persons, the group does not exist.
+    """
+    if not search_filter_group.is_shared and str(
+        search_filter_group.person_id
+    ) != str(person_id):
+        raise SearchFilterGroupNotFoundException
 
 
 def _check_group_is_in_project(search_filter_group, project_id):
