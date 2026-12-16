@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import Field
 
+from zou.app.blueprints.comments.schemas import ChecklistItem
 from zou.app.utils.validation import BaseSchema, OptionalUUID
 
 
@@ -53,7 +54,7 @@ class CreateGuestCommentSchema(BaseSchema):
         "",
         description="Comment body",
     )
-    checklist: Optional[List[Any]] = Field(
+    checklist: Optional[List[ChecklistItem]] = Field(
         None,
         description="Optional checklist entries attached to the comment",
     )
@@ -70,7 +71,7 @@ class EditGuestCommentSchema(BaseSchema):
 
     guest_id: UUID = Field(..., description="Guest unique identifier")
     text: Optional[str] = Field(None, description="New comment body")
-    checklist: Optional[List[Any]] = Field(
+    checklist: Optional[List[ChecklistItem]] = Field(
         None, description="New checklist entries"
     )
     task_status_id: Optional[UUID] = Field(
