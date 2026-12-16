@@ -756,7 +756,8 @@ class BaseNewPreviewFilePicture:
         """
         file_name_parts = uploaded_file.filename.split(".")
         extension = file_name_parts.pop().lower()
-        original_file_name = ".".join(file_name_parts)
+        # The column holds 250 characters.
+        original_file_name = ".".join(file_name_parts)[:250]
         preview_file = None
         if extension in ALLOWED_PICTURE_EXTENSION:
             try:
@@ -2011,7 +2012,8 @@ class CreatePreviewBackgroundFileResource(MethodView):
 
         file_name_parts = uploaded_file.filename.split(".")
         extension = file_name_parts.pop().lower()
-        original_file_name = ".".join(file_name_parts)
+        # The column holds 250 characters.
+        original_file_name = ".".join(file_name_parts)[:250]
 
         if extension in ALLOWED_PREVIEW_BACKGROUND_EXTENSION:
             metadata = preview_files_service.save_preview_background_file(

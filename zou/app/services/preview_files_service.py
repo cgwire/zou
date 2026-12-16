@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import shutil
 import time
 
@@ -53,6 +54,9 @@ logger = logging.getLogger(__name__)
 
 
 REMOTE_NORMALIZE_VERSION = 2
+# The control characters, the characters that a file system refuses, and the
+# quote that ends a name in an ffmpeg concat script.
+UNSAFE_FILE_NAME_CHARACTERS = re.compile(r"[\x00-\x1f\x7f/\\:*?\"<>|']")
 # Seconds before each new attempt of a preview processing job if its
 # upload to the object storage failed on authentication (Keystone down).
 # During this time, the uploaded file waits in PENDING_UPLOADS_FOLDER,
@@ -1610,7 +1614,13 @@ def get_preview_file_name(preview_file_id):
         organisation["use_original_file_name"]
         and preview_file.get("original_name", None) is not None
     ):
-        name = preview_file["original_name"]
+        # The uploader chose this name, and it becomes the name of temporary
+        # files, of zip entries and of lines in the ffmpeg scripts.
+        name = UNSAFE_FILE_NAME_CHARACTERS.sub(
+            "_", preview_file["original_name"]
+        )
+        # A file system accepts 255 bytes, with the affixes of the callers.
+        name = name.encode("utf-8")[:200].decode("utf-8", "ignore")
     else:
         name = (
             f"{project['name']}_{entity_name}_{task_type['name']}_v"
