@@ -824,7 +824,7 @@ def send_email_otp(person):
     """
     count_key = f"email-otp-count-{person['email']}"
     count = int(
-        auth_tokens_store.get(count_key) or random.randint(1, 999999999999)
+        auth_tokens_store.get(count_key) or 1 + secrets.randbelow(10**12)
     )
     otp = pyotp.HOTP(person["email_otp_secret"]).at(count)
     auth_tokens_store.add(count_key, count, ttl=60 * 5)
