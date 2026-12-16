@@ -12,6 +12,7 @@ from zou.app.exceptions import (
     PreviewBackgroundFileNotFoundException,
     PreviewFileNotFoundException,
 )
+from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.comment import Comment
 from zou.app.models.entity import Entity
 from zou.app.models.event import ApiEvent
@@ -193,6 +194,14 @@ class RemoveTaskTestCase(DeletionTestCase):
         itself, the output files before the working file they come from.
         """
         self.generate_fixture_comment()
+        attachment_file_id = str(
+            AttachmentFile.create(
+                name="notes.txt",
+                extension="txt",
+                size=1,
+                comment_id=self.comment["id"],
+            ).id
+        )
         working_file_id = str(self.generate_fixture_working_file().id)
         self.generate_fixture_output_type()
         output_file = self.generate_fixture_output_file()
@@ -217,6 +226,7 @@ class RemoveTaskTestCase(DeletionTestCase):
 
         self.assertLessEqual(
             {
+                ("attachments", attachment_file_id),
                 ("output", output_file_id),
                 ("working", working_file_id),
             },
@@ -225,6 +235,7 @@ class RemoveTaskTestCase(DeletionTestCase):
                 for call in remove_file.mock_calls
             },
         )
+        self.assertIsNone(AttachmentFile.get(attachment_file_id))
         self.assertIsNone(WorkingFile.get(working_file_id))
         self.assertIsNone(OutputFile.get(output_file_id))
         self.assertIsNone(Subscription.get(subscription_id))

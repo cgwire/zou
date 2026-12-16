@@ -194,6 +194,8 @@ def _remove_task(task_id, force, restore_main):
             news_service.delete_news(
                 News.get_all_by(comment_id=comment.id), project_id
             )
+            for attachment in list(comment.attachment_files):
+                attachment_files_service.remove_attachment_file(attachment)
             comment.delete()
 
         subscriptions = Subscription.query.filter_by(task_id=task_id)
