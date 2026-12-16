@@ -1522,7 +1522,10 @@ class BaseThumbnailResource(MethodView):
         tmp_folder = config.TMP_DIR
         uploaded_file = request.files["file"]
         thumbnail_path = thumbnail_utils.save_file(
-            tmp_folder, instance_id, uploaded_file
+            tmp_folder,
+            instance_id,
+            uploaded_file,
+            max_pixels=thumbnail_utils.MAX_AVATAR_PIXELS,
         )
         preview_files_service.store_thumbnail(
             instance_id, thumbnail_path, self.size
