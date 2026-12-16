@@ -285,8 +285,9 @@ authorization bugs in this codebase.
 
 Two more traps in the same family:
 
-- `check_entity_access(entity_id)` is **only a vendor filter**. It returns
-  `True` immediately for every other role and never looks at the project. It
+- `check_entity_access(entity_id)` is **only a vendor and client filter**: a
+  vendor needs a task on the entity, a client never reaches a concept. It
+  returns `True` for every other role and never looks at the project. It
   complements `check_project_access`, it never replaces it.
 - `check_person_access(person_id)` is **admin or self**, nothing else.
 - Prefer the `check_*` variants that raise over the `has_*` booleans. When you

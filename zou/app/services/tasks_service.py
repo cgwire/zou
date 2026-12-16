@@ -88,12 +88,29 @@ def get_department_from_task(task_id):
     return departments_service.get_department_from_task_type(task.task_type_id)
 
 
-def filter_tasks_by_projects(query, projects_filter, vendor_project_ids):
+def filter_tasks_by_projects(
+    query, projects_filter, vendor_project_ids, client_project_ids
+):
     """
     Return the given task query limited by the given project filter. On the
     given vendor projects, keep only the tasks assigned to the current user.
+    On the given client projects, remove the tasks of the concepts.
     """
     query = query.join(Project).filter(projects_filter)
+    if client_project_ids:
+        # An alias, because the episode filter also joins Entity.
+        Concept = aliased(Entity)
+        concept_ids = db.session.query(Concept.id).filter(
+            Concept.entity_type_id.in_(
+                entity_types_service.get_concept_item_type_ids()
+            )
+        )
+        query = query.filter(
+            or_(
+                Task.project_id.not_in(client_project_ids),
+                Task.entity_id.not_in(concept_ids),
+            )
+        )
     if vendor_project_ids:
         query = query.filter(
             or_(

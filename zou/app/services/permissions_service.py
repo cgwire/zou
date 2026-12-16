@@ -256,11 +256,13 @@ def mask_metadata_for_vendor(entity_type, entities, project_id=None):
 
 def check_entity_access(entity_id):
     """
-    Return True if the current user is not a vendor, or has an assigned
-    task on the given entity. If not, raise PermissionDenied. This check
-    filters vendors only and does not check the project. Call
-    check_project_access first.
+    If the current user is a vendor without an assigned task on the given
+    entity, or a client and the entity is a concept, raise PermissionDenied.
+    If not, return True. This check filters vendors and clients only and
+    does not check the project. Call check_project_access first.
     """
+    if permissions.has_client_permissions() and is_concept_item(entity_id):
+        raise permissions.PermissionDenied
     is_allowed = not permissions.has_vendor_permissions()
     if not is_allowed:
         nb_tasks = (
@@ -272,6 +274,18 @@ def check_entity_access(entity_id):
             raise permissions.PermissionDenied
         is_allowed = True
     return is_allowed
+
+
+def is_concept_item(entity_id):
+    """
+    Return True if the given entity is a concept or a concept folder. The
+    clients see neither of them.
+    """
+    entity = entities_service.get_entity(str(entity_id))
+    return (
+        entity["entity_type_id"]
+        in entity_types_service.get_concept_item_type_ids()
+    )
 
 
 def check_vendor_asset_instance_access(asset_instance, temporal_entity_id):
@@ -432,14 +446,17 @@ def can_access_task(person_id, task):
     the rule of check_task_access for all persons, not only for the
     current user. An admin can access all tasks. All other persons must
     be in the team of the project. A vendor must also have a task on the
-    entity.
+    entity. A client cannot access the task of a concept.
     """
     if persons_service.get_person(person_id)["role"] == "admin":
         return True
     project_id = str(task["project_id"])
     if str(person_id) not in projects_service.get_team_person_ids(project_id):
         return False
-    if get_project_role(person_id, project_id) != "vendor":
+    role = get_project_role(person_id, project_id)
+    if role == "client":
+        return not is_concept_item(task["entity_id"])
+    if role != "vendor":
         return True
     return (
         Task.query.filter(Task.entity_id == task["entity_id"])

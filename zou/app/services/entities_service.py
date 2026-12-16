@@ -417,13 +417,24 @@ def build_assigned_task_filter():
     )
 
 
-def filter_entities_by_projects(query, projects_filter, vendor_project_ids):
+def filter_entities_by_projects(
+    query, projects_filter, vendor_project_ids, client_project_ids
+):
     """
     Return the given entity query limited by the given project filter. On
     the given vendor projects, keep only the entities with a task assigned
-    to the current user.
+    to the current user. On the given client projects, remove the concepts.
     """
     query = query.join(Project).filter(projects_filter)
+    if client_project_ids:
+        query = query.filter(
+            or_(
+                Entity.project_id.not_in(client_project_ids),
+                Entity.entity_type_id.not_in(
+                    entity_types_service.get_concept_item_type_ids()
+                ),
+            )
+        )
     if vendor_project_ids:
         assigned_entity_ids = Task.query.with_entities(Task.entity_id).filter(
             persons_service.build_assignee_filter()

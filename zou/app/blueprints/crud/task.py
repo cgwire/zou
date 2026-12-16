@@ -64,6 +64,7 @@ class TasksResource(BaseModelsResource, ArgsMixin):
                 query,
                 user_service.build_related_projects_filter(),
                 user_service.get_project_ids_with_roles("vendor"),
+                user_service.get_project_ids_with_roles("client"),
             )
         return query
 

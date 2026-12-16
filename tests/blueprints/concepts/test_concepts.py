@@ -145,6 +145,26 @@ class ConceptRoutesTestCase(ApiDBTestCase):
             with self.subTest(suffix=suffix):
                 self.get(f"data/concepts/{concept['id']}{suffix}", 403)
 
+    def test_the_generic_routes_hide_the_concepts_from_a_client(self):
+        concept, task = self.create_concept_with_task("Hidden")
+        self.generate_fixture_asset()
+        asset_task = self.generate_fixture_task()
+        self.add_to_team(self.generate_fixture_user_client())
+        self.log_in_client()
+        self.assertEqual(
+            [entity["id"] for entity in self.get("data/entities")],
+            [str(self.asset.id)],
+        )
+        self.assertEqual(
+            [task["id"] for task in self.get("data/tasks")],
+            [str(asset_task.id)],
+        )
+        self.get(f"data/entities/{concept['id']}", 403)
+        self.get(f"data/entities/{concept['id']}/preview-files", 403)
+        self.get(f"data/tasks/{task.id}", 403)
+        self.get(f"data/tasks/{task.id}/comments", 403)
+        self.get(f"data/entities/{self.asset.id}")
+
     def test_vendor_and_client_cannot_create_a_concept(self):
         self.add_to_team(
             self.generate_fixture_user_vendor(),

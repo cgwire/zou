@@ -56,7 +56,7 @@ Project/entity-level access is checked via `permissions_service`
 
 ```python
 permissions_service.check_project_access(project_id)         # team member
-permissions_service.check_entity_access(entity_id)           # vendor filter only
+permissions_service.check_entity_access(entity_id)           # vendor and client filter only
 permissions_service.check_manager_project_access(project_id) # manager of project
 ```
 
