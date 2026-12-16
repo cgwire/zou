@@ -297,21 +297,46 @@ class ImportCsvAssetsTestCase(ApiDBTestCase):
         self.assertIsNotNone(episode_id)
 
         type_name = EntityType.get(asset.entity_type_id).name
-        for header, cell, expected in [
-            ("", "", episode_id),
-            (",Episode", ",", None),
-        ]:
-            with self.subTest(header=header):
-                with tempfile.NamedTemporaryFile("w", suffix=".csv") as file:
-                    file.write(
-                        f"Type,Name,Description{header}\n"
-                        f"{type_name},Cassette Player,New{cell}\n"
-                    )
-                    file.flush()
-                    self.upload_file(f"{path}?update=true", file.name)
-                asset = Entity.get_by(name="Cassette Player")
-                self.assertEqual(asset.description, "New")
-                self.assertEqual(asset.source_id, expected)
+        with tempfile.NamedTemporaryFile("w", suffix=".csv") as file:
+            file.write(
+                "Type,Name,Description\n" f"{type_name},Cassette Player,New\n"
+            )
+            file.flush()
+            self.upload_file(f"{path}?update=true", file.name)
+        asset = Entity.get_by(name="Cassette Player")
+        self.assertEqual(asset.description, "New")
+        self.assertEqual(asset.source_id, episode_id)
+
+    def test_import_assets_reads_a_name_in_its_episode(self):
+        """
+        Two episodes can each have an asset with the same name: an update of
+        one took the other and moved it.
+        """
+        self.project.update({"production_type": "tvshow"})
+        path = f"/import/csv/projects/{self.project.id}/assets?update=true"
+        for descriptions in [("one", "two", "main"), ("1", "2", "3")]:
+            with tempfile.NamedTemporaryFile("w", suffix=".csv") as file:
+                file.write("Episode,Type,Name,Description\n")
+                for episode, description in zip(
+                    ("E01", "E02", "MP"), descriptions
+                ):
+                    file.write(f"{episode},Props,Lamp,{description}\n")
+                file.flush()
+                self.upload_file(path, file.name)
+            episodes = {
+                episode["id"]: episode["name"]
+                for episode in shots_service.get_episodes(
+                    {"project_id": self.project.id}
+                )
+            }
+            self.assertEqual(
+                {
+                    episodes.get(str(asset.source_id), "MP"): asset.description
+                    for asset in Entity.get_all_by(name="Lamp")
+                },
+                dict(zip(("E01", "E02", "MP"), descriptions)),
+            )
+            self.assertEqual(len(Entity.get_all_by(name="Lamp")), 3)
 
     def generate_person_descriptor(self):
         self.generate_fixture_person()

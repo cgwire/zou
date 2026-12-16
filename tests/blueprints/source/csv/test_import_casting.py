@@ -101,6 +101,33 @@ class ImportCsvCastingTestCase(ApiDBTestCase):
             len(EntityLink.get_all_by(entity_in_id=self.e01seq01sh01_id)), 2
         )
 
+    def test_an_asset_name_is_read_in_the_episode_of_the_row(self):
+        expected = {self.e01seq01sh01_id: self.asset_victor_id}
+        self.generate_fixture_asset(
+            "Victor", asset_type_id=self.asset_type_character.id
+        )
+        self.asset.update({"source_id": self.episode.id})
+        expected[self.e02seq01sh01_id] = self.asset.id
+        with tempfile.NamedTemporaryFile("w", suffix=".csv") as file:
+            file.write(
+                "Episode,Parent,Name,Asset Type,Asset,Occurences,Label\n"
+                "E01,SEQ01,SH01,Character,Victor,1,fixed\n"
+                "E02,SEQ01,SH01,Character,Victor,1,fixed\n"
+            )
+            file.flush()
+            self.upload_file(
+                f"/import/csv/projects/{self.project_id}/casting", file.name
+            )
+        self.assertEqual(
+            {
+                link.entity_in_id: link.entity_out_id
+                for link in EntityLink.query.filter(
+                    EntityLink.entity_in_id.in_(expected)
+                )
+            },
+            expected,
+        )
+
     def test_names_that_join_to_the_same_text_stay_distinct(self):
         self.generate_fixture_episode("E03")
         self.generate_fixture_sequence("1")

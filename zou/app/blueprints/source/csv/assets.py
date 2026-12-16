@@ -193,18 +193,15 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
         # The entity table is polymorphic. Without the type, the query could
         # find a sequence or an episode with the same name, and the update
         # would change its type.
-        entity = entities_service.find_entity_raw(
-            name=asset_values["name"],
-            project_id=asset_values["project_id"],
-            entity_type_id=entity_type_id,
-        )
+        lookup = {**asset_values}
+        # Two episodes can each have an asset with the same name. A file
+        # without this column, as the CSV export makes, says nothing about
+        # the episode of the asset.
+        if self.is_tv_show and "Episode" in row:
+            lookup["source_id"] = episode_id
+        entity = entities_service.find_entity_raw(**lookup)
 
         asset_new_values = {}
-
-        # A file without this column, as the CSV export makes, says nothing
-        # about the episode of the asset.
-        if "Episode" in row:
-            asset_new_values["source_id"] = episode_id
 
         description = row.get("Description", None)
         if description is not None:
