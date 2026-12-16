@@ -1,4 +1,5 @@
 import os
+import tempfile
 from unittest.mock import patch
 
 from tests.base import ApiDBTestCase
@@ -8,7 +9,12 @@ from zou.app.models.metadata_descriptor import MetadataDescriptor
 from zou.app.models.project import ProjectTaskTypeLink
 from zou.app.models.task import Task
 from zou.app.models.task_type import TaskType
-from zou.app.services import index_service, projects_service, shots_service
+from zou.app.services import (
+    index_service,
+    persons_service,
+    projects_service,
+    shots_service,
+)
 
 
 class ImportCsvShotsTestCase(ApiDBTestCase):
@@ -188,6 +194,32 @@ class ImportCsvShotsTestCase(ApiDBTestCase):
         self.upload_file(f"{path}?update=true", file_path_fixture)
         task = Task.get(tasks["S01"].id)
         self.assertEqual(len(task.assignees), 2)
+
+    def test_a_shared_full_name_is_the_one_of_the_active_person(self):
+        self.generate_fixture_person()
+        projects_service.add_task_type_setting(
+            self.project.id, self.task_type_animation.id
+        )
+        self.spare_fixtures_from_rollbacks()
+        homonym = persons_service.create_person(
+            "john.doe.2@gmail.com", b"", "John", "Doe", active=False
+        )
+        path = f"/import/csv/projects/{self.project.id}/shots"
+        with tempfile.NamedTemporaryFile("w", suffix=".csv") as file:
+            file.write(
+                "Sequence,Name,Animation assignations\nSE01,S01,John Doe\n"
+            )
+            file.flush()
+            self.upload_file(path, file.name)
+            (task,) = Task.query.all()
+            self.assertEqual(
+                [str(person.id) for person in task.assignees],
+                [str(self.person.id)],
+            )
+
+            persons_service.update_person(homonym["id"], {"active": True})
+            result = self.upload_file(f"{path}?update=true", file.name, 400)
+        self.assertIn("use the email", result["message"])
 
     def test_import_shots_unknown_assignation_fails(self):
         db.session.add(
