@@ -1003,26 +1003,6 @@ def renormalize_movie_preview_files(
     with app.app_context():
         if isinstance(preview_file_id, str):
             preview_file_id = [preview_file_id]
-
-        query = PreviewFile.query.order_by(PreviewFile.created_at.asc())
-
-        if not preview_file_id:
-            query = query.filter(PreviewFile.extension == "mp4")
-
-        if any((minutes, hours, days)):
-            since_date = datetime.datetime.now() - datetime.timedelta(
-                days=days or 0,
-                hours=hours or 0,
-                minutes=minutes or 0,
-            )
-            query = query.filter(PreviewFile.created_at >= since_date)
-
-        if preview_file_id:
-            query = query.filter(PreviewFile.id.in_(preview_file_id))
-
-        if project_id is not None:
-            query = query.join(Task).filter(Task.project_id == project_id)
-
         selected_statuses = []
         if all_broken:
             selected_statuses.append("broken")
@@ -1030,10 +1010,15 @@ def renormalize_movie_preview_files(
             selected_statuses.append("missing")
         if all_processing:
             selected_statuses.append("processing")
-        if selected_statuses:
-            query = query.filter(PreviewFile.status.in_(selected_statuses))
 
-        preview_files = query.all()
+        preview_files = _select_movie_preview_files(
+            preview_file_id,
+            project_id,
+            selected_statuses,
+            days=days,
+            hours=hours,
+            minutes=minutes,
+        )
         len_preview_files = len(preview_files)
         if len_preview_files == 0:
             output.fail("No preview file matches the options.")
@@ -1045,69 +1030,109 @@ def renormalize_movie_preview_files(
                     f"Zou renormalizes the preview file {preview_file_id} "
                     f"({i + 1}/{len_preview_files})..."
                 )
-                extension = preview_file.extension
-                uploaded_movie_path = os.path.join(
-                    config.TMP_DIR,
-                    f"{preview_file_id}.{extension}.tmp",
-                )
-                if not file_store.exists_movie("source", preview_file_id):
-                    raise _SourceMovieMissing(
-                        "The storage does not have the source movie."
-                    )
-                if config.FS_BACKEND == "local":
-                    shutil.copyfile(
-                        file_store.get_local_movie_path(
-                            "source", preview_file_id
-                        ),
-                        uploaded_movie_path,
-                    )
-                else:
-                    sync_files_service.download_file(
-                        uploaded_movie_path,
-                        "source",
-                        file_store.open_movie,
-                        str(preview_file_id),
-                    )
-                if (
-                    not os.path.exists(uploaded_movie_path)
-                    or os.path.getsize(uploaded_movie_path) == 0
-                ):
-                    raise RuntimeError(
-                        "The local copy of the source movie is missing "
-                        f"or empty: {uploaded_movie_path}"
-                    )
-                preview_files_service.dispatch_movie_processing(
-                    preview_file_id,
-                    uploaded_movie_path,
-                    normalize=True,
-                    add_source_to_file_store=False,
+                _renormalize_movie_preview_file(
+                    preview_file_id, preview_file.extension
                 )
             except Exception as e:
                 failures += 1
-                status = (
-                    "missing"
-                    if isinstance(e, _SourceMovieMissing)
-                    else "broken"
-                )
-                output.error(
-                    "The renormalization of the preview file "
-                    f"{preview_file_id} failed: {e}"
-                )
-                try:
-                    if status == "missing":
-                        preview_files_service.set_preview_file_as_missing(
-                            preview_file_id
-                        )
-                    else:
-                        preview_files_service.set_preview_file_as_broken(
-                            preview_file_id
-                        )
-                except Exception as mark_err:
-                    output.error(
-                        f"Zou cannot set the preview file "
-                        f"{preview_file_id} as {status}: {mark_err}"
-                    )
+                _mark_renormalization_failure(preview_file_id, e)
         return failures
+
+
+def _select_movie_preview_files(
+    preview_file_ids, project_id, statuses, days=None, hours=None, minutes=None
+):
+    """
+    Return the preview files to renormalize, oldest first. Without ids,
+    select only the mp4 previews.
+    """
+    query = PreviewFile.query.order_by(PreviewFile.created_at.asc())
+
+    if not preview_file_ids:
+        query = query.filter(PreviewFile.extension == "mp4")
+
+    if any((minutes, hours, days)):
+        since_date = datetime.datetime.now() - datetime.timedelta(
+            days=days or 0,
+            hours=hours or 0,
+            minutes=minutes or 0,
+        )
+        query = query.filter(PreviewFile.created_at >= since_date)
+
+    if preview_file_ids:
+        query = query.filter(PreviewFile.id.in_(preview_file_ids))
+
+    if project_id is not None:
+        query = query.join(Task).filter(Task.project_id == project_id)
+
+    if statuses:
+        query = query.filter(PreviewFile.status.in_(statuses))
+
+    return query.all()
+
+
+def _renormalize_movie_preview_file(preview_file_id, extension):
+    """
+    Copy the stored source movie of the preview file to a local temporary
+    file and send it to the movie processing. If the storage does not have
+    the source movie, raise _SourceMovieMissing.
+    """
+    uploaded_movie_path = os.path.join(
+        config.TMP_DIR,
+        f"{preview_file_id}.{extension}.tmp",
+    )
+    if not file_store.exists_movie("source", preview_file_id):
+        raise _SourceMovieMissing(
+            "The storage does not have the source movie."
+        )
+    if config.FS_BACKEND == "local":
+        shutil.copyfile(
+            file_store.get_local_movie_path("source", preview_file_id),
+            uploaded_movie_path,
+        )
+    else:
+        sync_files_service.download_file(
+            uploaded_movie_path,
+            "source",
+            file_store.open_movie,
+            str(preview_file_id),
+        )
+    if (
+        not os.path.exists(uploaded_movie_path)
+        or os.path.getsize(uploaded_movie_path) == 0
+    ):
+        raise RuntimeError(
+            "The local copy of the source movie is missing "
+            f"or empty: {uploaded_movie_path}"
+        )
+    preview_files_service.dispatch_movie_processing(
+        preview_file_id,
+        uploaded_movie_path,
+        normalize=True,
+        add_source_to_file_store=False,
+    )
+
+
+def _mark_renormalization_failure(preview_file_id, error):
+    """
+    Print the error and set the preview file as missing if the source movie
+    is not in the storage, else as broken.
+    """
+    status = "missing" if isinstance(error, _SourceMovieMissing) else "broken"
+    output.error(
+        "The renormalization of the preview file "
+        f"{preview_file_id} failed: {error}"
+    )
+    try:
+        if status == "missing":
+            preview_files_service.set_preview_file_as_missing(preview_file_id)
+        else:
+            preview_files_service.set_preview_file_as_broken(preview_file_id)
+    except Exception as mark_err:
+        output.error(
+            f"Zou cannot set the preview file "
+            f"{preview_file_id} as {status}: {mark_err}"
+        )
 
 
 def normalize_annotation_times(project_id=None, dry_run=False):
