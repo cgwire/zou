@@ -15,6 +15,7 @@ from zou.app import (
     init_saml_client,
     server_error,
     warn_about_overridden_settings,
+    warn_about_short_admin_token,
 )
 from zou.app.models.person import Person
 from zou.app.services import persons_service
@@ -59,6 +60,18 @@ class OverriddenSettingsWarningTestCase(unittest.TestCase):
         ):
             warn_about_overridden_settings(app, config_object)
         app.logger.warning.assert_not_called()
+
+
+class ShortAdminTokenWarningTestCase(unittest.TestCase):
+    def warn(self, token):
+        app = MagicMock()
+        warn_about_short_admin_token(app, MagicMock(ADMIN_TOKEN=token))
+        return app.logger.warning.called
+
+    def test_only_a_short_token_warns(self):
+        self.assertTrue(self.warn("secret"))
+        self.assertFalse(self.warn("x" * 32))
+        self.assertFalse(self.warn(""))
 
 
 class SamlClientStartupTestCase(unittest.TestCase):

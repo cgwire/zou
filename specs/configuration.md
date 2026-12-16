@@ -66,7 +66,7 @@ The JWT settings (7 days access, 15 days refresh, cookies and headers, `SameSite
 | `ENFORCE_2FA` | false | Require every account to set up a second factor; accounts without one get restricted tokens |
 | `2FA_EXEMPT_USERS` | (none) | Comma-separated emails exempt from `ENFORCE_2FA` |
 | `PROTECTED_ACCOUNTS` | (none) | Semicolon-separated emails that cannot be deactivated, deleted or changed by the sync and the imports |
-| `ADMIN_TOKEN` | (none) | When set, mounts `/admin/config/check`, a bearer-token route comparing the environment and the stored configuration |
+| `ADMIN_TOKEN` | (none) | When set, mounts `/admin/config/check`, a bearer-token route comparing the environment and the stored configuration. Use at least 32 random characters: the boot warns about a shorter value |
 
 ## LDAP
 

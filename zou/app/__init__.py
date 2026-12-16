@@ -40,6 +40,8 @@ from zou.app.utils.flask_utils import (
 from zou.app.utils.oidc import oidc_client_for
 from zou.app.utils.saml import saml_client_for
 
+ADMIN_TOKEN_MIN_LENGTH = 32
+
 # The extensions have no app at creation: create_app() attaches them to
 # an app. The models use `db.Model`, which does not need an app. Thus the
 # import of this module does not need a fully configured app.
@@ -419,6 +421,7 @@ def create_app(config_object=config, with_plugins=True):
     config_store.sync_config()
     load_api(app, with_plugins=with_plugins)
     warn_about_overridden_settings(app, config_object)
+    warn_about_short_admin_token(app, config_object)
 
     return app
 
@@ -455,6 +458,19 @@ def warn_about_overridden_settings(app, config_object):
             "PREVIEW_SAVE_SOURCE_FILE is off, but the movie normalization "
             "runs on a remote worker which reads the source movie from the "
             "object storage: source movies are uploaded there anyway."
+        )
+
+
+def warn_about_short_admin_token(app, config_object):
+    """
+    Log a warning if ADMIN_TOKEN is short enough to be guessed. Do not stop
+    the boot: the existing deployments must still start.
+    """
+    token = config_object.ADMIN_TOKEN
+    if token and len(token) < ADMIN_TOKEN_MIN_LENGTH:
+        app.logger.warning(
+            f"ADMIN_TOKEN is shorter than {ADMIN_TOKEN_MIN_LENGTH} "
+            "characters. Its route has no login: use a long random value."
         )
 
 
