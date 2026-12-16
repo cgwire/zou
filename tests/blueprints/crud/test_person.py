@@ -568,6 +568,32 @@ class PersonTestCase(PersonFixtureTestCase):
         self.assertEqual(person.phone, "0123")
         self.assertNotEqual(person.desktop_login, "ema.doe")
 
+    def test_artist_cannot_change_own_contract(self):
+        artist = self.generate_fixture_user_cg_artist()
+        before = Person.get(artist["id"]).serialize()
+        self.log_in_cg_artist()
+        self.put(
+            f"data/persons/{artist['id']}",
+            {
+                "contract_type": "freelance",
+                "daily_salary": 999,
+                "is_guest": True,
+                "position": "lead",
+                "seniority": "senior",
+                "phone": "0123",
+            },
+        )
+        person = Person.get(artist["id"]).serialize()
+        self.assertEqual(person["phone"], "0123")
+        for field in [
+            "contract_type",
+            "daily_salary",
+            "is_guest",
+            "position",
+            "seniority",
+        ]:
+            self.assertEqual(person[field], before[field], field)
+
     def test_artist_cannot_raise_own_role(self):
         artist_id = self.generate_fixture_user_cg_artist()["id"]
         self.log_in_cg_artist()

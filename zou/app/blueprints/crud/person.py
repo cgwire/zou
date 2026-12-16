@@ -420,6 +420,12 @@ class PersonResource(BaseModelResource, ArgsMixin):
             data.pop("saml_subject", None)
             data.pop("last_presence", None)
             data.pop("studio_id", None)
+            # A guest takes no seat and is not in the list of persons.
+            data.pop("is_guest", None)
+            data.pop("contract_type", None)
+            data.pop("daily_salary", None)
+            data.pop("position", None)
+            data.pop("seniority", None)
 
         if "role" in data and data["role"] not in [
             role for role, _ in ROLE_TYPES
