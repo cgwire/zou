@@ -144,7 +144,18 @@ class PreviewBackgroundFileTestCase(ApiDBTestCase):
 
         self.assertTrue(self.is_current_default())
 
-    # The upload route deletes the background whose file it refuses.
+    def test_a_refused_file_keeps_a_background_that_has_a_file(self):
+        background = self.post(
+            "data/preview-background-files", {"name": "with a file"}
+        )
+        self.upload_background(background, "sample.hdr")
+
+        self.upload_background(background, "th01.png", 400)
+
+        path = f"data/preview-background-files/{background['id']}"
+        self.assertEqual(self.get(path)["extension"], "hdr")
+
+    # The upload route deletes the new background whose file it refuses.
     def test_a_refused_file_leaves_the_current_default_background(self):
         background = self.create_default_background()
 

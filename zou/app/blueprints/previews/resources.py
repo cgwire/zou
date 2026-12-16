@@ -2037,9 +2037,7 @@ class CreatePreviewBackgroundFileResource(MethodView):
             current_app.logger.info(
                 f"Wrong file format, extension: {extension}"
             )
-            deletion_service.remove_preview_background_file_by_id(
-                instance_id, force=True
-            )
+            deletion_service.remove_empty_preview_background_file(instance_id)
             raise WrongParameterException(
                 f"Wrong file format, extension: {extension}"
             )

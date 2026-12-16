@@ -1115,8 +1115,8 @@ def save_preview_background_file(
     """
     Save the uploaded preview background file and, for an HDR file, its
     thumbnail in the file storage and clear their cached copies. Return its
-    size in a dict. On a failure, remove the preview background file and
-    raise WrongParameterException.
+    size in a dict. On a failure, raise WrongParameterException, and remove the
+    preview background file if it had no file before.
     """
     from zou.app import app as current_app
 
@@ -1147,9 +1147,7 @@ def save_preview_background_file(
         current_app.logger.error(
             f"Error while saving preview background file and thumbnail: {instance_id}"
         )
-        deletion_service.remove_preview_background_file_by_id(
-            instance_id, force=True
-        )
+        deletion_service.remove_empty_preview_background_file(instance_id)
         raise WrongParameterException(
             f"Error while saving preview background file and thumbnail: {instance_id}"
         )

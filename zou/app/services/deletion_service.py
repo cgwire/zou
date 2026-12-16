@@ -478,8 +478,7 @@ def remove_preview_background_file_by_id(
 ):
     """
     Remove all the files related to the preview background file that has the
-    given ID. Then remove the preview background file entry from the
-    database.
+    given ID, and its entry in the database.
     """
     preview_background_file = PreviewBackgroundFile.get(
         preview_background_file_id
@@ -489,14 +488,34 @@ def remove_preview_background_file_by_id(
     return remove_preview_background_file(preview_background_file, force=force)
 
 
+def remove_empty_preview_background_file(preview_background_file_id):
+    """
+    Remove the preview background file that has the given ID if it never got a
+    file. After a refused upload, a background that already has a valid file
+    keeps it.
+    """
+    preview_background_file = PreviewBackgroundFile.get(
+        preview_background_file_id
+    )
+    if (
+        preview_background_file is not None
+        and not preview_background_file.extension
+    ):
+        remove_preview_background_file(preview_background_file, force=True)
+
+
 def remove_preview_background_file(preview_background_file, force=False):
     """
-    Remove all the files related to the given preview background file. Then
-    remove the preview background file entry from the database.
+    Remove the given preview background file entry from the database. Then
+    remove all the files related to it.
     """
-    clear_preview_background_files(preview_background_file.id, force=force)
+    # The row first: if its removal fails, its files must still be there.
+    preview_background_file_dict = preview_background_file.serialize()
     preview_background_file.delete()
-    return preview_background_file.serialize()
+    clear_preview_background_files(
+        preview_background_file_dict["id"], force=force
+    )
+    return preview_background_file_dict
 
 
 def _remove_files_quietly(files, force=False):
