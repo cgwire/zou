@@ -666,6 +666,100 @@ def check_comment_access(comment_id, comment=None):
         return True
 
 
+def check_comment_update_access(comment, data):
+    """
+    Return True if the current user can change the given comment with the
+    given data. This applies to an admin, a manager on the project team, or
+    a team member who can read the comment and who changes only what their
+    role allows (see check_comment_field_changes). If not, raise
+    PermissionDenied. For all users but an admin, resolve the project role
+    as a side effect (see check_belong_to_project).
+    """
+    if permissions.has_admin_permissions():
+        return True
+    task = tasks_service.get_task(comment["object_id"], relations=True)
+    if not check_belong_to_project(task["project_id"]):
+        raise permissions.PermissionDenied
+    if permissions.has_manager_permissions():
+        return True
+
+    # The update returns the full comment and records its editor. Thus, if
+    # the user cannot read a comment, the user cannot edit it.
+    check_comment_access(comment["id"], comment=comment)
+    check_comment_field_changes(comment, data, task)
+    if "task_status_id" in data.keys():
+        check_comment_status_change(comment, data["task_status_id"])
+    return True
+
+
+def check_comment_field_changes(comment, data, task):
+    """
+    Raise PermissionDenied if a user below manager changes a field of the
+    comment that their role does not allow:
+    - for_client: never.
+    - pinned: only a supervisor of the task department.
+    - checklist: the author, an assignee of the task or a supervisor of the
+      task department.
+    - another field: only the author.
+    - person_id: only to the current user.
+    - object_id: never.
+    A supervisor with no department supervises all departments.
+    """
+    task_type = task_types_service.get_task_type(task["task_type_id"])
+    current_user = persons_service.get_current_user(relations=True)
+    if "for_client" in data.keys() and data["for_client"] != comment.get(
+        "for_client", False
+    ):
+        raise permissions.PermissionDenied
+
+    is_task_supervisor = permissions.has_supervisor_permissions() and (
+        current_user["departments"] == []
+        or task_type["department_id"] in current_user["departments"]
+    )
+    is_assigned = current_user["id"] in task["assignees"]
+    is_author = current_user["id"] == comment["person_id"]
+
+    if (
+        "pinned" in data.keys()
+        and data["pinned"] != comment["pinned"]
+        and not is_task_supervisor
+    ):
+        raise permissions.PermissionDenied
+
+    if (
+        "checklist" in data.keys()
+        and data["checklist"] != comment["checklist"]
+        and not (is_author or is_assigned or is_task_supervisor)
+    ):
+        raise permissions.PermissionDenied
+
+    if not is_author and len(set(data.keys()) - {"pinned", "checklist"}) > 0:
+        raise permissions.PermissionDenied
+
+    if "person_id" in data.keys() and data["person_id"] != current_user["id"]:
+        raise permissions.PermissionDenied
+
+    if (
+        "object_id" in data.keys()
+        and data["object_id"] != comment["object_id"]
+    ):
+        raise permissions.PermissionDenied
+
+
+def check_comment_status_change(comment, task_status_id):
+    """
+    Raise PermissionDenied if the current user cannot set the given status
+    through the comment. A status change needs task action access, because a
+    mentioned person can write a comment but cannot control the task. Also
+    check that the role can use the status, the same one included.
+    """
+    if str(task_status_id).lower() != str(comment["task_status_id"]).lower():
+        check_task_action_access(comment["object_id"])
+    project_id = tasks_service.get_task(comment["object_id"])["project_id"]
+    resolve_project_role(project_id)
+    check_task_status_access(task_status_id, project_id)
+
+
 def has_manager_project_access(project_id):
     """
     Return True if the current user is an admin, or a manager on the
@@ -870,54 +964,70 @@ def check_metadata_department_access(entity, new_data=None):
     ):
         is_allowed = True
     elif belongs and permissions.has_supervisor_permissions():
-        # Make sure that the supervisor changes only the columns that
-        # they are allowed to change.
-        allowed_columns = {"data"}
-        if len(set(new_data.keys()) - allowed_columns) == 0:
-            user_departments = persons_service.get_current_user(
-                relations=True
-            )["departments"]
-            if user_departments == []:
-                is_allowed = True
-            else:
-                entity_type = None
-                if entity_types_service.is_shot(entity):
-                    entity_type = "Shot"
-                elif entity_types_service.is_asset(
-                    entities_service.get_entity_raw(entity["id"])
-                ):
-                    entity_type = "Asset"
-                elif entity_types_service.is_edit(entity):
-                    entity_type = "Edit"
-                if entity_type:
-                    descriptors = [
-                        descriptor
-                        for descriptor in metadata_descriptors_service.get_metadata_descriptors(
-                            entity["project_id"]
-                        )
-                        if descriptor["entity_type"] == entity_type
-                    ]
-                    found_and_in_departments = False
-                    for descriptor_name in (new_data.get("data") or {}).keys():
-                        found_and_in_departments = False
-                        for descriptor in descriptors:
-                            if descriptor["field_name"] == descriptor_name:
-                                found_and_in_departments = (
-                                    len(
-                                        set(descriptor["departments"])
-                                        & set(user_departments)
-                                    )
-                                    > 0
-                                )
-                                break
-                        if not found_and_in_departments:
-                            break
-                    if found_and_in_departments:
-                        is_allowed = True
+        is_allowed = can_supervisor_write_metadata(entity, new_data)
 
     if not is_allowed:
         raise permissions.PermissionDenied
     return is_allowed
+
+
+def can_supervisor_write_metadata(entity, new_data):
+    """
+    Return True if new_data changes only the metadata (the data column) of
+    the entity, and if the current supervisor has no department or each
+    given metadata has a descriptor of one of their departments. Return
+    False if new_data gives no metadata and the supervisor has departments.
+    """
+    if len(set(new_data.keys()) - {"data"}) > 0:
+        return False
+    user_departments = persons_service.get_current_user(relations=True)[
+        "departments"
+    ]
+    if user_departments == []:
+        return True
+    entity_type = get_metadata_entity_type(entity)
+    if not entity_type:
+        return False
+    descriptors = [
+        descriptor
+        for descriptor in metadata_descriptors_service.get_metadata_descriptors(
+            entity["project_id"]
+        )
+        if descriptor["entity_type"] == entity_type
+    ]
+    field_names = (new_data.get("data") or {}).keys()
+    return len(field_names) > 0 and all(
+        is_descriptor_in_departments(descriptors, field_name, user_departments)
+        for field_name in field_names
+    )
+
+
+def get_metadata_entity_type(entity):
+    """
+    Return the entity type of the metadata descriptors that apply to the
+    entity: Shot, Asset or Edit. Return None for the other entities.
+    """
+    if entity_types_service.is_shot(entity):
+        return "Shot"
+    elif entity_types_service.is_asset(
+        entities_service.get_entity_raw(entity["id"])
+    ):
+        return "Asset"
+    elif entity_types_service.is_edit(entity):
+        return "Edit"
+    return None
+
+
+def is_descriptor_in_departments(descriptors, field_name, departments):
+    """
+    Return True if the first descriptor with the given field name belongs
+    to one of the given departments. Return False if no descriptor has this
+    field name.
+    """
+    for descriptor in descriptors:
+        if descriptor["field_name"] == field_name:
+            return len(set(descriptor["departments"]) & set(departments)) > 0
+    return False
 
 
 def check_task_department_access(task_id, person_id):
