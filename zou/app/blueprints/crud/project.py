@@ -17,7 +17,7 @@ from zou.app.services import (
     shots_service,
     user_service,
 )
-from zou.app.utils import events, fields, permissions
+from zou.app.utils import fields, permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/project.yml")
@@ -329,9 +329,7 @@ class ProjectResource(BaseModelResource, ArgsMixin):
             if force:
                 cascade_deletion_service.remove_project(instance_id)
             else:
-                cascade_deletion_service.remove_preview_account(instance_id)
-                project.delete()
-                events.emit("project:delete", {"project_id": project.id})
+                cascade_deletion_service.remove_empty_project(instance_id)
             self.post_delete(project_dict)
             return "", 204
 

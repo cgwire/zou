@@ -1,7 +1,7 @@
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
-from zou.app import config
+from zou.app import config, db
 from zou.app.exceptions import (
     CommentNotFoundException,
     EntityNotFoundException,
@@ -285,6 +285,34 @@ def remove_project(project_id):
     project.delete()
     events.emit("project:delete", {"project_id": project.id})
     return project_id
+
+
+def remove_empty_project(project_id):
+    """
+    Remove a project that has no task and no entity, with its preview
+    account. If other data is still linked to the project, remove nothing
+    and raise ModelWithRelationsDeletionException.
+    """
+    project = base_service.get_instance(
+        Project, project_id, ProjectNotFoundException
+    )
+    preview_account = Person.get_by(preview_project_id=project_id)
+    if preview_account is not None:
+        # The removal of a person commits. Unlink the account first, so that
+        # a refused project removal also keeps the account.
+        preview_account.preview_project_id = None
+        db.session.flush()
+    try:
+        project.delete()
+    except IntegrityError:
+        raise ModelWithRelationsDeletionException(
+            "Some data are still linked to this project, use the force "
+            "parameter to delete them with the project."
+        )
+    if preview_account is not None:
+        remove_person(str(preview_account.id), force=True)
+        persons_service.clear_person_cache()
+    events.emit("project:delete", {"project_id": project_id})
 
 
 def remove_preview_account(project_id):

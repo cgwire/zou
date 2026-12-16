@@ -4,6 +4,7 @@ from unittest.mock import patch
 from tests.base import ApiDBTestCase
 from zou.app import config
 from zou.app.models.entity import Entity
+from zou.app.models.milestone import Milestone
 from zou.app.models.person import Person
 from zou.app.models.project import Project
 from zou.app.services import (
@@ -320,6 +321,33 @@ class ProjectTestCase(ApiDBTestCase):
         self.assertIn("use the force parameter", result["message"])
         self.assertIsNotNone(Project.get(project_id))
         self.assertIsNotNone(Person.get(preview_account_id))
+
+    def test_delete_closed_project_with_a_milestone_without_force(self):
+        self.generate_fixture_project_closed()
+        project_id = str(self.project_closed.id)
+        Milestone.create(
+            name="Delivery", date="2026-01-01", project_id=project_id
+        )
+        preview_account_id = str(
+            Person.create(
+                first_name="Preview",
+                last_name="Project",
+                email="preview-0@preview.kitsu.invalid",
+                preview_project_id=project_id,
+            ).id
+        )
+        self.spare_fixtures_from_rollbacks()
+        result = json.loads(self.delete(f"data/projects/{project_id}", 400))
+        self.assertIn("still linked", result["message"])
+        self.assertIsNotNone(Project.get(project_id))
+        self.assertEqual(
+            str(Person.get(preview_account_id).preview_project_id), project_id
+        )
+
+        Milestone.delete_all_by(project_id=project_id)
+        self.delete(f"data/projects/{project_id}")
+        self.assertIsNone(Project.get(project_id))
+        self.assertIsNone(Person.get(preview_account_id))
 
     def test_force_delete_closed_project_with_data(self):
         kept_asset_id = str(
