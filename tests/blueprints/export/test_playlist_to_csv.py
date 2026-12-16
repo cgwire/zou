@@ -1,3 +1,5 @@
+import uuid
+
 from tests.base import ApiDBTestCase
 from zou.app.services import projects_service
 
@@ -33,6 +35,25 @@ class PlaylistCsvExportTestCase(ApiDBTestCase):
         self.assertEqual(row[0], "E01 / SE01 / SH01")
         self.assertEqual(row[2], self.task_type_animation.name)
         self.assertEqual(row[4], "1")
+
+    def test_an_entry_without_preview_or_entity_gets_empty_columns(self):
+        unknown_id = str(uuid.uuid4())
+        shot_id = str(self.shot.id)
+        self.playlist.update(
+            {
+                "shots": [
+                    {"entity_id": shot_id},
+                    {"entity_id": shot_id, "preview_file_id": unknown_id},
+                    {"entity_id": unknown_id, "preview_file_id": None},
+                ]
+            }
+        )
+        rows = self.get_raw(
+            f"/export/csv/playlists/{self.playlist.id}"
+        ).splitlines()[-3:]
+        name = "E01 / SE01 / SH01"
+        self.assertEqual([row.split(";")[0] for row in rows], [name, name, ""])
+        self.assertEqual([row.count(";") for row in rows], [8, 8, 8])
 
     def test_artist_of_the_project_cannot_export_a_playlist(self):
         self.generate_fixture_user_cg_artist()
