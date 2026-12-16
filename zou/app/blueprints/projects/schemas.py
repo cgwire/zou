@@ -7,7 +7,7 @@ from typing import List, Literal, Optional
 
 from pydantic import Field, field_validator
 
-from zou.app.utils.validation import BaseSchema
+from zou.app.utils.validation import BaseSchema, IdStr, NonEmptyStr
 
 # Same as ROLE_TYPES without admin: admin is only a global role.
 ProjectRole = Literal["user", "supervisor", "manager", "client", "vendor"]
@@ -18,7 +18,7 @@ class ProjectTeamSchema(BaseSchema):
     Body to add a person to a project team.
     """
 
-    person_id: str = Field(..., min_length=1)
+    person_id: IdStr
     role: Optional[ProjectRole] = None
 
 
@@ -36,7 +36,7 @@ class ProjectAssetTypeSchema(BaseSchema):
     Body to add an asset type to a project.
     """
 
-    asset_type_id: str = Field(..., min_length=1)
+    asset_type_id: IdStr
 
 
 class ProjectAssetTypeWorkflowSchema(BaseSchema):
@@ -45,7 +45,7 @@ class ProjectAssetTypeWorkflowSchema(BaseSchema):
     restores the studio workflow.
     """
 
-    task_type_ids: List[str]
+    task_type_ids: List[IdStr]
 
 
 class ProjectTaskTypeTaskStatusesSchema(BaseSchema):
@@ -54,7 +54,7 @@ class ProjectTaskTypeTaskStatusesSchema(BaseSchema):
     empty list makes all the task statuses of the project available.
     """
 
-    task_status_ids: List[str]
+    task_status_ids: List[IdStr]
 
 
 class ProjectTaskTypeSoftwareSchema(BaseSchema):
@@ -62,7 +62,7 @@ class ProjectTaskTypeSoftwareSchema(BaseSchema):
     Body to link a software to a task type of a project.
     """
 
-    software_id: str = Field(..., min_length=1)
+    software_id: IdStr
 
 
 class ProjectTaskTypeSchema(BaseSchema):
@@ -70,7 +70,7 @@ class ProjectTaskTypeSchema(BaseSchema):
     Body to add a task type to a project.
     """
 
-    task_type_id: str = Field(..., min_length=1, description="Task type UUID")
+    task_type_id: IdStr = Field(..., description="Task type UUID")
     priority: Optional[int] = None
     hd_bitrate_compression: Optional[int] = Field(None, ge=1)
     ld_bitrate_compression: Optional[int] = Field(None, ge=1)
@@ -93,7 +93,7 @@ class ProjectTaskStatusSchema(BaseSchema):
     Body to add a task status to a project.
     """
 
-    task_status_id: str = Field(..., min_length=1)
+    task_status_id: IdStr
 
 
 class ProjectTaskStatusClientAllowedSchema(BaseSchema):
@@ -112,8 +112,8 @@ class ProjectSettingsBatchSchema(BaseSchema):
     """
 
     task_types: List[ProjectTaskTypeSchema] = Field(default=[])
-    task_status_ids: List[str] = Field(default=[])
-    asset_type_ids: List[str] = Field(default=[])
+    task_status_ids: List[IdStr] = Field(default=[])
+    asset_type_ids: List[IdStr] = Field(default=[])
     # If set, task_types is the full set of task types to keep. The existing
     # task type links that are not in it go away. The import from a production
     # uses this.
@@ -125,7 +125,7 @@ class ProjectStatusAutomationSchema(BaseSchema):
     Body to add a status automation to a project.
     """
 
-    status_automation_id: str = Field(..., min_length=1)
+    status_automation_id: IdStr
 
 
 class ProjectPreviewBackgroundSchema(BaseSchema):
@@ -133,7 +133,7 @@ class ProjectPreviewBackgroundSchema(BaseSchema):
     Body to add a preview background file to a project.
     """
 
-    preview_background_file_id: str = Field(..., min_length=1)
+    preview_background_file_id: IdStr
 
 
 class MetadataDescriptorSchema(BaseSchema):
@@ -143,7 +143,7 @@ class MetadataDescriptorSchema(BaseSchema):
 
     entity_type: str = "Asset"
     task_type_id: Optional[str] = None
-    name: str = Field(..., min_length=1)
+    name: NonEmptyStr
     data_type: str = Field("string", min_length=1)
     for_client: Optional[bool] = False
     choices: List[str] = Field(default=[])
@@ -167,8 +167,8 @@ class MetadataDescriptorOrderSchema(BaseSchema):
     Body to reorder the metadata descriptors.
     """
 
-    entity_type: str = Field(..., min_length=1)
-    descriptor_ids: List[str] = Field(..., min_length=1)
+    entity_type: NonEmptyStr
+    descriptor_ids: List[IdStr] = Field(..., min_length=1)
 
 
 class AllProjectsMetadataDescriptorUpdateSchema(BaseSchema):
@@ -176,7 +176,7 @@ class AllProjectsMetadataDescriptorUpdateSchema(BaseSchema):
     Body to update a metadata descriptor in all the accessible projects.
     """
 
-    entity_type: str = Field(..., min_length=1)
+    entity_type: NonEmptyStr
     name: Optional[str] = None
     for_client: Optional[bool] = False
     data_type: str = Field("string", min_length=1)
@@ -190,7 +190,7 @@ class AllProjectsMetadataDescriptorOrderSchema(BaseSchema):
     The order is a list of the field names that the projects share.
     """
 
-    entity_type: str = Field(..., min_length=1)
+    entity_type: NonEmptyStr
     field_order: List[str] = Field(..., min_length=1)
 
 
@@ -199,7 +199,7 @@ class BudgetSchema(BaseSchema):
     Body to create a budget.
     """
 
-    name: str = Field(..., min_length=1)
+    name: NonEmptyStr
     currency: Optional[str] = "USD"
 
 

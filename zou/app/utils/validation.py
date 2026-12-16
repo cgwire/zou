@@ -13,9 +13,11 @@ from uuid import UUID
 
 from flask import request
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
+    Field,
     TypeAdapter,
     ValidationError,
 )
@@ -36,6 +38,17 @@ def _empty_to_none(value):
 EmptyAsNone = BeforeValidator(_empty_to_none)
 OptionalUUID = Annotated[Optional[UUID], EmptyAsNone]
 OptionalStr = Annotated[Optional[str], EmptyAsNone]
+
+
+def _check_id(value):
+    if not fields.is_valid_id(value):
+        raise ValueError("must be a valid UUID")
+    return value
+
+
+# A UUID kept as a string, so that the services get the type they use.
+IdStr = Annotated[str, AfterValidator(_check_id)]
+NonEmptyStr = Annotated[str, Field(min_length=1)]
 
 
 def _format_validation_errors(exc: ValidationError):

@@ -1206,6 +1206,30 @@ class ProjectAssetTypeWorkflowTestCase(ApiDBTestCase):
             self.workflows(), {self.asset_type_id: [self.shaders_id]}
         )
 
+    def test_adding_a_setting_with_a_malformed_id_is_refused(self):
+        for setting, field in [
+            ("settings/task-types", "task_type_id"),
+            ("settings/asset-types", "asset_type_id"),
+            ("settings/task-status", "task_status_id"),
+            ("settings/status-automations", "status_automation_id"),
+            (
+                "settings/preview-background-files",
+                "preview_background_file_id",
+            ),
+            ("team", "person_id"),
+        ]:
+            with self.subTest(setting=setting):
+                self.post(
+                    f"/data/projects/{self.project_id}/{setting}",
+                    {field: "not-an-id"},
+                    400,
+                )
+        self.post(
+            f"/data/projects/{self.project_id}/settings/batch",
+            {"task_status_ids": ["not-an-id"]},
+            400,
+        )
+
     def test_set_workflow_requires_manager(self):
         self.generate_fixture_user_cg_artist()
         self.log_in_cg_artist()

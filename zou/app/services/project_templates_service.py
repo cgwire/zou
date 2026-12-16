@@ -202,15 +202,12 @@ def _ensure_template_exists(template_id):
     return get_project_template_raw(template_id)
 
 
-def _check_required_id(model, value, field_name, label):
+def _get_required_row(model, value, label):
     """
-    Return the row that has the given ID. If the id is not a valid UUID of an
-    existing row, raise WrongParameterException.
+    Return the row that has the given ID. If no row has this ID, raise
+    WrongParameterException. The request schemas make sure that the ID is
+    a valid UUID.
     """
-    if not value or not fields.is_valid_id(value):
-        raise WrongParameterException(
-            f"{field_name} is required and must be a valid UUID"
-        )
     instance = model.get(value)
     if instance is None:
         raise WrongParameterException(f"{label} {value} does not exist")
@@ -264,7 +261,7 @@ def add_task_type_to_template(
     its priority, its movie bitrates and its client visibility. The values left
     to None do not change, so a reorder keeps them.
     """
-    _check_required_id(TaskType, task_type_id, "task_type_id", "Task type")
+    _get_required_row(TaskType, task_type_id, "Task type")
     template = _ensure_template_exists(template_id)
     if bitrates is not None:
         projects_service.validate_movie_bitrates(
@@ -357,9 +354,7 @@ def add_task_status_to_template(
     is_client_allowed is UNSET, it does not change. If it is None, it goes back
     to the studio value.
     """
-    _check_required_id(
-        TaskStatus, task_status_id, "task_status_id", "Task status"
-    )
+    _get_required_row(TaskStatus, task_status_id, "Task status")
     _ensure_template_exists(template_id)
     if priority is not None:
         priority = int(priority)
@@ -566,9 +561,7 @@ def add_asset_type_to_template(template_id, asset_type_id):
     Link an asset type to the given template. If it is already linked, do
     nothing.
     """
-    asset_type = _check_required_id(
-        EntityType, asset_type_id, "asset_type_id", "Asset type"
-    )
+    asset_type = _get_required_row(EntityType, asset_type_id, "Asset type")
     template = _ensure_template_exists(template_id)
     if str(asset_type.id) not in [str(at.id) for at in template.asset_types]:
         template.asset_types.append(asset_type)
@@ -609,11 +602,8 @@ def add_status_automation_to_template(template_id, status_automation_id):
     Link a status automation to the given template. If it is already linked, do
     nothing.
     """
-    automation = _check_required_id(
-        StatusAutomation,
-        status_automation_id,
-        "status_automation_id",
-        "Status automation",
+    automation = _get_required_row(
+        StatusAutomation, status_automation_id, "Status automation"
     )
     template = _ensure_template_exists(template_id)
     if str(automation.id) not in [
@@ -664,10 +654,9 @@ def add_preview_background_file_to_template(
     Link a preview background file to the given template. If it is already
     linked, do nothing.
     """
-    background = _check_required_id(
+    background = _get_required_row(
         PreviewBackgroundFile,
         preview_background_file_id,
-        "preview_background_file_id",
         "Preview background file",
     )
     template = _ensure_template_exists(template_id)
