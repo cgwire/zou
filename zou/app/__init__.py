@@ -279,7 +279,7 @@ def configure_auth():
     The blocklist check:
 
     - reads the person tokens in the Redis token store;
-    - reads the bot and API tokens through the jti saved on the person;
+    - reads the bot tokens through the jti saved on the bot;
     - counts a token as revoked if it has no jti or an unknown identity
       type.
 
@@ -315,7 +315,7 @@ def configure_auth():
         identity_type = payload.get("identity_type")
         if identity_type == "person":
             return auth_tokens_store.is_session_revoked(payload)
-        elif identity_type in ["bot", "person_api"]:
+        elif identity_type == "bot":
             return persons_service.is_jti_revoked(jti)
         else:
             return True

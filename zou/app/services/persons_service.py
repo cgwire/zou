@@ -1108,15 +1108,15 @@ def clear_avatar(person_id):
 
 def is_jti_revoked(jti):
     """
-    If the given token id is revoked, return True.
+    If the given token id is not the current token of a bot, return True.
     """
-    return Person.query.filter_by(jti=jti).first() is None
+    return Person.query.filter_by(jti=jti, is_bot=True).first() is None
 
 
 def create_access_token_for_raw_person(person):
     """
-    Create an access token for the given raw person. Save its id on the
-    person. This revokes the previous token.
+    Create an access token for the given raw bot. Save its id on the bot.
+    This revokes the previous token.
     """
     expires_delta = False
     if person.expiration_date is not None:
@@ -1130,7 +1130,7 @@ def create_access_token_for_raw_person(person):
     access_token = create_access_token(
         identity=person.id,
         additional_claims={
-            "identity_type": "bot" if person.is_bot else "person_api",
+            "identity_type": "bot",
         },
         expires_delta=expires_delta,
     )

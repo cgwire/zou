@@ -211,6 +211,15 @@ class JwtCallbacksTestCase(ApiDBTestCase):
         self.assertTrue(self.is_accepted(new_token))
         self.assertFalse(self.is_accepted(old_token))
 
+    def test_an_old_api_token_of_a_person_is_refused(self):
+        token = create_access_token(
+            identity=self.user["id"],
+            additional_claims={"identity_type": "person_api"},
+            expires_delta=False,
+        )
+        Person.get(self.user["id"]).update({"jti": decode_token(token)["jti"]})
+        self.assertFalse(self.is_accepted(token))
+
     def test_a_token_without_jti_is_refused(self):
         claims = decode_token(
             create_access_token(

@@ -36,8 +36,8 @@ def _global_role():
 
 def _auth_type():
     """
-    Return the JWT identity type (person, bot or person_api), or None
-    outside an authenticated request context.
+    Return the JWT identity type (person or bot), or None outside an
+    authenticated request context.
     """
     try:
         return get_jwt().get("identity_type")
@@ -116,10 +116,9 @@ def has_supervisor_permissions():
 
 def has_person_permissions():
     """
-    Tell whether the identity is a person (session or person API token)
-    and not a bot.
+    Tell whether the identity is a person and not a bot.
     """
-    return _auth_type() in ("person", "person_api")
+    return _auth_type() == "person"
 
 
 def has_at_least_supervisor_permissions():
