@@ -404,11 +404,32 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             ) as send_email,
         ):
             playlist_builds_service.build_playlist_job(
-                playlist, job, [], None, self.user["email"], False, False
+                playlist, job, [], None, self.user["id"], False, False
             )
 
         send_email.assert_called_once()
         self.assertIn(job["id"], send_email.call_args.args[1])
+
+    def test_a_mail_failure_does_not_fail_a_finished_build(self):
+        self.generate_fixture_playlists()
+        playlist = self.playlist.serialize()
+        job = playlist_builds_service.start_build_job(playlist)
+        with (
+            patch.object(
+                playlist_builds_service,
+                "build_playlist_movie_file",
+                return_value={**job, "status": "succeeded"},
+            ),
+            patch.object(
+                playlist_builds_service.emails,
+                "send_email",
+                side_effect=OSError("smtp"),
+            ) as send_email,
+        ):
+            playlist_builds_service.build_playlist_job(
+                playlist, job, [], None, self.user["id"], False, False
+            )
+        send_email.assert_called_once()
 
     def test_a_killed_worker_ends_the_build(self):
         self.generate_fixture_playlists()
@@ -449,7 +470,7 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             ) as send_email,
         ):
             playlist_builds_service.build_playlist_job(
-                playlist, job, [], None, self.user["email"], False, False
+                playlist, job, [], None, self.user["id"], False, False
             )
 
         body = send_email.call_args.args[1]
@@ -464,13 +485,13 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
         playlist = self.playlist.serialize()
         job = playlist_builds_service.start_build_job(playlist)
         finished = {**job, "status": "succeeded"}
-        email = self.user["email"]
+        person_id = self.user["id"]
         errors = []
 
         def run_job():
             try:
                 playlist_builds_service.build_playlist_job(
-                    playlist, job, [], None, email, False, False
+                    playlist, job, [], None, person_id, False, False
                 )
             except Exception as exception:
                 errors.append(exception)

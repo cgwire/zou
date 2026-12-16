@@ -431,10 +431,10 @@ def end_build_on_job_failure(job, connection, exc_type, exc_value, traceback):
             )
 
 
-def build_playlist_job(playlist, job, shots, params, email, full, remote):
+def build_playlist_job(playlist, job, shots, params, person_id, full, remote):
     """
     Build the playlist file (concatenate all movie previews). If the build
-    succeeds, send the download link by email to the given address. Run this
+    succeeds, send the download link by email to the given person. Run this
     function as a job in a job queue.
     """
     # The job dict given to the queue still says "running". Test the status
@@ -446,17 +446,28 @@ def build_playlist_job(playlist, job, shots, params, email, full, remote):
         from zou.app import app
 
         with app.app_context():
-            person = persons_service.get_person_by_email_raw(email)
-            organisation = organisation_service.get_organisation()
-            playlist_url = (
-                f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}"
-                f"/api/data/playlists/{playlist['id']}/jobs/{job['id']}"
-                "/build/mp4"
-            )
-            # The names are user input, put into an HTML mail.
-            first_name = html.escape(person.first_name or "")
-            playlist_name = html.escape(playlist["name"])
-            body = f"""<p>Hello {first_name},</p>
+            try:
+                _send_build_email(playlist, job, person_id)
+            except Exception:
+                # The movie is stored: the build did not fail.
+                app.logger.error(
+                    f"Unable to send the build email of {playlist['id']}",
+                    exc_info=True,
+                )
+
+
+def _send_build_email(playlist, job, person_id):
+    person = persons_service.get_person_raw(person_id)
+    organisation = organisation_service.get_organisation()
+    playlist_url = (
+        f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}"
+        f"/api/data/playlists/{playlist['id']}/jobs/{job['id']}"
+        "/build/mp4"
+    )
+    # The names are user input, put into an HTML mail.
+    first_name = html.escape(person.first_name or "")
+    playlist_name = html.escape(playlist["name"])
+    body = f"""<p>Hello {first_name},</p>
 <p>Your playlist {playlist_name} build is available:
 </p>
 <p class="cta">
@@ -464,10 +475,10 @@ def build_playlist_job(playlist, job, shots, params, email, full, remote):
 </p>
 """
 
-            subject = f"{organisation['name']} - Kitsu: playlist download"
-            title = "Playlist Download"
-            email_html_body = templates_service.generate_html_body(title, body)
-            emails.send_email(subject, email_html_body, email)
+    subject = f"{organisation['name']} - Kitsu: playlist download"
+    title = "Playlist Download"
+    email_html_body = templates_service.generate_html_body(title, body)
+    emails.send_email(subject, email_html_body, person.email)
 
 
 def get_playlist_download_context_name(project, playlist):

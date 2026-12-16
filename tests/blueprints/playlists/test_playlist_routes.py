@@ -651,6 +651,10 @@ class PlaylistRoutesTestCase(ApiDBTestCase):
             job_queue.enqueue.side_effect = ConnectionError("redis")
             self.get(path, 500)
         self.assertEqual(BuildJob.query.count(), 0)
+
+    def test_a_playlist_without_movie_starts_no_build(self):
+        self.generate_fixture_playlist("Playlist")
+        self.get(f"/data/playlists/{self.playlist.id}/build/mp4", 400)
         self.assertEqual(BuildJob.query.count(), 0)
 
     def test_a_vendor_made_supervisor_downloads_the_builds(self):

@@ -287,8 +287,13 @@ class BuildPlaylistMovieResource(MethodView, ArgsMixin):
 
         shots = [
             {"preview_file_id": x.get("preview_file_id")}
-            for x in playlist["shots"]
+            for x in playlist["shots"] or []
         ]
+        if not playlists_service.playlist_previews(shots, only_movies=True):
+            return {
+                "error": True,
+                "message": "No movie preview to build in this playlist",
+            }, 400
 
         remote = config.ENABLE_JOB_QUEUE and config.ENABLE_JOB_QUEUE_REMOTE
         # The remote worker cannot access the local files of the web app.
@@ -309,7 +314,7 @@ class BuildPlaylistMovieResource(MethodView, ArgsMixin):
                         job,
                         shots,
                         params,
-                        current_user["email"],
+                        current_user["id"],
                         full,
                         remote,
                     ),
