@@ -212,13 +212,15 @@ def get_dimensions(file_path):
     return im.size
 
 
-def turn_into_thumbnail(file_path, size=None):
+def turn_into_thumbnail(file_path, size=None, crop=False):
     """
     Turn the given picture into a thumbnail of exactly `size`, in place.
     The thumbnail is a sRGB RGBA PNG, with the picture fitted in the box
     and centred on a transparent background. If the height is 0, it
     follows the picture ratio. If there is no size, the thumbnail keeps
-    the picture size. Return file_path.
+    the picture size. If `crop` is set, the picture fills the whole box
+    instead: its centre is kept and the parts outside the box ratio are
+    cut. Return file_path.
     """
     im = to_srgb(Image.open(file_path), "RGBA")
 
@@ -228,6 +230,13 @@ def turn_into_thumbnail(file_path, size=None):
             size = get_full_size_from_width(im, width)
     else:
         size = im.size
+
+    if crop:
+        im = prepare_image_for_thumbnail(im, size)
+        if im.size != size:
+            im = im.resize(size, Image.Resampling.LANCZOS)
+        im.save(file_path, "PNG")
+        return file_path
 
     im = make_im_bigger_if_needed(im, size)
     im = fit_to_target_size(im, size)

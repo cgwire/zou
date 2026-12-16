@@ -1078,15 +1078,16 @@ def store_preview_file_content(preview_file_id, file_path):
     update_preview_file(preview_file_id, {"file_size": file_size}, silent=True)
 
 
-def store_thumbnail(instance_id, picture_path, size):
+def store_thumbnail(instance_id, picture_path, size, crop=False):
     """
     Turn the given local picture into a thumbnail of the given size and save
-    it in the file storage as the thumbnail of the given instance. Always
+    it in the file storage as the thumbnail of the given instance. With
+    `crop`, cut the picture to the size ratio instead of padding it. Always
     remove the local picture.
     """
     try:
         picture_path = thumbnail_utils.turn_into_thumbnail(
-            picture_path, size=size
+            picture_path, size=size, crop=crop
         )
         file_store.add_picture("thumbnails", instance_id, picture_path)
     finally:
