@@ -179,12 +179,7 @@ class EventStreamPreviewAccountTestCase(unittest.TestCase):
 
     WRITE_HANDLERS = (
         "on_room_updated",
-        "on_add_annotation",
-        "on_remove_annotation",
-        "on_update_annotation",
-        "on_change_version",
-        "on_panzoom_changed",
-        "on_comparison_panzoom_changed",
+        "_relay_to_room",
     )
     WATCH_HANDLERS = (
         "connected",

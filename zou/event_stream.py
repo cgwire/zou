@@ -400,94 +400,34 @@ def on_room_updated(data, only_newcomer=False):
     emit("preview-room:room-updated", event_data, room=room_id)
 
 
-@socketio.on("preview-room:add-annotation", namespace="/events")
-@authenticated
-def on_add_annotation(data):
+ROOM_RELAY_EVENTS = (
+    "preview-room:add-annotation",
+    "preview-room:remove-annotation",
+    "preview-room:update-annotation",
+    "preview-room:change-version",
+    "preview-room:panzoom-changed",
+    "preview-room:comparison-panzoom-changed",
+)
+
+
+def _relay_to_room(event, data):
     """
-    Send the data to the review room. Only a socket in the room (see
-    on_open_playlist) can send it. The handler refuses the preview accounts.
+    Send the data of the given event to the review room. Only a socket in
+    the room (see on_open_playlist) can send it. The handler refuses the
+    preview accounts.
     """
     if _is_preview_user():
         return
     room_id = data.get("playlist_id", "")
     if not _is_in_room(room_id):
         return
-    emit("preview-room:add-annotation", data, room=room_id)
+    emit(event, data, room=room_id)
 
 
-@socketio.on("preview-room:remove-annotation", namespace="/events")
-@authenticated
-def on_remove_annotation(data):
-    """
-    Send the data to the review room. Only a socket in the room (see
-    on_open_playlist) can send it. The handler refuses the preview accounts.
-    """
-    if _is_preview_user():
-        return
-    room_id = data.get("playlist_id", "")
-    if not _is_in_room(room_id):
-        return
-    emit("preview-room:remove-annotation", data, room=room_id)
-
-
-@socketio.on("preview-room:update-annotation", namespace="/events")
-@authenticated
-def on_update_annotation(data):
-    """
-    Send the data to the review room. Only a socket in the room (see
-    on_open_playlist) can send it. The handler refuses the preview accounts.
-    """
-    if _is_preview_user():
-        return
-    room_id = data.get("playlist_id", "")
-    if not _is_in_room(room_id):
-        return
-    emit("preview-room:update-annotation", data, room=room_id)
-
-
-@socketio.on("preview-room:change-version", namespace="/events")
-@authenticated
-def on_change_version(data):
-    """
-    Send the data to the review room. Only a socket in the room (see
-    on_open_playlist) can send it. The handler refuses the preview accounts.
-    """
-    if _is_preview_user():
-        return
-    room_id = data.get("playlist_id", "")
-    if not _is_in_room(room_id):
-        return
-    emit("preview-room:change-version", data, room=room_id)
-
-
-@socketio.on("preview-room:panzoom-changed", namespace="/events")
-@authenticated
-def on_panzoom_changed(data):
-    """
-    Send the data to the review room. Only a socket in the room (see
-    on_open_playlist) can send it. The handler refuses the preview accounts.
-    """
-    if _is_preview_user():
-        return
-    room_id = data.get("playlist_id", "")
-    if not _is_in_room(room_id):
-        return
-    emit("preview-room:panzoom-changed", data, room=room_id)
-
-
-@socketio.on("preview-room:comparison-panzoom-changed", namespace="/events")
-@authenticated
-def on_comparison_panzoom_changed(data):
-    """
-    Send the data to the review room. Only a socket in the room (see
-    on_open_playlist) can send it. The handler refuses the preview accounts.
-    """
-    if _is_preview_user():
-        return
-    room_id = data.get("playlist_id", "")
-    if not _is_in_room(room_id):
-        return
-    emit("preview-room:comparison-panzoom-changed", data, room=room_id)
+for _event in ROOM_RELAY_EVENTS:
+    socketio.on(_event, namespace="/events")(
+        authenticated(functools.partial(_relay_to_room, _event))
+    )
 
 
 if __name__ == "__main__":

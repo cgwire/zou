@@ -144,6 +144,17 @@ class EventStreamAuthTestCase(unittest.TestCase):
             if name != "disconnected":
                 self.assertIn("authenticated", decorator_names(node), name)
 
+    def test_the_room_relays_need_a_connection_identity(self):
+        loops = [
+            node
+            for node in module().body
+            if isinstance(node, ast.For)
+            and ast.unparse(node.iter) == "ROOM_RELAY_EVENTS"
+        ]
+        self.assertEqual(len(loops), 1)
+        self.assertIn("authenticated", called_names(loops[0]))
+        self.assertIn("_relay_to_room", ast.unparse(loops[0]))
+
     def test_disconnect_uses_the_user_kept_at_connect(self):
         """
         At disconnect, the token can be expired or revoked: authenticating
