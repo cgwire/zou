@@ -785,6 +785,9 @@ class CommentAttachmentTestCase(CommentTestCase):
         for path, code in zip(paths, [200, 200, 404]):
             response = self.app.get(path, headers=self.base_headers)
             self.assertEqual(response.status_code, code, path)
+        response = self.app.get(paths[1], headers=self.base_headers)
+        self.assertTrue(response.cache_control.private)
+        self.assertFalse(response.cache_control.public)
         self.post(ack_path, {}, 200)
 
     def test_the_file_of_a_client_reply_stays_out_of_the_artist_reach(self):

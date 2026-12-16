@@ -24,7 +24,7 @@ from zou.app.services import (
     task_types_service,
     tasks_service,
 )
-from zou.app.utils import date_helpers, permissions, validation
+from zou.app.utils import date_helpers, http_cache, permissions, validation
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
@@ -57,7 +57,7 @@ class DownloadAttachmentResource(MethodView):
             file_path = attachment_files_service.get_attachment_file_path(
                 attachment_file
             )
-            return flask_send_file(
+            response = flask_send_file(
                 file_path,
                 conditional=True,
                 mimetype=attachment_file["mimetype"],
@@ -75,6 +75,7 @@ class DownloadAttachmentResource(MethodView):
                     attachment_file["updated_at"]
                 ),
             )
+            return http_cache.make_private(response)
         except Exception:
             if config.LOG_FILE_NOT_FOUND:
                 current_app.logger.error(

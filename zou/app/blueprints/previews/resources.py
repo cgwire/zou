@@ -59,6 +59,7 @@ from zou.app.utils import (
     events,
     fields,
     fs,
+    http_cache,
     permissions,
     thumbnail as thumbnail_utils,
     validation as validation_utils,
@@ -592,13 +593,7 @@ def send_storage_file(
     except IOError as e:
         current_app.logger.error(e)
         raise FileNotFound
-    # A JWT or a share link token protects the preview bytes: do not let
-    # a shared proxy store them. Change the Werkzeug default `public,
-    # max-age=N` to `private, max-age=N`. Thus the browser continues to
-    # cache them, but intermediaries do not.
-    response.cache_control.public = False
-    response.cache_control.private = True
-    return response
+    return http_cache.make_private(response)
 
 
 class BaseNewPreviewFilePicture:

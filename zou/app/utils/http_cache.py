@@ -67,3 +67,15 @@ def mark(response, etag):
     response.cache_control.private = True
     response.cache_control.no_cache = True
     return response
+
+
+def make_private(response):
+    """
+    Let only the browser keep a file response. A JWT or a share link token
+    protects the file: a shared proxy must not store it. send_file sets
+    `public, max-age=N` by default, this function makes it `private,
+    max-age=N`.
+    """
+    response.cache_control.public = False
+    response.cache_control.private = True
+    return response

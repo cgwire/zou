@@ -37,7 +37,13 @@ from zou.app.services import (
     tasks_service,
 )
 from zou.app.stores import file_store
-from zou.app.utils import date_helpers, fs, permissions, validation
+from zou.app.utils import (
+    date_helpers,
+    fs,
+    http_cache,
+    permissions,
+    validation,
+)
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
@@ -81,14 +87,16 @@ def send_storage_file(
             working_file_id,
             extension,
         )
-        return flask_send_file(
-            file_path,
-            conditional=True,
-            mimetype=mimetype,
-            as_attachment=as_attachment,
-            download_name=download_name,
-            max_age=max_age,
-            last_modified=last_modified,
+        return http_cache.make_private(
+            flask_send_file(
+                file_path,
+                conditional=True,
+                mimetype=mimetype,
+                as_attachment=as_attachment,
+                download_name=download_name,
+                max_age=max_age,
+                last_modified=last_modified,
+            )
         )
     except IOError as e:
         current_app.logger.error(e)

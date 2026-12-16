@@ -324,6 +324,8 @@ class WorkingFilesTestCase(ApiDBTestCase):
 
         response = self.app.get(path, headers=self.base_headers)
         self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.cache_control.private)
+        self.assertFalse(response.cache_control.public)
         with open(fixture, "rb") as f:
             self.assertEqual(response.data, f.read())
 
