@@ -154,6 +154,11 @@ def indexer_not_reachable(error):
     return jsonify(error=True, message="Indexer not reachable"), 500
 
 
+def indexer_not_configured(error):
+    message = "The search is not available: no indexer is configured."
+    return jsonify(error=True, message=message), 400
+
+
 def indexer_key_error(error):
     if error.code == "invalid_api_key":
         current_app.logger.error("The indexer key is rejected")
@@ -216,6 +221,9 @@ def register_error_handlers(app):
     app.register_error_handler(UnknownLocaleError, wrong_locale_label)
     app.register_error_handler(
         MeilisearchCommunicationError, indexer_not_reachable
+    )
+    app.register_error_handler(
+        indexing.IndexerNotInitializedError, indexer_not_configured
     )
     app.register_error_handler(MeilisearchApiError, indexer_key_error)
     app.register_error_handler(
