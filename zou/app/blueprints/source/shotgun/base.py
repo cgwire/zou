@@ -15,7 +15,13 @@ from zou.app.exceptions import (
     ShotNotFoundException,
     TaskNotFoundException,
 )
-from zou.app.services import assets_service, shots_service, tasks_service
+from zou.app.models.entity import Entity
+from zou.app.services import (
+    assets_service,
+    index_service,
+    shots_service,
+    tasks_service,
+)
 from zou.app.utils import fields, permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
@@ -64,6 +70,9 @@ class BaseImportShotgunResource(MethodView):
                 )
 
         self.post_processing()
+        index_service.index_entities(
+            [entry.id for entry in results if isinstance(entry, Entity)]
+        )
 
         return fields.serialize_models(results), 200
 

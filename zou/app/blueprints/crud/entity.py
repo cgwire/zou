@@ -291,6 +291,11 @@ class EntityResource(BaseModelResource, EntityEventMixin):
                 index_service.index_asset(entity)
                 if is_ready_for_changed:
                     breakdown_service.refresh_casting_stats(entity_dict)
+            elif (entity_dict["name"], entity_dict["parent_id"]) != (
+                previous_version["name"],
+                previous_version["parent_id"],
+            ):
+                index_service.index_shots_of_parent(entity_dict["id"])
             self.clear_entity_type_cache(entity_dict)
 
             self.emit_update_event(entity_dict)

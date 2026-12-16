@@ -1,6 +1,7 @@
 import logging
 
 from flask import current_app
+from sqlalchemy import or_
 
 from zou.app.indexer import indexing
 from zou.app.models.entity import Entity
@@ -61,7 +62,7 @@ def _index_entry(get_entry_index, prepare_entry, entry):
         pass
     except Exception:
         current_app.logger.error(
-            "Indexer is not reachable, indexation failed."
+            "Indexer is not reachable, indexation failed.", exc_info=True
         )
     return {}
 
@@ -439,6 +440,52 @@ def index_shots(shot_ids):
     Register the shots that match the given IDs in the index, in bulk.
     """
     return _index_entries(get_shot_index, prepare_shot, shot_ids)
+
+
+def index_entities(entity_ids):
+    """
+    Register the assets and the shots of the given entities in the index, in
+    bulk. Ignore the other entities.
+    """
+    query = Entity.query.with_entities(Entity.id).filter(
+        Entity.id.in_(entity_ids)
+    )
+    asset_filter = entity_types_service.build_asset_type_filter()
+    index_assets([asset_id for (asset_id,) in query.filter(asset_filter)])
+    index_shots([shot_id for (shot_id,) in query.filter(_is_shot_filter())])
+
+
+def index_assets_of_type(asset_type_id):
+    """
+    Register again the assets of the given type: their documents contain the
+    name of the type.
+    """
+    query = Entity.query.with_entities(Entity.id).filter(
+        Entity.entity_type_id == asset_type_id
+    )
+    return index_assets([asset_id for (asset_id,) in query])
+
+
+def index_shots_of_parent(entity_id):
+    """
+    Register again the shots of the given sequence or episode: their
+    documents contain its name.
+    """
+    sequence_ids = Entity.query.with_entities(Entity.id).filter(
+        Entity.parent_id == entity_id
+    )
+    query = Entity.query.with_entities(Entity.id).filter(
+        _is_shot_filter(),
+        or_(
+            Entity.parent_id == entity_id,
+            Entity.parent_id.in_(sequence_ids),
+        ),
+    )
+    return index_shots([shot_id for (shot_id,) in query])
+
+
+def _is_shot_filter():
+    return Entity.entity_type_id == entity_types_service.get_shot_type()["id"]
 
 
 def prepare_metadatas(data):

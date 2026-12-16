@@ -466,3 +466,61 @@ class IndexerClientTestCase(unittest.TestCase):
         index.search.return_value = {"hits": []}
         indexing.search(index, "rabbit")
         self.assertNotIn("filter", index.search.call_args.args[1])
+
+
+class IndexAfterImportTestCase(ApiDBTestCase):
+    """
+    The writes that go around the services must also reach the index.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_project()
+        self.generate_fixture_asset_type()
+        self.generate_fixture_asset()
+        self.generate_fixture_episode()
+        self.generate_fixture_sequence()
+        self.generate_fixture_shot()
+        self.documents = []
+        for name, value in [
+            ("get_index", lambda name: name),
+            (
+                "index_documents",
+                lambda index, documents, wait: self.documents.extend(
+                    (index, document["id"]) for document in documents
+                ),
+            ),
+        ]:
+            patcher = patch.object(indexing, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_only_assets_and_shots_are_indexed(self):
+        index_service.index_entities(
+            [self.asset.id, self.shot.id, self.sequence.id]
+        )
+        self.assertEqual(
+            self.documents,
+            [("assets", str(self.asset.id)), ("shots", str(self.shot.id))],
+        )
+
+    def test_a_new_parent_name_reaches_the_shots(self):
+        for parent in [self.sequence, self.episode]:
+            with self.subTest(parent=parent.name):
+                self.documents.clear()
+                self.put(f"data/entities/{parent.id}", {"name": "Renamed"})
+                self.assertEqual(
+                    self.documents, [("shots", str(self.shot.id))]
+                )
+
+    def test_a_new_type_name_reaches_the_assets(self):
+        path = f"data/entity-types/{self.asset_type.id}"
+        self.put(path, {"name": self.asset_type.name})
+        self.assertEqual(self.documents, [])
+        self.put(path, {"name": "Renamed"})
+        self.assertIn(("assets", str(self.asset.id)), self.documents)
+
+    def test_the_kitsu_import_is_indexed(self):
+        asset = self.asset.serialize(relations=True)
+        self.post("import/kitsu/entities", [asset], 200)
+        self.assertEqual(self.documents, [("assets", asset["id"])])

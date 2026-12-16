@@ -32,6 +32,7 @@ from zou.app.services import (
     comments_service,
     entities_service,
     entity_types_service,
+    index_service,
     playlists_service,
     tasks_service,
 )
@@ -118,7 +119,11 @@ class BaseImportKitsuResource(MethodView, ArgsMixin):
                 current_app.logger.warning(str(exc), exc_info=1)
                 raise WrongParameterException(str(exc))
             instances.append(instance)
+        self.post_processing(instances)
         return fields.serialize_models(instances)
+
+    def post_processing(self, instances):
+        pass
 
     def check_entry(self, entry):
         pass
@@ -158,6 +163,9 @@ class ImportKitsuCommentsResource(BaseImportKitsuResource):
 class ImportKitsuEntitiesResource(BaseImportKitsuResource):
     def __init__(self):
         BaseImportKitsuResource.__init__(self, Entity)
+
+    def post_processing(self, instances):
+        index_service.index_entities([entity.id for entity in instances])
 
     @jwt_required()
     @swag_from(SPECS["ImportKitsuEntitiesResource_post"])

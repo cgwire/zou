@@ -55,6 +55,7 @@ from zou.app.services import (
     closures_service,
     deletion_service,
     entity_types_service,
+    index_service,
     tasks_service,
 )
 from zou.app.utils import date_helpers, events
@@ -719,6 +720,15 @@ def clear_memoized_list(model):
         closures_service.clear_closure_cache()
 
 
+def index_imported_entities(model, entries):
+    """
+    Add the imported assets and shots to the search index. The other models
+    are not in this index.
+    """
+    if model is Entity:
+        index_service.index_entities([entry["id"] for entry in entries])
+
+
 def sync_event(event):
     """
     Use the information of an event to get the related data and apply it.
@@ -737,6 +747,7 @@ def sync_event(event):
     if action in ["update", "new"]:
         instance = gazu.client.fetch_one(path, instance_id)
         model.create_from_import(instance)
+        index_imported_entities(model, [instance])
     elif action in ["delete"]:
         model.delete_from_import(instance_id)
     clear_memoized_list(model)
@@ -809,6 +820,7 @@ def sync_project_entries(project, model_name, model):
         results = gazu.client.fetch_all(path)
         instances += results
         model.create_from_import_list(instances)
+        index_imported_entities(model, instances)
 
     elif model_name == "news":
         while init or result_length > 0:
@@ -927,6 +939,7 @@ def create_entry(model_name, event_name, model, event_type):
         try:
             instance = gazu.client.fetch_one(model_name, model_id)
             model.create_from_import(instance)
+            index_imported_entities(model, [instance])
             clear_memoized_list(model)
             forward_base_event(event_name, event_type, data)
             if event_type == "new":
@@ -957,6 +970,10 @@ def delete_entry(model_name, event_name, model):
             tasks_service.reset_task_data(comment["object_id"])
         else:
             model.delete_all_by(id=model_id)
+            if event_name == "asset":
+                index_service.remove_asset_index(model_id)
+            elif event_name == "shot":
+                index_service.remove_shot_index(model_id)
             clear_memoized_list(model)
         forward_base_event(event_name, "delete", data)
         logger.info(f"Deletion: {model_name} {model_id}")

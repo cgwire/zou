@@ -5,6 +5,7 @@ from zou.app.exceptions import WrongParameterException
 from zou.app.models.entity_type import EntityType
 from zou.app.services import (
     entity_types_service,
+    index_service,
 )
 from zou.app.utils import events
 from zou.app.utils.openapi import load_specs, swag_from
@@ -131,6 +132,8 @@ class EntityTypeResource(BaseModelResource):
     def post_update(self, instance_dict, data):
         entity_types_service.clear_entity_type_cache(instance_dict["id"])
         entity_types_service.clear_asset_type_cache(instance_dict["id"])
+        if self.is_renamed:
+            index_service.index_assets_of_type(instance_dict["id"])
         instance_dict["task_types"] = [
             str(task_types.id) for task_types in self.instance.task_types
         ]
