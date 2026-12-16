@@ -418,60 +418,68 @@ def normalize_movie(
         tempfile.gettempdir(), low_file_target_name
     )
 
-    w, h = get_movie_size(movie_path)
-    resize_factor = w / h
+    try:
+        w, h = get_movie_size(movie_path)
+        resize_factor = w / h
 
-    if width is None:
-        width = math.floor(resize_factor * height)
+        if width is None:
+            width = math.floor(resize_factor * height)
 
-    if width % 2 == 1:
-        width = width + 1
+        if width % 2 == 1:
+            width = width + 1
 
-    if height % 2 == 1:
-        height = height + 1
+        if height % 2 == 1:
+            height = height + 1
 
-    err = None
-    if not has_soundtrack(movie_path):
-        error_code, _, err = add_empty_soundtrack(movie_path)
-        if error_code != 0:
-            return file_target_path, low_file_target_path, err
+        err = None
+        if not has_soundtrack(movie_path):
+            error_code, _, err = add_empty_soundtrack(movie_path)
+            if error_code != 0:
+                return file_target_path, low_file_target_path, err
+            else:
+                err = None
+
+        # High def version
+        if skip_high_def:
+            logger.info("Skip high def version")
         else:
-            err = None
+            normalize_encoding(
+                movie_path,
+                "Compute high def version",
+                file_target_path,
+                fps,
+                highdef_bitrate,
+                width,
+                height,
+                keyframes=2,
+                preset=preset,
+                vbv_bufsize_factor=vbv_bufsize_factor,
+            )
 
-    # High def version
-    if skip_high_def:
-        logger.info("Skip high def version")
-    else:
+        # Low def version
+        low_width = 1280
+        low_height = math.floor((height / width) * low_width)
+        if low_height % 2 == 1:
+            low_height = low_height + 1
         normalize_encoding(
             movie_path,
-            "Compute high def version",
-            file_target_path,
+            "Compute low def version",
+            low_file_target_path,
             fps,
-            highdef_bitrate,
-            width,
-            height,
+            lowdef_bitrate,
+            low_width,
+            low_height,
             keyframes=2,
             preset=preset,
             vbv_bufsize_factor=vbv_bufsize_factor,
         )
-
-    # Low def version
-    low_width = 1280
-    low_height = math.floor((height / width) * low_width)
-    if low_height % 2 == 1:
-        low_height = low_height + 1
-    normalize_encoding(
-        movie_path,
-        "Compute low def version",
-        low_file_target_path,
-        fps,
-        lowdef_bitrate,
-        low_width,
-        low_height,
-        keyframes=2,
-        preset=preset,
-        vbv_bufsize_factor=vbv_bufsize_factor,
-    )
+    except BaseException:
+        # The caller does not know these paths: remove the partial movies.
+        for path in (file_target_path, low_file_target_path):
+            if path is not None:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
+        raise
 
     return file_target_path, low_file_target_path, err
 

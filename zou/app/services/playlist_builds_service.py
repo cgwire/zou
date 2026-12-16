@@ -174,7 +174,7 @@ def build_playlist_movie_file(playlist, job, shots, params, full, remote):
             previews = playlists_service.playlist_previews(
                 shots, only_movies=True
             )
-            movie_file_path = get_playlist_movie_file_path(job)
+            movie_file_path = os.path.join(tmp_dir, f"{job['id']}.mp4")
 
             if previews:
                 if not remote:
@@ -219,7 +219,12 @@ def build_playlist_movie_file(playlist, job, shots, params, full, remote):
                 else:
                     try:
                         _run_remote_job_build_playlist(
-                            app, job, previews, params, movie_file_path, full
+                            app,
+                            job,
+                            previews,
+                            params,
+                            get_playlist_movie_file_path(job),
+                            full,
                         )
                         success = True
                     except Exception as exc:
@@ -264,6 +269,9 @@ def _run_concatenation(
         message = result.get("message")
         if result["success"] and os.path.exists(movie_file_path):
             file_store.add_movie("playlists", job["id"], movie_file_path)
+            if config.FS_BACKEND != "local":
+                # Fill the cache that the download route reads.
+                os.replace(movie_file_path, get_playlist_movie_file_path(job))
             success = True
         if message:
             from zou.app import app

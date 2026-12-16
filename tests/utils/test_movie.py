@@ -114,6 +114,23 @@ class MovieTestCase(unittest.TestCase):
         self.assertIn(b"stopped after", raised.exception.stderr)
         self.assertIsNotNone(process.returncode)
 
+    def test_a_failed_encoding_leaves_no_movie(self):
+        def fail_on_low_def(movie_path, task, target_path, *args, **kwargs):
+            Path(target_path).write_bytes(b"partial")
+            if "low def" in task:
+                raise RuntimeError("killed")
+
+        with patch.object(movie, "has_soundtrack", return_value=True):
+            with patch.object(
+                movie, "normalize_encoding", side_effect=fail_on_low_def
+            ) as encode:
+                with self.assertRaises(RuntimeError):
+                    movie.normalize_movie(self.video_only_path, 25, 320, 240)
+        targets = [call.args[2] for call in encode.call_args_list]
+        self.assertEqual(len(targets), 2)
+        for target in targets:
+            self.assertFalse(os.path.exists(target))
+
     def test_empty_soundtrack_path_keeps_the_container(self):
         # A four letter extension used to be read as "tmp" then as the
         # whole path prefix, which sent ffmpeg to a folder that does not
