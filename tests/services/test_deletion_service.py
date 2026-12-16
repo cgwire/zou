@@ -1,5 +1,6 @@
 import datetime
 from unittest import mock
+from unittest.mock import patch
 
 from sqlalchemy import text
 
@@ -29,6 +30,7 @@ from zou.app.services import (
     projects_service,
     tasks_service,
 )
+from zou.app.stores import file_store
 from zou.app.utils import date_helpers, events
 
 UNKNOWN = "00000000-0000-0000-0000-000000000000"
@@ -210,8 +212,19 @@ class RemoveTaskTestCase(DeletionTestCase):
             ).id
         )
 
-        deletion_service.remove_task(str(self.task.id), force=True)
+        with patch.object(file_store, "remove_file") as remove_file:
+            deletion_service.remove_task(str(self.task.id), force=True)
 
+        self.assertLessEqual(
+            {
+                ("output", output_file_id),
+                ("working", working_file_id),
+            },
+            {
+                (call.args[0], str(call.args[1]))
+                for call in remove_file.mock_calls
+            },
+        )
         self.assertIsNone(WorkingFile.get(working_file_id))
         self.assertIsNone(OutputFile.get(output_file_id))
         self.assertIsNone(Subscription.get(subscription_id))

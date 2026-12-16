@@ -4,7 +4,12 @@ from zou.app.blueprints.crud.base import BaseModelResource, BaseModelsResource
 from zou.app.exceptions import WrongParameterException
 from zou.app.models.preview_file import VALIDATION_STATUSES
 from zou.app.models.working_file import WorkingFile
-from zou.app.services import files_service, permissions_service, user_service
+from zou.app.services import (
+    deletion_service,
+    files_service,
+    permissions_service,
+    user_service,
+)
 from zou.app.utils import permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
@@ -129,5 +134,5 @@ class WorkingFileResource(BaseModelResource):
         return instance_dict
 
     def post_delete(self, instance_dict):
-        files_service.clear_working_file_cache(instance_dict["id"])
+        deletion_service.remove_working_file_content(instance_dict["id"])
         return instance_dict

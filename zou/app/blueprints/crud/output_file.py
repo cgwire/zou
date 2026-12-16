@@ -4,6 +4,7 @@ from zou.app.blueprints.crud.base import BaseModelResource, BaseModelsResource
 from zou.app.exceptions import WrongParameterException
 from zou.app.models.output_file import QUALITIES, OutputFile
 from zou.app.services import (
+    deletion_service,
     entities_service,
     files_service,
     permissions_service,
@@ -136,7 +137,7 @@ class OutputFileResource(BaseModelResource):
         return instance_dict
 
     def post_delete(self, instance_dict):
-        files_service.clear_output_file_cache(instance_dict["id"])
+        deletion_service.remove_output_file_content(instance_dict["id"])
         return instance_dict
 
     def emit_update_event(self, instance_dict):

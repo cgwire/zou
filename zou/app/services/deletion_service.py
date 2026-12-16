@@ -184,6 +184,7 @@ def _remove_task(task_id, force, restore_main):
             for output_file in output_files:
                 _remove_output_file(output_file)
             working_file.delete()
+            remove_working_file_content(str(working_file.id))
 
         comments = Comment.query.filter_by(object_id=task_id)
         for comment in comments:
@@ -239,13 +240,34 @@ def _remove_task(task_id, force, restore_main):
 
 def _remove_output_file(output_file):
     """
-    Remove the given output file. Before this, clear the PreviewFile
-    source_file_id references to it.
+    Remove the given output file and its stored content. Before this, clear
+    the PreviewFile source_file_id references to it.
     """
     PreviewFile.query.filter_by(source_file_id=output_file.id).update(
         {"source_file_id": None}
     )
     output_file.delete()
+    remove_output_file_content(str(output_file.id))
+
+
+def remove_output_file_content(output_file_id):
+    """
+    Remove the cache and the stored content of a deleted output file.
+    """
+    files_service.clear_output_file_cache(output_file_id)
+    files_service.remove_quietly(
+        file_store.remove_file, "output", output_file_id
+    )
+
+
+def remove_working_file_content(working_file_id):
+    """
+    Remove the cache and the stored content of a deleted working file.
+    """
+    files_service.clear_working_file_cache(working_file_id)
+    files_service.remove_quietly(
+        file_store.remove_file, "working", working_file_id
+    )
 
 
 def remove_output_files_for_entity(entity_id):
@@ -264,8 +286,6 @@ def remove_output_files_for_entity(entity_id):
 def remove_output_files_for_project(project_id):
     """
     Remove all the OutputFile rows that reference an entity of the project.
-    The caller removed the preview files and tasks before this call.
-    Because of this, it is not necessary to clear PreviewFile.source_file_id.
     """
     output_files = (
         OutputFile.query.join(Entity, OutputFile.entity_id == Entity.id)
@@ -273,7 +293,7 @@ def remove_output_files_for_project(project_id):
         .all()
     )
     for output_file in output_files:
-        output_file.delete()
+        _remove_output_file(output_file)
     return output_files
 
 
