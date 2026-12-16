@@ -194,12 +194,25 @@ def server_error(error):
     return jsonify(error=True, message="Internal server error."), 500
 
 
+def limit_body_size():
+    """
+    Apply the limit of the JSON bodies to each request that is not a file
+    upload. The limit of the uploads is MAX_CONTENT_LENGTH.
+    """
+    limit = current_app.config["MAX_JSON_CONTENT_LENGTH"]
+    if not limit or request.mimetype == "multipart/form-data":
+        return
+    upload_limit = current_app.config["MAX_CONTENT_LENGTH"]
+    request.max_content_length = min(limit, upload_limit or limit)
+
+
 def register_error_handlers(app):
     """
     Register the request lifecycle hooks and the JSON error handlers on
     the given app.
     """
     app.teardown_appcontext(shutdown_session)
+    app.before_request(limit_body_size)
     app.after_request(set_security_headers)
     app.register_error_handler(404, page_not_found)
     app.register_error_handler(HTTPException, http_error)

@@ -20,6 +20,7 @@ fails when one is added to the code and not here, or documented and no longer re
 | `MEDIA_SLOT_WAIT_TIMEOUT` | 30 | Seconds a download waits for a slot before a `503` with `Retry-After`; `0` waits as long as it takes |
 | `NB_RECORDS_PER_PAGE` | 100 | Page size of the paginated listings when the client gives none |
 | `MAX_CONTENT_LENGTH` | 10737418240 | Cap on any request body, in bytes (10 GiB). `0` removes the limit |
+| `MAX_JSON_CONTENT_LENGTH` | 52428800 | Cap on a body that is not a file upload, in bytes (50 MiB). `0` leaves `MAX_CONTENT_LENGTH` only |
 | `MAX_IMAGE_PIXELS` | 400000000 | Pillow decompression bomb threshold for uploaded pictures |
 | `TMP_DIR` | <system tmp>/zou | Working directory for uploads, encodings and the storage cache |
 | `IS_SELF_HOSTED` | true | Announced to the client through `/config`; `false` on the Kitsu cloud offer |
