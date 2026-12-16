@@ -131,5 +131,6 @@ class PersonTimeSpentTablesTestCase(ApiDBTestCase):
         )
         self.log_in_supervisor()
         path = "/data/persons/time-spents/day-table/2018/06?department_id="
-        self.get(f"{path}{self.department_animation.id}", 400)
+        # The scope of the supervisor limits the rows, whatever the filter.
+        self.assertEqual(self.get(f"{path}{self.department_animation.id}"), {})
         self.get(f"{path}{self.department.id}")
