@@ -169,8 +169,10 @@ One Redis instance, five databases fixed in `config.py`: 0 revoked tokens, 1 mem
 |----------|---------|-------------|
 | `KV_HOST` | localhost | Redis host |
 | `KV_PORT` | 6379 | Redis port |
-| `KV_PASSWORD` | (none) | Redis password |
+| `KV_PASSWORD` | (none) | Redis password. Required as soon as another host can reach Redis, see below |
 | `CACHE_TYPE` | (none) | Flask-Caching backend override; `simple` keeps the memoization in process (the tests use it) |
+
+Redis holds the jobs of the queue, and a worker runs each job that it finds there: a person who can write to Redis can run code on the workers, and can also restore a revoked session. Thus, let Redis listen on the local interface only. If the workers or the Nomad jobs run on other hosts, set `KV_PASSWORD` and open the port to these hosts only. The password and the data cross the network in clear text: use a private network.
 
 ## Event stream
 
