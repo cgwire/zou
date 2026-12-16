@@ -615,6 +615,30 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    def test_the_zip_lists_the_missing_files(self):
+        # No file of these previews is in the storage.
+        self.generate_fixture_preview_files()
+        zip_path = playlist_builds_service.build_playlist_zip_file(
+            {
+                "id": "zip-missing",
+                "shots": [{"preview_file_id": str(self.preview_file_1.id)}],
+            }
+        )
+        try:
+            with ZipFile(zip_path) as archive:
+                self.assertEqual(archive.namelist(), ["missing.txt"])
+                names = archive.read("missing.txt").decode().splitlines()
+            self.assertEqual(
+                names,
+                [
+                    preview_files_service.get_preview_file_name(
+                        str(self.preview_file_1.id)
+                    )
+                ],
+            )
+        finally:
+            os.remove(zip_path)
+
     def test_a_build_without_tmp_dir_still_ends_its_job(self):
         # The working directory was created before the try: a full or
         # missing TMP_DIR left the job "running" for ever.
