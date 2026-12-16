@@ -21,9 +21,9 @@ from zou.app.services.tasks_service import (
 class BaseCsvEntityImportResource(BaseCsvProjectImportResource):
     """
     Base resource for the import of the entities that have a name, a
-    description, metadata and tasks: edits, sequences and episodes. In a TV
-    show, an edit or a sequence is under an episode. A subclass gives its
-    entity type. It also tells how to create and update an entity, and how to
+    description, metadata and tasks: edits, sequences, episodes and shots.
+    In a TV show, an edit or a sequence is under an episode. A subclass gives
+    its entity type. The shot import has its own import_row. It also tells how to create and update an entity, and how to
     list its tasks.
     """
 
