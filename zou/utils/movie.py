@@ -258,7 +258,7 @@ def get_movie_size(movie_path=None, video_track=None):
     if video_track is not None:
         width = int(video_track["width"])
         height = int(video_track["height"])
-    return (width, height)
+    return width, height
 
 
 def get_movie_fps(movie_path=None, video_track=None):

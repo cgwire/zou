@@ -148,7 +148,7 @@ class InviteShareLinkSchema(BaseSchema):
     person_ids: Optional[List[UUID]] = Field(
         default_factory=list,
         description=(
-            "Existing Person identifiers — their email is looked up "
+            "Existing Person identifiers: their email is looked up "
             "server-side"
         ),
     )

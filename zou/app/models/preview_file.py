@@ -86,10 +86,10 @@ class PreviewFile(db.Model, BaseMixin, SerializerMixin):
         if "status" not in data or data["status"] is None:
             data["status"] = "ready"
         if previous_data is None:
-            return (cls.create(**data), False)
+            return cls.create(**data), False
         else:
             previous_data.update(data)
-            return (previous_data, True)
+            return previous_data, True
 
     def present(self):
         return fields.serialize_dict(

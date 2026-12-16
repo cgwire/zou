@@ -29,7 +29,7 @@ class CreateGuestSchema(BaseSchema):
     guest_id: Optional[UUID] = Field(
         None,
         description=(
-            "Existing guest identifier — when provided the server "
+            "Existing guest identifier: when provided the server "
             "looks the guest up instead of creating a new one"
         ),
     )
@@ -83,7 +83,7 @@ class EditGuestCommentSchema(BaseSchema):
     task_status_id: Optional[UUID] = Field(
         None,
         description=(
-            "New task status — must be flagged is_client_allowed, "
+            "New task status: must be flagged is_client_allowed, "
             "enforced server-side"
         ),
     )

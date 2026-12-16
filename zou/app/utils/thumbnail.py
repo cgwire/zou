@@ -156,7 +156,7 @@ def get_full_size_from_width(im, width):
     im_width, im_height = im.size
     ratio = float(im_height) / float(im_width)
     height = int(math.ceil(width * ratio))
-    return (width, height)
+    return width, height
 
 
 def make_im_bigger_if_needed(im, size):

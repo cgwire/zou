@@ -205,7 +205,9 @@ def clear_db():
 
 @cli.command()
 def reset_db():
-    "Drop all tables, then recreate them."
+    """
+    Drop all tables, then recreate them.
+    """
     import flask_migrate
 
     from zou.app.utils import dbhelpers
@@ -297,7 +299,9 @@ def upgrade_db(no_telemetry=False):
 @cli.command()
 @click.option("--revision", default="head", show_default=True)
 def stamp_db(revision):
-    "Set the database schema revision to --revision."
+    """
+    Set the database schema revision to --revision.
+    """
     from alembic import command
 
     command.stamp(_get_alembic_config(), revision)
@@ -305,7 +309,9 @@ def stamp_db(revision):
 
 @cli.command()
 def clear_memory_cache():
-    "Clear Redis memory cache."
+    """
+    Clear Redis memory cache.
+    """
     from zou.app import cache
 
     with _get_app().app_context():

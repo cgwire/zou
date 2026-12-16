@@ -101,7 +101,7 @@ def get_preview_file_dimensions(project, entity=None):
         width = None
         height = 1080
 
-    return (width, height)
+    return width, height
 
 
 def get_preview_file_fps(project, entity=None):

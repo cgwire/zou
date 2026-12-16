@@ -381,9 +381,9 @@ class DepartmentTestCase(ApiDBTestCase):
 
     def test_get_department(self):
         department = self.get_first("data/departments")
-        department_again = self.get("data/departments/%s" % department["id"])
+        department_again = self.get(f"data/departments/{department['id']}")
         self.assertEqual(department, department_again)
-        self.get_404("data/departments/%s" % fields.gen_uuid())
+        self.get_404(f"data/departments/{fields.gen_uuid()}")
 
     def test_create_department(self):
         data = {"name": "open", "color": "#000000"}
@@ -392,11 +392,11 @@ class DepartmentTestCase(ApiDBTestCase):
 
     def test_update_department(self):
         department = self.get_first("data/departments")
-        self.put("data/departments/%s" % department["id"], {"color": "#FFF"})
+        self.put(f"data/departments/{department['id']}", {"color": "#FFF"})
 
     def test_delete_department(self):
         department = self.get_first("data/departments")
-        self.delete("data/departments/%s" % department["id"])
+        self.delete(f"data/departments/{department['id']}")
 ```
 
 ### Service test pattern

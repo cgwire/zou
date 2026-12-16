@@ -464,4 +464,4 @@ class Project(db.Model, BaseMixin, SerializerMixin):
         if task_type_links is not None:
             previous_project.set_task_type_task_statuses(task_type_links)
 
-        return (previous_project, is_update)
+        return previous_project, is_update

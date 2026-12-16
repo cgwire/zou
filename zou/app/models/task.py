@@ -116,4 +116,4 @@ class Task(db.Model, BaseMixin, SerializerMixin):
         if person_ids is not None:
             previous_task.set_assignees(person_ids)
 
-        return (previous_task, is_update)
+        return previous_task, is_update

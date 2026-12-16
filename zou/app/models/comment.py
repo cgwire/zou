@@ -257,4 +257,4 @@ class Comment(db.Model, BaseMixin, SerializerMixin):
         if attachment_file_ids is not None:
             previous_comment.set_attachment_files(attachment_file_ids)
 
-        return (previous_comment, is_update)
+        return previous_comment, is_update

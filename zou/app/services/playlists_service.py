@@ -393,7 +393,7 @@ def set_preview_files_for_entities(playlist_dict, with_annotations=True):
     # - the function builds each preview file dict with serialized values.
     # A second serialize_value() pass on the full (large) structure only
     # walks and copies it again, for no result.
-    return (playlist_dict, preview_file_map)
+    return playlist_dict, preview_file_map
 
 
 def get_entity_previews_by_task_type(entity_id):
