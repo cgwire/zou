@@ -107,21 +107,7 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
         tasks_map = self.create_missing_tasks(
             entity, {} if asset_creation else None
         )
-
-        for task_update in tasks_update:
-            task_type_id = task_update["task_type_id"]
-            if task_type_id not in tasks_map:
-                # The column names a task type that is not in the workflow of
-                # the asset type. A filled cell still creates its task.
-                task = tasks_service.create_task(
-                    task_types_service.get_task_type(task_type_id),
-                    entity.serialize(),
-                )
-                if task is None:
-                    continue
-                tasks_map[task_type_id] = task
-            task = tasks_map[task_type_id]
-            self.apply_task_update(task, task_update)
+        self.apply_tasks_update(tasks_map, tasks_update, entity)
 
     def import_row(self, row, project_id):
         asset_name = row["Name"]
