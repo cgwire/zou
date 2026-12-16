@@ -1,7 +1,7 @@
 from flask import current_app, request
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, StatementError
 
 from zou.app.blueprints.crud.base import build_db_error_message
 from zou.app.blueprints.crud.milestone import check_milestone_fields
@@ -101,6 +101,17 @@ class BaseImportKitsuResource(MethodView, ArgsMixin):
                         self.emit_event("new", entry)
             except IntegrityError as exc:
                 raise WrongParameterException(build_db_error_message(exc))
+            except (KeyError, StatementError) as exc:
+                # No ID, an unknown key or a malformed UUID.
+                current_app.logger.warning(str(exc), exc_info=1)
+                message = (
+                    f"missing or unknown key {exc}"
+                    if isinstance(exc, KeyError)
+                    else build_db_error_message(exc)
+                )
+                raise WrongParameterException(
+                    f"Entry {entry.get('id')}: {message}"
+                )
             except TypeError as exc:
                 # A relation that is not a list of IDs, or another value of a
                 # bad type. The log keeps the error, in case Zou is the cause.
