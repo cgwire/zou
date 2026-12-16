@@ -5,6 +5,9 @@ from zou.app.blueprints.source.shotgun.base import (
     BaseImportShotgunResource,
     ImportRemoveShotgunBaseResource,
 )
+from zou.app.blueprints.source.shotgun.exception import (
+    ShotgunEntryImportFailed,
+)
 from zou.app.models.person import Person
 from zou.app.models.preview_file import PreviewFile
 from zou.app.utils.openapi import load_specs, swag_from
@@ -50,6 +53,10 @@ class ImportShotgunVersionsResource(BaseImportShotgunResource):
 
         if sg_version["sg_task"] is not None:
             data["task_id"] = self.get_task_id(sg_version["sg_task"]["id"])
+            if data["task_id"] is None:
+                raise ShotgunEntryImportFailed(
+                    f"The task of the version {sg_version['code']} is unknown."
+                )
 
         if sg_version["sg_uploaded_movie"] is not None:
             data["uploaded_movie_url"] = sg_version["sg_uploaded_movie"]["url"]
