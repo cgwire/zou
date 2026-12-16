@@ -48,6 +48,9 @@ ROLE_TYPES = [
     ("vendor", "Vendor"),
 ]
 
+# The roles that see a task status on the boards unless the link says else.
+DEFAULT_BOARD_ROLES = [code for code, _ in ROLE_TYPES if code != "client"]
+
 POSITION_TYPES = [
     ("supervisor", "Supervisor"),
     ("lead", "Lead"),
