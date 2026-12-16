@@ -410,6 +410,9 @@ class PersonResource(BaseModelResource, ArgsMixin):
             data.pop("login_failed_attemps", None)
             data.pop("last_login_failed", None)
             data.pop("is_generated_from_ldap", None)
+            # Not unique: the person who logs in with it could get the account
+            # of another person.
+            data.pop("desktop_login", None)
             data.pop("ldap_uid", None)
             data.pop("oidc_issuer", None)
             data.pop("oidc_subject", None)

@@ -557,6 +557,17 @@ class PersonTestCase(PersonFixtureTestCase):
         self.delete(f"data/persons/{self.user['id']}", 403)
         self.assertIsNotNone(Person.get(self.user["id"]))
 
+    def test_artist_cannot_change_own_desktop_login(self):
+        artist = self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        self.put(
+            f"data/persons/{artist['id']}",
+            {"desktop_login": "ema.doe", "phone": "0123"},
+        )
+        person = Person.get(artist["id"])
+        self.assertEqual(person.phone, "0123")
+        self.assertNotEqual(person.desktop_login, "ema.doe")
+
     def test_artist_cannot_raise_own_role(self):
         artist_id = self.generate_fixture_user_cg_artist()["id"]
         self.log_in_cg_artist()
