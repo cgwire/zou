@@ -89,6 +89,17 @@ PREVIEW_FIELDS = [
     "preview_open_until",
 ]
 
+# The fields that find the account at login or at a password reset.
+IDENTITY_FIELDS = [
+    "email",
+    "desktop_login",
+    "ldap_uid",
+    "oidc_issuer",
+    "oidc_subject",
+    "saml_issuer",
+    "saml_subject",
+]
+
 
 def check_country(data):
     """
@@ -552,7 +563,33 @@ class PersonResource(BaseModelResource, ArgsMixin):
 
             if message is not None:
                 raise PersonInProtectedAccounts(message)
+        self.check_identity_change(instance_dict, data)
         return data
+
+    def check_identity_change(self, instance_dict, data):
+        """
+        Refuse a change of the email, of a login or of a SSO identity on a
+        protected account, or on the account of a different admin who has a
+        password. This change gives the account to another person, as a
+        change of password does (see
+        persons_service.check_password_change_allowed).
+        """
+        if (
+            instance_dict["id"] == persons_service.get_current_user()["id"]
+            or instance_dict.get("is_bot", False)
+            or not any(
+                field in data and data[field] != instance_dict[field]
+                for field in IDENTITY_FIELDS
+            )
+        ):
+            return
+        if instance_dict["email"] in config.PROTECTED_ACCOUNTS or (
+            instance_dict["role"] == "admin"
+            and instance_dict["password"] is not None
+        ):
+            raise PersonInProtectedAccounts(
+                "Can't change the email or the logins of this person."
+            )
 
     def post_update(self, instance_dict, data):
         persons_service.clear_person_cache()

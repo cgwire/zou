@@ -1021,3 +1021,46 @@ class PersonOwnEmailTestCase(ApiDBTestCase):
         refused = self.put(self.path, data, 400)
         self.assertEqual(refused["message"], "Current password is wrong.")
         self.assertEqual(self.get_email(), self.artist["email"])
+
+
+class PersonIdentityChangeTestCase(ApiDBTestCase):
+    """
+    The email, the logins and the SSO identities give the account: an admin
+    cannot change them on a protected account, or on a different admin.
+    """
+
+    def setUp(self):
+        super().setUp()
+        person = self.generate_fixture_person()
+        self.path = f"data/persons/{person.id}"
+        self.person = person
+
+    def check_changes(self, code):
+        for field, value in {
+            "email": "new.address@example.com",
+            "desktop_login": "new.login",
+            "ldap_uid": "new-uid",
+            "oidc_subject": "new-oidc",
+            "saml_subject": "new-saml",
+        }.items():
+            with self.subTest(field=field):
+                self.put(self.path, {field: value}, code)
+
+    def test_a_different_admin(self):
+        self.person.update({"role": "admin"})
+        self.check_changes(403)
+        self.put(self.path, {"email": self.person.email, "phone": "0123"})
+
+    def test_an_admin_without_password(self):
+        self.person.update({"role": "admin", "password": None})
+        self.check_changes(200)
+
+    def test_a_protected_account(self):
+        self.addCleanup(
+            setattr, config, "PROTECTED_ACCOUNTS", config.PROTECTED_ACCOUNTS
+        )
+        config.PROTECTED_ACCOUNTS = [self.person.email]
+        self.check_changes(403)
+
+    def test_an_artist(self):
+        self.check_changes(200)
