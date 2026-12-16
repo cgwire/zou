@@ -86,58 +86,16 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
 
     def test_end_build_job_message(self):
         """
-        The optional message explains a degraded build to whoever looks
+        The optional message explains a failed build to whoever looks
         at the job afterwards.
         """
         playlist = self.generate_fixture_playlists()
         job = playlist_builds_service.start_build_job(playlist)
         job = playlist_builds_service.end_build_job(
-            playlist, job, True, message="built by the concat filter"
+            playlist, job, False, message="ffmpeg error"
         )
-        self.assertEqual(job["status"], "succeeded")
-        self.assertEqual(job["message"], "built by the concat filter")
-
-    def test_build_playlist_movie_file_reports_the_fallback(self):
-        """
-        When the concat demuxer rejects the previews and the re-encoding
-        concat filter builds the movie instead, the job says so rather
-        than reporting a plain success (cgwire/kitsu#2184).
-        """
-        playlist = self.generate_fixture_playlists()
-        job = playlist_builds_service.start_build_job(playlist)
-        params = EncodingParameters(width=1920, height=1080, fps="25.00")
-
-        def fake_build(mode, tmp_file_paths, movie_file_path, **kwargs):
-            if mode is movie.concat_demuxer:
-                return {
-                    "success": False,
-                    "message": "a.mp4 has an unexpected video/audio "
-                    "stream number (3)",
-                }
-            open(movie_file_path, "w").close()
-            return {"success": True}
-
-        with (
-            patch.object(
-                playlists_service,
-                "playlist_previews",
-                return_value=[{"id": "a", "extension": "mp4"}],
-            ),
-            patch.object(
-                playlist_builds_service,
-                "retrieve_playlist_tmp_files",
-                return_value=[("/tmp/a.mp4", "a.mp4")],
-            ),
-            patch.object(movie, "build_playlist_movie", fake_build),
-            patch.object(playlist_builds_service.file_store, "add_movie"),
-        ):
-            job = playlist_builds_service.build_playlist_movie_file(
-                playlist, job, [], params, False, False
-            )
-
-        self.assertEqual(job["status"], "succeeded")
-        self.assertIn("concat filter", job["message"])
-        self.assertIn("stream number", job["message"])
+        self.assertEqual(job["status"], "failed")
+        self.assertEqual(job["message"], "ffmpeg error")
 
     def test_a_handed_over_remote_build_stays_running(self):
         """
@@ -170,26 +128,21 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
                 job,
                 [],
                 params,
-                False,
                 True,
             )
 
         end_build_job.assert_not_called()
 
-    def build_locally(self, playlist, job, full, demuxer_succeeds=True):
+    def build_locally(self, playlist, job, result):
         """
-        Run a local build where ffmpeg is faked. Return the ended job and
-        the concatenation modes, in the order of the calls.
+        Run a local build where ffmpeg is faked and gives the given result.
+        Return the ended job.
         """
         params = EncodingParameters(width=1920, height=1080, fps="25.00")
-        modes = []
 
-        def fake_build(mode, tmp_file_paths, movie_file_path, **kwargs):
-            modes.append(mode)
-            if mode is movie.concat_demuxer and not demuxer_succeeds:
-                return {"success": False, "message": "rejected"}
+        def fake_build(tmp_file_paths, movie_file_path, **kwargs):
             open(movie_file_path, "w").close()
-            return {"success": True}
+            return result
 
         with (
             patch.object(
@@ -205,34 +158,35 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             patch.object(movie, "build_playlist_movie", fake_build),
             patch.object(playlist_builds_service.file_store, "add_movie"),
         ):
-            job = playlist_builds_service.build_playlist_movie_file(
-                playlist, job, [], params, full, False
+            return playlist_builds_service.build_playlist_movie_file(
+                playlist, job, [], params, False
             )
-        return job, modes
 
-    def test_a_full_build_uses_the_concat_filter_only(self):
-        """
-        A full build encodes again: the demuxer is never tried, and no
-        fallback is reported.
-        """
+    def test_a_local_build_ends_its_job(self):
         playlist = self.generate_fixture_playlists()
         job = playlist_builds_service.start_build_job(playlist)
 
-        job, modes = self.build_locally(playlist, job, full=True)
+        job = self.build_locally(
+            playlist, job, {"success": True, "message": ""}
+        )
 
-        self.assertEqual(modes, [movie.concat_filter])
         self.assertEqual(job["status"], "succeeded")
         self.assertIsNone(job["message"])
 
-    def test_a_build_accepted_by_the_demuxer_encodes_nothing(self):
+    def test_a_failed_local_build_reports_its_message(self):
         playlist = self.generate_fixture_playlists()
         job = playlist_builds_service.start_build_job(playlist)
 
-        job, modes = self.build_locally(playlist, job, full=False)
+        with self.assertRaisesRegex(
+            Exception, "Failure while building playlist"
+        ):
+            self.build_locally(
+                playlist, job, {"success": False, "message": "rejected"}
+            )
 
-        self.assertEqual(modes, [movie.concat_demuxer])
-        self.assertEqual(job["status"], "succeeded")
-        self.assertIsNone(job["message"])
+        build_job = BuildJob.get(job["id"])
+        self.assertEqual(build_job.status.code, "failed")
+        self.assertEqual(build_job.message, "rejected")
 
     def test_a_failed_remote_build_fails_its_job(self):
         playlist = self.generate_fixture_playlists()
@@ -255,7 +209,7 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
                 Exception, "Failure while building playlist"
             ):
                 playlist_builds_service.build_playlist_movie_file(
-                    playlist, job, [], params, False, True
+                    playlist, job, [], params, True
                 )
 
         self.assertEqual(BuildJob.get(job["id"]).status.code, "failed")
@@ -282,7 +236,7 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             ) as run_remote,
         ):
             job = playlist_builds_service.build_playlist_movie_file(
-                playlist, job, [], params, False, True
+                playlist, job, [], params, True
             )
 
         retrieve.assert_not_called()
@@ -306,7 +260,7 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
                 Exception, "Failure while building playlist"
             ):
                 playlist_builds_service.build_playlist_movie_file(
-                    playlist, job, [], params, False, True
+                    playlist, job, [], params, True
                 )
 
         run_remote.assert_not_called()
@@ -338,7 +292,7 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             ),
         ):
             playlist_builds_service._run_remote_job_build_playlist(
-                MagicMock(), job, [], params, movie_file_path, False
+                MagicMock(), job, [], params, movie_file_path
             )
 
         self.assertEqual(
@@ -379,7 +333,6 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
                 [],
                 params,
                 movie_file_path,
-                False,
             )
 
         self.assertFalse(os.path.exists(movie_file_path))
@@ -675,7 +628,7 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
         ):
             with self.assertRaises(Exception):
                 playlist_builds_service.build_playlist_movie_file(
-                    {"id": "playlist"}, {"id": "job"}, [], None, False, False
+                    {"id": "playlist"}, {"id": "job"}, [], None, False
                 )
         end_build_job.assert_called_once()
 
@@ -684,17 +637,20 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
         # logging module reported its own error and the trace was lost.
         from zou.app import app
 
-        def broken_mode(*args, **kwargs):
-            raise RuntimeError("ffmpeg exploded")
-
-        with self.assertLogs(app.logger, level="ERROR") as logs:
+        with (
+            patch.object(
+                movie,
+                "build_playlist_movie",
+                side_effect=RuntimeError("ffmpeg exploded"),
+            ),
+            self.assertLogs(app.logger, level="ERROR") as logs,
+        ):
             success, _ = playlist_builds_service._run_concatenation(
                 {"id": "pl-1"},
                 {"id": "job-1"},
                 [],
                 "/tmp/out.mp4",
-                None,
-                broken_mode,
+                EncodingParameters(width=320, height=240, fps="25.00"),
             )
         self.assertFalse(success)
         self.assertTrue(

@@ -377,7 +377,6 @@ class StoredFilesServiceTestCase(ApiDBTestCase):
                     [],
                     SimpleNamespace(width=1920, height=1080, fps=25),
                     "playlist.mp4",
-                    False,
                 )
         row = StoredFile.get_by(
             bucket="movies", key=file_store.make_key("playlists", self.file_id)

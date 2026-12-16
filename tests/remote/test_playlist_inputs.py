@@ -156,9 +156,8 @@ class PlaylistMainTestCase(unittest.TestCase):
         )
 
     def test_a_preview_listed_twice_is_built(self):
-        # The concat filter refuses the same input path twice.
         code, storage = self.run_main(
-            self.make_config(["a", "a"], full="true"),
+            self.make_config(["a", "a"]),
             self.fixture_sources("a"),
         )
 
@@ -166,19 +165,18 @@ class PlaylistMainTestCase(unittest.TestCase):
         self.assertEqual(list(storage.written), ["playlists-job"])
 
     def test_a_failed_build_exits_1_and_uploads_nothing(self):
-        # libx264 refuses an odd width, so the concat filter fails.
+        # libx264 refuses an odd width, so the build fails.
         code, storage = self.run_main(
-            self.make_config(["a", "b"], full="true", width=321, height=241),
+            self.make_config(["a", "b"], width=321, height=241),
             self.fixture_sources("a", "b"),
         )
 
         self.assertEqual(code, 1)
         self.assertEqual(storage.written, {})
 
-    def test_a_full_build_skips_the_concat_demuxer(self):
-        # The demuxer copies the movie size, only the filter scales it.
+    def test_the_movie_has_the_size_of_the_payload(self):
         code, storage = self.run_main(
-            self.make_config(["a", "b"], full="true", width=160, height=90),
+            self.make_config(["a", "b"], width=160, height=90),
             self.fixture_sources("a", "b"),
         )
 
@@ -188,8 +186,7 @@ class PlaylistMainTestCase(unittest.TestCase):
             (160, 90),
         )
 
-    def test_a_playlist_rejected_by_the_demuxer_is_built_by_the_filter(self):
-        # The demuxer refuses movies with different stream layouts.
+    def test_movies_with_different_stream_layouts_are_built(self):
         audio_first = os.path.join(self.tmpdir, "audio_first.mp4")
         ffmpeg.output(
             ffmpeg.input("anullsrc=r=48000:cl=stereo:d=1", f="lavfi"),

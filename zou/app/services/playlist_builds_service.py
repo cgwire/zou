@@ -177,7 +177,7 @@ def build_playlist_zip_file(playlist):
     return zip_file_path
 
 
-def build_playlist_movie_file(playlist, job, shots, params, full, remote):
+def build_playlist_movie_file(playlist, job, shots, params, remote):
     """
     Build the movie of the given playlist from the movie previews of the given
     shots, locally or with a remote job, and store it. End the build job and
@@ -207,38 +207,9 @@ def build_playlist_movie_file(playlist, job, shots, params, full, remote):
                     tmp_file_paths = retrieve_playlist_tmp_files(
                         previews, tmp_dir=tmp_dir
                     )
-                    success = False
-                    demuxer_message = None
-                    if not full:
-                        success, demuxer_message = _run_concatenation(
-                            playlist,
-                            job,
-                            tmp_file_paths,
-                            movie_file_path,
-                            params,
-                            movie.concat_demuxer,
-                        )
-
-                    # The concat filter encodes again. It is the fallback of
-                    # the demuxer, and the only mode of a full build.
-                    if not success:
-                        success, _ = _run_concatenation(
-                            playlist,
-                            job,
-                            tmp_file_paths,
-                            movie_file_path,
-                            params,
-                            movie.concat_filter,
-                        )
-                        if success and demuxer_message is not None:
-                            message = (
-                                "The exact concat demuxer rejected the "
-                                f"previews ({demuxer_message}). The movie "
-                                "was built by the re-encoding concat "
-                                "filter instead, its timing can drift "
-                                "from the source previews."
-                            )
-                            app.logger.warning(message)
+                    success, message = _run_concatenation(
+                        playlist, job, tmp_file_paths, movie_file_path, params
+                    )
                 else:
                     try:
                         _run_remote_job_build_playlist(
@@ -247,7 +218,6 @@ def build_playlist_movie_file(playlist, job, shots, params, full, remote):
                             previews,
                             params,
                             get_playlist_movie_file_path(job),
-                            full,
                         )
                         success = True
                     except Exception as exc:
@@ -275,9 +245,7 @@ def build_playlist_movie_file(playlist, job, shots, params, full, remote):
     return job
 
 
-def _run_concatenation(
-    playlist, job, tmp_file_paths, movie_file_path, params, mode
-):
+def _run_concatenation(playlist, job, tmp_file_paths, movie_file_path, params):
     """
     Concatenate the downloaded previews into the playlist movie, then store it.
     Return whether it succeeded, and the concatenation message, if there is
@@ -287,9 +255,9 @@ def _run_concatenation(
     message = None
     try:
         result = movie.build_playlist_movie(
-            mode, tmp_file_paths, movie_file_path, **params._asdict()
+            tmp_file_paths, movie_file_path, **params._asdict()
         )
-        message = result.get("message")
+        message = result.get("message") or None
         if result["success"] and os.path.exists(movie_file_path):
             file_store.add_movie("playlists", job["id"], movie_file_path)
             if config.FS_BACKEND != "local":
@@ -306,16 +274,15 @@ def _run_concatenation(
 
         with app.app_context():
             app.logger.error(
-                "Unable to build playlist %r using %s",
+                "Unable to build playlist %r",
                 playlist["id"],
-                mode.__qualname__,
                 exc_info=1,
             )
     return success, message
 
 
 def _run_remote_job_build_playlist(
-    app, job, previews, params, movie_file_path, full
+    app, job, previews, params, movie_file_path
 ):
     """
     Give the concatenation to a remote Nomad job, and do not run it in the
@@ -335,7 +302,8 @@ def _run_remote_job_build_playlist(
         "width": params.width,
         "height": params.height,
         "fps": params.fps,
-        "full": str(full).lower(),
+        # The runners of an older version require this key.
+        "full": "false",
     }
     nomad_job = config_store.get_nomad_playlist_job()
     stored_files_service.record_remote_writes(
@@ -435,12 +403,13 @@ def build_playlist_job(playlist, job, shots, params, person_id, full, remote):
     """
     Build the playlist file (concatenate all movie previews). If the build
     succeeds, send the download link by email to the given person. Run this
-    function as a job in a job queue.
+    function as a job in a job queue. The function does not use full: the jobs
+    that an older version put in the queue still give it.
     """
     # The job dict given to the queue still says "running". Test the status
     # that end_build_job returns. This status is empty if the job was deleted
     # during the build.
-    job = build_playlist_movie_file(playlist, job, shots, params, full, remote)
+    job = build_playlist_movie_file(playlist, job, shots, params, remote)
 
     if job.get("status") == "succeeded":
         from zou.app import app

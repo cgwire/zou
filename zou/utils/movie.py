@@ -601,14 +601,12 @@ def has_soundtrack(file_path):
     return len(audio["streams"]) > 0
 
 
-def build_playlist_movie(
-    concat, tmp_file_paths, movie_file_path, width, height, fps
-):
+def build_playlist_movie(tmp_file_paths, movie_file_path, width, height, fps):
     """
     Build a single movie file from a playlist. If a movie has no
-    soundtrack, first add a silent one in place. Then concat joins the
-    movies. The function does not use fps: the movies keep their own frame
-    rate. Returns a dict with a success flag and a message.
+    soundtrack, first add a silent one in place. Then concatenate the
+    movies. The function does not use fps: the output has the frame rate
+    of the first movie. Returns a dict with a success flag and a message.
     """
     in_files = []
     result = {"message": "", "success": False}
@@ -627,7 +625,9 @@ def build_playlist_movie(
                     return result
             in_files.append(tmp_file_path)
 
-        concat_result = concat(in_files, movie_file_path, width, height)
+        concat_result = concat_demuxer(
+            in_files, movie_file_path, width, height
+        )
         if concat_result.get("message"):
             result["message"] += concat_result.get("message")
         result["success"] = concat_result.get("success", True)
@@ -637,108 +637,96 @@ def build_playlist_movie(
 
 def concat_demuxer(in_files, output_path, width, height):
     """
-    Concatenate media files that have exactly the same codec and codec
-    parameters. The container formats can be different, and all container
-    formats are accepted. The function copies the streams, so it does not
-    use width and height. Returns the run_ffmpeg dict. If the stream
-    layouts of the files are different, returns a failure dict.
+    Concatenate media files that have the same video codec into one movie,
+    encoded again with libx264. Scales each video to width x height, and
+    does not keep its ratio. ffmpeg reads the files one by one, so the
+    memory use does not depend on their number. Can write temporary files
+    next to the inputs. Returns the run_ffmpeg dict.
     """
-
-    first_layout = None
-    video_durations = {}
+    reference = None
+    entries = []
     for input_path in in_files:
-        try:
-            info = probe(input_path)
-        except ffmpeg._run.Error as e:
-            log_ffmpeg_error(e, "concat_demuxer")
-            raise
-        # The concat demuxer matches streams across files by index, so
-        # every file must share the stream layout of the first one.
-        codec_types = [stream["codec_type"] for stream in info["streams"]]
-        if first_layout is None:
-            first_layout = codec_types
-        elif codec_types != first_layout:
-            return {
-                "success": False,
-                "message": (
-                    f"{input_path} has a stream layout ({codec_types}) "
-                    f"different from the first file's ({first_layout})"
-                ),
+        streams = _probe_streams(input_path)
+        # The concat demuxer matches the streams by index, and reads the
+        # timestamps of every file with the time bases of the first one. A
+        # file that differs loses its audio sync, without an error.
+        if reference is None:
+            reference = {
+                stream["codec_type"]: stream["time_base"]
+                for stream in reversed(streams)
             }
-        # NLE exports often have a timecode (tmcd) or other data stream
-        # next to the video and audio. The output maps only video and
-        # audio, so ignore the other streams and do not reject the file.
-        streams = [
-            stream
-            for stream in info["streams"]
-            if stream["codec_type"] in ("video", "audio")
-        ]
-        if len(streams) != 2:
-            return {
-                "success": False,
-                "message": (
-                    f"{input_path} has an unexpected video/audio stream "
-                    f"number ({len(streams)})"
-                ),
-            }
-
-        stream_infos = {streams[0]["codec_type"], streams[1]["codec_type"]}
-        if stream_infos != {"video", "audio"}:
-            return {
-                "success": False,
-                "message": (
-                    f"{input_path} has unexpected stream type ({stream_infos})"
-                ),
-            }
-        video_durations[input_path] = next(
-            stream.get("duration")
-            for stream in streams
-            if stream["codec_type"] == "video"
-        )
+        codec_types = [stream["codec_type"] for stream in streams]
+        if codec_types[:2] != ["video", "audio"] or any(
+            stream["time_base"] != reference[stream["codec_type"]]
+            for stream in streams[:2]
+        ):
+            result, input_path = _align_streams(input_path, reference)
+            if not result["success"]:
+                return result
+            streams = _probe_streams(input_path)
+        entries.append((input_path, streams[0].get("duration")))
 
     with tempfile.NamedTemporaryFile(mode="w") as temp:
-        for input_path in in_files:
+        for input_path, video_duration in entries:
             temp.write(f"file '{input_path}'\n")
             # The demuxer moves the next file by the container duration,
             # which follows the audio. AAC goes a few ms past the last video
             # frame, and the CFR output fills the total gap with a duplicate
             # frame. Use the video duration as the offset.
-            if video_durations[input_path]:
-                temp.write(f"duration {video_durations[input_path]}\n")
+            if video_duration:
+                temp.write(f"duration {video_duration}\n")
         temp.flush()
 
-        stream = ffmpeg.input(temp.name, format="concat", safe=0)
+        # reinit_filter: without it, a change of resolution restarts setpts
+        # at zero and the output loses frames without an error.
+        stream = ffmpeg.input(
+            temp.name, format="concat", safe=0, **{"reinit_filter:v": 0}
+        )
         stream = ffmpeg.output(
-            stream.video,
-            stream.audio,
+            stream["v:0"],
+            stream["a:0"],
             output_path,
             # setpts: the AAC priming moves the first video frame away from
             # zero. The CFR output fills this gap with a duplicate frame.
-            vf="select=concatdec_select,setpts=N/FR/TB",
+            vf=(
+                "select=concatdec_select,setpts=PTS-STARTPTS,"
+                f"scale={width}:{height},setsar=1"
+            ),
             af="aselect=concatdec_select,aresample=async=1",
         )
         return run_ffmpeg(stream, "-xerror")
 
 
-def concat_filter(in_files, output_path, width, height):
+def _probe_streams(input_path):
     """
-    Concatenate media files that have different codecs or different codec
-    properties. Scales each video to width x height, and does not keep its
-    ratio. Returns the run_ffmpeg dict.
+    Return the ffprobe streams of a movie.
     """
-    streams = []
-    for input_path in in_files:
-        in_file = ffmpeg.input(input_path)
-        streams.append(
-            in_file["v"].filter("setsar", "1/1").filter("scale", width, height)
-        )
-        streams.append(in_file["a"])
+    try:
+        return probe(input_path)["streams"]
+    except ffmpeg._run.Error as e:
+        log_ffmpeg_error(e, "concat_demuxer")
+        raise
 
-    joined = ffmpeg.concat(*streams, v=1, a=1).node
-    video = joined[0]
-    audio = joined[1]
-    stream = ffmpeg.output(audio, video, output_path)
-    return run_ffmpeg(stream)
+
+def _align_streams(input_path, time_bases):
+    """
+    Copy a movie next to itself with the video first, the audio second, and
+    the given time bases by codec type. Only the audio is encoded again.
+    Returns a (run_ffmpeg dict, copy path) tuple.
+    """
+    aligned_path = f"{input_path}.aligned.mp4"
+    source = ffmpeg.input(input_path)
+    stream = ffmpeg.output(
+        source["v:0"],
+        source["a:0"],
+        aligned_path,
+        vcodec="copy",
+        acodec="aac",
+        # In a mp4, the audio time base is the sample rate.
+        ar=Fraction(time_bases["audio"]).denominator,
+        video_track_timescale=Fraction(time_bases["video"]).denominator,
+    )
+    return run_ffmpeg(stream), aligned_path
 
 
 def run_ffmpeg(stream, *args):

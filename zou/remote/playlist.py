@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 import base64
 import os
-import shutil
 import sys
 import tempfile
 import zlib
@@ -21,8 +20,6 @@ from zou.remote.config_payload import (
 from zou.utils.movie import (
     EncodingParameters,
     build_playlist_movie,
-    concat_demuxer,
-    concat_filter,
 )
 
 logger = setup_logging()
@@ -76,62 +73,12 @@ def _fetch_input(storage, outdir, input_id):
 def _fetch_inputs(storage, outdir, preview_file_ids):
     """
     Get the inputs from the object storage. Return a list of
-    (local path, file name) tuples. A preview that appears several times
-    gets a copy for each extra position: the concat filter refuses the
-    same input path twice.
+    (local path, file name) tuples.
     """
-    inputs = []
-    seen_paths = set()
-    for index, input_id in enumerate(preview_file_ids):
-        path, filename = _fetch_input(storage, outdir, input_id)
-        if path in seen_paths:
-            filename = f"{index}-{filename}"
-            copy_path = os.path.join(outdir, filename)
-            shutil.copyfile(path, copy_path)
-            path = copy_path
-        seen_paths.add(path)
-        inputs.append((path, filename))
-    return inputs
-
-
-def _run_build_playlist(input_paths, output_movie_path, enc_params, full):
-    """
-    Build the playlist movie. If full is False, try the concat demuxer
-    first, which copies the streams. If it fails, build again with the
-    concat filter, which re-encodes. Return the result dict of
-    build_playlist_movie.
-    """
-    is_build_successful = False
-    if not full:
-        try:
-            result = build_playlist_movie(
-                concat_demuxer,
-                input_paths,
-                output_movie_path,
-                **enc_params._asdict(),
-            )
-            if result["success"] and os.path.exists(output_movie_path):
-                is_build_successful = True
-            elif result.get("message"):
-                logger.warning(
-                    "concat_demuxer rejected the previews (%s), falling "
-                    "back to the re-encoding concat_filter",
-                    result["message"],
-                )
-        except Exception:
-            logger.warning(
-                "concat_demuxer failed, falling back to concat_filter",
-                exc_info=True,
-            )
-
-    if not is_build_successful:
-        result = build_playlist_movie(
-            concat_filter,
-            input_paths,
-            output_movie_path,
-            **enc_params._asdict(),
-        )
-    return result
+    return [
+        _fetch_input(storage, outdir, input_id)
+        for input_id in preview_file_ids
+    ]
 
 
 def main():
@@ -156,11 +103,8 @@ def main():
         input_paths = _fetch_inputs(storage, tmpdir, preview_file_ids)
 
         output_movie_path = os.path.join(tmpdir, config["output_filename"])
-        result = _run_build_playlist(
-            input_paths,
-            output_movie_path,
-            enc_params,
-            config["full"] == "true",
+        result = build_playlist_movie(
+            input_paths, output_movie_path, **enc_params._asdict()
         )
 
         if result["success"]:
