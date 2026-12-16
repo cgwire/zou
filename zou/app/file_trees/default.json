@@ -33,7 +33,7 @@
         "file_name": {
             "shot": "<Project>_<Sequence>_<Shot>_<OutputType>_<OutputFile>",
             "asset": "<Project>_<AssetType>_<Asset>_<OutputType>_<OutputFile>",
-            "sequence": "<Project>_<Sequence>_<OuputType>_<OutputFile>",
+            "sequence": "<Project>_<Sequence>_<OutputType>_<OutputFile>",
             "scene": "<Project>_<Sequence>_<Scene>_<OutputType>_<OutputFile>",
             "episode": "<Project>_<Episode>_<OutputType>_<OutputFile>",
             "style": "lowercase"

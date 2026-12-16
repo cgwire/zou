@@ -113,7 +113,9 @@ class BaseCsvEntityImportResource(BaseCsvProjectImportResource):
                         entity.serialize(),
                     )
                 task = tasks_map[task_update["task_type_id"]]
-                self.apply_task_update(task, task_update)
+                # None: another request created the task meanwhile.
+                if task is not None:
+                    self.apply_task_update(task, task_update)
         elif creation:
             self.created_entities.append(entity.serialize())
 

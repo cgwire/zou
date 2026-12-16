@@ -116,3 +116,11 @@ class EntityTypeTestCase(ApiDBTestCase):
         entity_types = self.get("data/entity-types")
         self.assertEqual(len(entity_types), 2)
         self.delete_404(f"data/entity-types/{fields.gen_uuid()}")
+
+    def test_the_built_in_types_keep_their_name(self):
+        shot_type = entity_types_service.get_shot_type()
+        path = f"data/entity-types/{shot_type['id']}"
+        self.put(path, {"name": "Plan"}, 400)
+        self.delete(path, 400)
+        self.put(path, {"name": "Shot", "short_name": "sh"})
+        self.assertEqual(self.get(path)["name"], "Shot")

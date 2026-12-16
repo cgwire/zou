@@ -497,5 +497,19 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
                 self.assertIn("entity_concept_links", result["message"])
                 self.assertIsNone(Entity.get(new_id))
 
+    def test_a_malformed_entry_is_refused_by_name(self):
+        self.spare_fixtures_from_rollbacks()
+        asset = {
+            "name": "Imported Asset",
+            "project_id": self.project_id,
+            "entity_type_id": str(self.asset_type.id),
+        }
+        for entry in (asset, {**asset, "id": "not-an-id"}):
+            with self.subTest(entry=entry):
+                result = self._post_kitsu(
+                    "/import/kitsu/entities", [entry], code=400
+                )
+                self.assertIn(f"Entry {entry.get('id')}", result["message"])
+
     def test_import_rejects_a_body_that_is_not_a_list(self):
         self._post_kitsu("/import/kitsu/entities", {"id": "nope"}, code=400)

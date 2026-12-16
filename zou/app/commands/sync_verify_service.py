@@ -66,6 +66,12 @@ def _project_sync_specs(pid):
             True,
         ),
         (
+            "Edit",
+            _src_count(f"projects/{pid}/edits"),
+            _tgt_entity_type(pid, "Edit"),
+            True,
+        ),
+        (
             "Concept",
             _src_count(f"projects/{pid}/concepts"),
             _tgt_entity_type(pid, "Concept"),

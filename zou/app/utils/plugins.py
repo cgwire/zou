@@ -267,38 +267,23 @@ def migrate_plugin_db(plugin_path, message):
             del sys.modules[module_name]
 
 
-def run_plugin_migrations(plugin_path, plugin):
+def run_plugin_migrations(plugin_path):
     """
     Run the plugin migrations up to head with the shared Alembic
-    template. Then store the head revision on `plugin` (a DB write).
-    Return the head revision.
+    template. Return the head revision.
     """
     alembic_cfg = _build_plugin_alembic_config(plugin_path)
     command.upgrade(alembic_cfg, "head")
 
     script = command.ScriptDirectory.from_config(alembic_cfg)
-    head_revision = script.get_current_head()
-
-    plugin.update({"revision": head_revision})
-
-    return head_revision
+    return script.get_current_head()
 
 
 def downgrade_plugin_migrations(plugin_path):
     """
-    Downgrade the plugin migrations to base. If the downgrade fails, log
-    the error and do not raise it.
+    Downgrade the plugin migrations to base.
     """
-    plugin_path = Path(plugin_path)
-    manifest = PluginManifest.from_plugin_path(plugin_path)
-
-    alembic_cfg = _build_plugin_alembic_config(plugin_path)
-    try:
-        command.downgrade(alembic_cfg, "base")
-    except Exception as e:
-        logger.warning(
-            f"⚠️  [Plugins] Downgrade failed for {manifest.id}: {e}"
-        )
+    command.downgrade(_build_plugin_alembic_config(plugin_path), "base")
 
 
 def create_plugin_package(path, output_path, force=False):
@@ -368,6 +353,13 @@ def create_plugin_skeleton(
 
     # Rename the .template files to their real extensions
     for template_file in plugin_path.rglob("*.template"):
+        # The table names start with the plugin ID. The migrations ignore the
+        # tables that do not.
+        content = template_file.read_text(encoding="utf-8")
+        template_file.write_text(
+            content.replace("plugin_myplugin_", f"plugin_{id}_"),
+            encoding="utf-8",
+        )
         template_file.rename(template_file.with_suffix(""))
 
     manifest = PluginManifest.from_file(plugin_path / "manifest.toml")

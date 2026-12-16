@@ -18,6 +18,7 @@ from werkzeug.exceptions import HTTPException
 from zou.app import config, swagger as swagger_module
 from zou.app.exceptions import (
     InactiveUserException,
+    MalformedFileTreeException,
     ModelWithRelationsDeletionException,
     PersonNotFoundException,
     PreviewProcessingFailedException,
@@ -124,6 +125,10 @@ def wrong_parameter(error):
     return jsonify(error=True, message=str(error), data=error.dict), 400
 
 
+def malformed_file_tree(error):
+    return jsonify(error=True, message=str(error)), 400
+
+
 def preview_processing_failed(error):
     return jsonify(error=True, message=str(error), data=error.dict), 500
 
@@ -147,6 +152,11 @@ def wrong_locale_label(error):
 def indexer_not_reachable(error):
     current_app.logger.error("Indexer not reachable")
     return jsonify(error=True, message="Indexer not reachable"), 500
+
+
+def indexer_not_configured(error):
+    message = "The search is not available: no indexer is configured."
+    return jsonify(error=True, message=message), 400
 
 
 def indexer_key_error(error):
@@ -197,6 +207,7 @@ def register_error_handlers(app):
         WrongIdFormatException, id_parameter_format_error
     )
     app.register_error_handler(WrongParameterException, wrong_parameter)
+    app.register_error_handler(MalformedFileTreeException, malformed_file_tree)
     app.register_error_handler(
         PreviewProcessingFailedException, preview_processing_failed
     )
@@ -210,6 +221,9 @@ def register_error_handlers(app):
     app.register_error_handler(UnknownLocaleError, wrong_locale_label)
     app.register_error_handler(
         MeilisearchCommunicationError, indexer_not_reachable
+    )
+    app.register_error_handler(
+        indexing.IndexerNotInitializedError, indexer_not_configured
     )
     app.register_error_handler(MeilisearchApiError, indexer_key_error)
     app.register_error_handler(

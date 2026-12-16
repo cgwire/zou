@@ -85,6 +85,9 @@ def run_migrations_online():
             process_revision_directives=process_revision_directives,
             render_item=render_item,
             include_object=include_object,
+            # With one transaction for all the revisions, the locks of the
+            # first one stay until the end of the last one.
+            transaction_per_migration=True,
             **migrate_args,
         )
         with context.begin_transaction():

@@ -12,6 +12,7 @@ from zou.app.exceptions import (
     AssetNotFoundException,
     CommentNotFoundException,
     PreviewFileNotFoundException,
+    PreviewRevisionLockTimeoutException,
     ReplyNotFoundException,
     TaskStatusNotFoundException,
     TaskTypeNotFoundException,
@@ -91,19 +92,27 @@ def is_inline_safe_mimetype(mimetype):
     return mimetype.split(";")[0].strip().lower() in INLINE_SAFE_MIMETYPES
 
 
-def check_comment(person_id, task_id, task_status_id, created_at=""):
+def check_comment(
+    person_id, task_id, task_status_id, created_at="", is_automation=False
+):
     """
     Make the checks of create_comment, without a write. Thus a batch can
-    check all its comments before it posts the first one. If the person, the
-    task or the status does not exist, raise the not found exception of it.
-    If the comment adds a retake above the cap, raise WrongParameterException.
+    check all its comments before it posts the first one. Return the author,
+    the task and the task status. If one of them does not exist, raise the
+    not found exception of it. If the comment adds a retake above the cap, or
+    if the status is not available for the task type, raise
+    WrongParameterException.
     """
-    _get_comment_author(person_id)
-    _check_retake_capping(
-        task_types_service.get_task_status(task_status_id),
-        tasks_service.get_task(task_id, relations=True),
-        created_at,
-    )
+    author = _get_comment_author(person_id)
+    task = tasks_service.get_task(task_id, relations=True)
+    task_status = task_types_service.get_task_status(task_status_id)
+    check_retake_capping(task_status, task, created_at)
+    # The manager sets up the automations, so they can use any status.
+    if not is_automation:
+        projects_service.check_task_status_allowed_for_task_type(
+            task, task_status_id
+        )
+    return author, task, task_status
 
 
 def create_comment(
@@ -137,16 +146,14 @@ def create_comment(
         files = {}
     if links is None:
         links = []
-    author = _get_comment_author(person_id)
-    task = tasks_service.get_task(task_id, relations=True)
-    task_status = task_types_service.get_task_status(task_status_id)
+    author, task, task_status = check_comment(
+        person_id,
+        task_id,
+        task_status_id,
+        created_at,
+        is_automation=_automation_depth > 0,
+    )
     task_type = task_types_service.get_task_type(task["task_type_id"])
-    _check_retake_capping(task_status, task, created_at)
-    # The manager sets up the automations, so they can use any status.
-    if _automation_depth == 0:
-        projects_service.check_task_status_allowed_for_task_type(
-            task, task_status_id
-        )
 
     comment = new_comment(
         task_id=task_id,
@@ -161,9 +168,6 @@ def create_comment(
         for_client=for_client,
     )
 
-    if with_hashtags:
-        _handle_hashtags(author, task_type, task, text, posted_comments)
-
     # Read the value from the row: get_task is memoized, and a sync import
     # updates the row but does not remove that cache entry.
     previous_task_status_id = str(
@@ -171,6 +175,10 @@ def create_comment(
     )
     task, status_changed = _manage_status_change(task_status, task, comment)
     _manage_subscriptions(task, comment, status_changed)
+    # After the status: an error in a copy must not leave this comment without
+    # its status change.
+    if with_hashtags:
+        _handle_hashtags(author, task_type, task, text, posted_comments)
     comment["task_status"] = task_status
     # The author as the comment list gives it. A manager can post in the name
     # of another person and must not read their contract, phone, or salary.
@@ -229,7 +237,7 @@ def _handle_hashtags(person, task_type, task, text, posted_comments=None):
     return hashtags
 
 
-def _check_retake_capping(task_status, task, created_at=None):
+def check_retake_capping(task_status, task, created_at=None):
     """
     Raise an exception if a retake goes above the cap. If the entity sets a
     cap, read the cap on the entity. Otherwise, read it on the project. A cap
@@ -290,26 +298,9 @@ def _manage_status_change(task_status, task, comment):
             "task_status_id": task_status["id"],
             "last_comment_date": comment["created_at"],
         }
-        if status_changed:
-            if task_status["is_retake"]:
-                retake_count = task["retake_count"]
-                if retake_count is None:
-                    retake_count = 0
-                new_data["retake_count"] = retake_count + 1
-
-            # update_task sets the end date and the done date, because it owns
-            # that policy. It also resets them when a task leaves a feedback
-            # status or a done status.
-
-            if task_status["is_wip"] and task["real_start_date"] is None:
-                # Use naive UTC, like all other stored datetimes. The server
-                # session timezone converts an aware value when it goes into a
-                # timestamp without time zone column.
-                new_data["real_start_date"] = (
-                    date_helpers.get_utc_now_datetime()
-                )
-
-        tasks_service.update_task(task["id"], new_data)
+        updated_task = tasks_service.update_task(
+            task["id"], new_data, changed_at=comment["created_at"]
+        )
 
         if status_changed:
             events.emit(
@@ -340,7 +331,7 @@ def _manage_status_change(task_status, task, comment):
                     },
                     project_id=task["project_id"],
                 )
-        task.update(new_data)
+        task.update(updated_task)
     return task, status_changed
 
 
@@ -386,22 +377,22 @@ def _run_status_automations(
     """
     if str(task["task_status_id"]) == previous_task_status_id:
         return
-    candidates = []
-    for automation in projects_service.get_project_status_automations(
-        task["project_id"]
-    ):
-        trigger = None
-        if not automation["archived"]:
-            trigger = status_automations_service.get_trigger(automation)
-        if trigger is not None and any(
-            condition["task_type_id"] == task["task_type_id"]
-            for condition in trigger["conditions"]
-        ):
-            candidates.append((automation, trigger))
-    if len(candidates) == 0:
-        return
-
     try:
+        candidates = []
+        for automation in projects_service.get_project_status_automations(
+            task["project_id"]
+        ):
+            trigger = None
+            if not automation["archived"]:
+                trigger = status_automations_service.get_trigger(automation)
+            if trigger is not None and any(
+                condition["task_type_id"] == task["task_type_id"]
+                for condition in trigger["conditions"]
+            ):
+                candidates.append((automation, trigger))
+        if len(candidates) == 0:
+            return
+
         fired = _get_fired_status_automations(
             candidates, task, previous_task_status_id, depth
         )
@@ -924,10 +915,13 @@ def move_comment_to_task(comment_id, target_task_id):
     comment.update({"object_id": target_task["id"]})
     clear_comment_cache(str(comment.id))
 
-    tasks_service.reset_task_data(str(source_task["id"]))
-    target_task = tasks_service.reset_task_data(str(target_task["id"]))
-
     comment_dict = comment.serialize(relations=True)
+    reset_task_after_comment_change(
+        str(source_task["id"]), comment_dict["person_id"]
+    )
+    target_task = reset_task_after_comment_change(
+        str(target_task["id"]), comment_dict["person_id"]
+    )
 
     events.emit(
         "comment:delete",
@@ -1045,6 +1039,15 @@ def _send_ack_event(project_id, comment, user_id, name="acknowledge"):
     )
 
 
+def _lock_replies(comment):
+    """
+    Read the replies of the comment again and lock its row until the next
+    commit. The replies are one JSON value: without the lock, the second of
+    two replies sent together erases the first one.
+    """
+    db.session.refresh(comment, ["replies"], with_for_update=True)
+
+
 def reply_comment(comment_id, text, person_id=None, files=None):
     """
     Add a reply entry to the JSONB field of the given comment model, with its
@@ -1059,8 +1062,6 @@ def reply_comment(comment_id, text, person_id=None, files=None):
         person = persons_service.get_person(person_id)
     comment = get_comment_raw(comment_id)
     task = tasks_service.get_task(str(comment.object_id), relations=True)
-    if comment.replies is None:
-        comment.replies = []
 
     reply = {
         "id": str(fields.gen_uuid()),
@@ -1071,9 +1072,8 @@ def reply_comment(comment_id, text, person_id=None, files=None):
         "department_mentions": get_comment_department_mention_ids(text),
         "created_at": date_helpers.get_now(),
     }
-    replies = list(comment.replies)
-    replies.append(reply)
-    comment.update({"replies": replies})
+    _lock_replies(comment)
+    comment.update({"replies": [*(comment.replies or []), reply]})
     comment_dict = comment.serialize(relations=True)
     if len(files.keys()) > 0:
         _, new_attachment_files = add_attachments_to_comment(
@@ -1125,10 +1125,9 @@ def delete_reply(comment_id, reply_id):
                 attachment_files_service.remove_attachment_file_by_id(
                     str(attachment_file.id)
                 )
-    if comment.replies is None:
-        comment.replies = []
+    _lock_replies(comment)
     comment.replies = [
-        reply for reply in comment.replies if reply["id"] != reply_id
+        reply for reply in comment.replies or [] if reply["id"] != reply_id
     ]
     comment.save()
     clear_comment_cache(comment_id)
@@ -1146,6 +1145,15 @@ def delete_reply(comment_id, reply_id):
     return comment.serialize()
 
 
+def _is_mentioned(name, text):
+    """
+    Tell whether the text contains @name. A punctuation mark or a new line can
+    follow the name, but not a hyphen: "@Ann Lee-Roy" does not mention "Ann
+    Lee".
+    """
+    return re.search(rf"@{re.escape(name)}(?![\w-])", text) is not None
+
+
 def get_comment_mentions(project_id, text):
     """
     Find the people mentions (@full name) in the text and return the matching
@@ -1156,7 +1164,7 @@ def get_comment_mentions(project_id, text):
         person
         for person in project.team
         if person.preview_project_id is None
-        and re.search(f"@{re.escape(person.full_name)}( |$)", text) is not None
+        and _is_mentioned(person.full_name, text)
     ]
 
 
@@ -1178,7 +1186,7 @@ def get_comment_department_mentions(text):
     return [
         department
         for department in Department.query.all()
-        if re.search(f"@{re.escape(department.name)}( |$)", text) is not None
+        if _is_mentioned(department.name, text)
     ]
 
 
@@ -1271,6 +1279,29 @@ def clear_comment_cache(comment_id):
     """
     cache.cache.delete_memoized(get_comment, comment_id)
     cache.cache.delete_memoized(get_comment, comment_id, True)
+
+
+def reset_task_after_comment_change(task_id, person_id):
+    """
+    Compute the data of the task again after the move of a comment or an edit
+    of its status. The comment can be an old one: emit a task:status-changed
+    event for the given person only if the status of the task changes. Return
+    the task.
+    """
+    previous_status_id = tasks_service.get_task(task_id)["task_status_id"]
+    task = tasks_service.reset_task_data(task_id)
+    if previous_status_id != task["task_status_id"]:
+        events.emit(
+            "task:status-changed",
+            {
+                "task_id": task_id,
+                "new_task_status_id": task["task_status_id"],
+                "previous_task_status_id": previous_status_id,
+                "person_id": person_id,
+            },
+            project_id=task["project_id"],
+        )
+    return task
 
 
 def remove_task_comment(comment_id, task_id, person_id):
@@ -1688,7 +1719,11 @@ def add_preview_file_to_comment(comment_id, person_id, task_id, revision=None):
     # The next revision and position are read, then written. Two uploads on the
     # same task at the same time can get the same values, and the schema does
     # not refuse that. The lock serializes them per task.
-    with redis_lock.with_lock(f"preview_revision_lock:{task_id}"):
+    with redis_lock.with_lock(f"preview_revision_lock:{task_id}") as acquired:
+        if not acquired:
+            raise PreviewRevisionLockTimeoutException(
+                "Could not acquire the preview revision lock for the task"
+            )
         position = 1
         if revision is None and len(comment.previews) == 0:
             revision = tasks_service.get_next_preview_revision(task_id)

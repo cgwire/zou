@@ -1,3 +1,5 @@
+import uuid
+
 from tests.base import ApiDBTestCase
 from zou.app.exceptions import (
     ProjectNotFoundException,
@@ -583,6 +585,29 @@ class ProjectTemplateServiceTestCase(ApiDBTestCase):
                 "max_retakes": 5,
                 "data": {"foo": "bar"},
             },
+        )
+
+    def test_every_shared_setting_is_copied(self):
+        """
+        A column that Project and ProjectTemplate share, and that is not in
+        the list, is lost without a message.
+        """
+        shared = {column.key for column in Project.__table__.columns} & {
+            column.key for column in ProjectTemplate.__table__.columns
+        }
+        handled_apart = {
+            "id",
+            "created_at",
+            "updated_at",
+            "name",
+            "description",
+            "file_tree",
+            "data",
+            "default_preview_background_file_id",
+        }
+        self.assertEqual(
+            shared - handled_apart,
+            set(project_templates_service.PRODUCTION_SETTING_FIELDS),
         )
 
     def test_create_template_from_project(self):
@@ -1199,6 +1224,24 @@ class ProjectTemplateServiceTestCase(ApiDBTestCase):
             [str(self.task_status_wip.id)],
         )
 
+    def test_create_template_from_project_without_listed_statuses(self):
+        project_id = str(self.project.id)
+        projects_service.add_task_type_setting(
+            project_id, str(self.task_type.id)
+        )
+        projects_service.set_task_type_task_statuses(
+            project_id, str(self.task_type.id), [str(self.task_status.id)]
+        )
+        template = project_templates_service.create_template_from_project(
+            project_id, "From project"
+        )
+        self.assertEqual(
+            ProjectTemplateTaskTypeTaskStatusLink.query.filter_by(
+                project_template_id=template["id"]
+            ).count(),
+            1,
+        )
+
     def test_create_template_from_project_copies_task_statuses(self):
         project_id = str(self.project.id)
         projects_service.add_task_type_setting(
@@ -1221,3 +1264,47 @@ class ProjectTemplateServiceTestCase(ApiDBTestCase):
             [str(self.task_status.id)],
         )
         self.assertEqual(ProjectTaskTypeTaskStatusLink.query.count(), 1)
+
+    def test_descriptors_check_their_departments(self):
+        descriptors = [
+            {
+                "name": "Difficulty",
+                "entity_type": "Asset",
+                "data_type": "string",
+                "departments": ["not-an-id"],
+            }
+        ]
+        template = project_templates_service.create_project_template(
+            name="Departments"
+        )
+        for write in [
+            lambda: project_templates_service.create_project_template(
+                name="Other", metadata_descriptors=descriptors
+            ),
+            lambda: project_templates_service.update_project_template(
+                template["id"], {"metadata_descriptors": descriptors}
+            ),
+            lambda: project_templates_service.set_template_metadata_descriptors(
+                template["id"], descriptors
+            ),
+        ]:
+            self.assertRaises(WrongParameterException, write)
+
+    def test_a_deleted_department_does_not_stop_the_application(self):
+        template = project_templates_service.create_project_template(
+            name="Departments",
+            metadata_descriptors=[
+                {
+                    "name": "Difficulty",
+                    "entity_type": "Asset",
+                    "data_type": "string",
+                    "departments": [str(uuid.uuid4())],
+                }
+            ],
+        )
+        project_templates_service.apply_template_to_project(
+            self.project.id, template["id"]
+        )
+        descriptor = MetadataDescriptor.get_by(project_id=self.project.id)
+        self.assertEqual(descriptor.name, "Difficulty")
+        self.assertEqual(descriptor.departments, [])

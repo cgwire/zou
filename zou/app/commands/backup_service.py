@@ -11,6 +11,7 @@ from zou.app.models.organisation import Organisation
 from zou.app.models.person import Person
 from zou.app.models.preview_file import PreviewFile
 from zou.app.models.project import Project
+from zou.app.services import files_service
 from zou.app.stores import file_store
 from zou.app.utils import date_helpers
 
@@ -28,6 +29,15 @@ local_file = LocalBackend(
     "local", {"root": os.path.join(preview_folder, "files")}
 )
 
+# The pictures that Zou makes for a preview, movie or picture.
+PICTURE_PREFIXES = [
+    "thumbnails",
+    "thumbnails-square",
+    "original",
+    "previews",
+    "tiles",
+]
+
 
 def generate_db_backup(host, port, user, password, database, filename):
     """
@@ -35,29 +45,35 @@ def generate_db_backup(host, port, user, password, database, filename):
     return the file name.
 
     If pg_dump exits with a non-zero code, raise BackupFailedException.
-    The data that pg_dump wrote before the failure is a truncated dump that
-    you cannot restore, so the function does not return its file name.
+    The data that pg_dump wrote before a failure is a truncated dump that
+    you cannot restore, so the function removes the file.
     """
     cmd = ["pg_dump", "-h", host, "-p", port, "-U", user, database]
-    with gzip.open(filename, "wb") as f:
-        popen = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            universal_newlines=True,
-            env={"PGPASSWORD": password},
-        )
+    try:
+        with gzip.open(filename, "wb") as f:
+            popen = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                universal_newlines=True,
+                # Keep PATH, and the PG* variables such as PGSSLMODE.
+                env={**os.environ, "PGPASSWORD": password},
+            )
 
-        for stdout_line in iter(popen.stdout.readline, ""):
-            f.write(stdout_line.encode("utf-8"))
+            for stdout_line in iter(popen.stdout.readline, ""):
+                f.write(stdout_line.encode("utf-8"))
 
-        popen.stdout.close()
-        return_code = popen.wait()
+            popen.stdout.close()
+            return_code = popen.wait()
 
-    if return_code != 0:
-        raise BackupFailedException(
-            f"pg_dump exited with code {return_code} while dumping "
-            f"{database}, {filename} is incomplete."
-        )
+        if return_code != 0:
+            raise BackupFailedException(
+                f"pg_dump exited with code {return_code} while dumping "
+                f"{database}."
+            )
+    except Exception:
+        if os.path.exists(filename):
+            os.remove(filename)
+        raise
     return filename
 
 
@@ -74,67 +90,97 @@ def store_db_backup(filename, path):
 
 def upload_preview_files_to_storage(days=None):
     """
-    Upload the thumbnail, original and preview files of the preview
-    entries to object storage. If *days* is set, upload only the entries
-    updated in the last *days* days.
+    Upload all the files of the preview entries to object storage. At the
+    end, log how many entries have no local file. If *days* is set, upload
+    only the entries updated in the last *days* days.
     """
     query = PreviewFile.query
     if days is not None:
         limit_date = date_helpers.get_date_from_now(int(days))
         query = query.filter(PreviewFile.updated_at >= limit_date)
 
+    nb_missing = 0
     for preview_file in query.yield_per(500):
-        upload_preview(preview_file)
+        if not upload_preview(preview_file):
+            nb_missing += 1
+    if nb_missing > 0:
+        logger.warning(f"{nb_missing} previews have no local file.")
 
 
 def upload_entity_thumbnail(entity):
     """
-    Upload the thumbnail file of the given entity to object storage.
+    Upload the thumbnail file of the given entity to object storage. If the
+    file does not exist locally, log it and go on.
     """
+    if not entity.has_avatar:
+        return
     file_path = local_picture.path("thumbnails-" + str(entity.id))
-    if entity.has_avatar:
-        file_store.add_picture("thumbnails", str(entity.id), file_path)
-        logger.info(f"{file_path} uploaded")
+    if not os.path.exists(file_path):
+        logger.warning(f"{file_path} is missing")
+        return
+    file_store.add_picture("thumbnails", str(entity.id), file_path)
+    logger.info(f"{file_path} uploaded")
 
 
 def upload_preview(preview_file):
     """
-    Upload the files of the given preview entry (preview file, original and
-    thumbnails) that exist locally and are not in the object storage yet.
+    Upload the files of the given preview entry (preview file, original,
+    thumbnails, tiles and movie versions) that exist locally and are not in
+    the object storage yet. If no file exists locally, return False.
     """
     logger.info(f"upload preview {preview_file.id} ({preview_file.extension})")
 
-    is_movie = preview_file.extension == "mp4"
-    is_picture = preview_file.extension == "png"
-    is_file = not is_movie and not is_picture
+    pictures = [
+        (
+            prefix,
+            local_picture,
+            file_store.exists_picture,
+            file_store.add_picture,
+        )
+        for prefix in PICTURE_PREFIXES
+    ]
+    if preview_file.extension == "mp4":
+        variants = pictures + [
+            (
+                prefix,
+                local_movie,
+                file_store.exists_movie,
+                file_store.add_movie,
+            )
+            for prefix in files_service.MOVIE_PREFIXES
+        ]
+    elif preview_file.extension == "png":
+        variants = pictures
+    else:
+        variants = [
+            (
+                "previews",
+                local_file,
+                file_store.exists_file,
+                file_store.add_file,
+            )
+        ]
+    # Not a generator: any() would stop at the first file.
+    return any(
+        [
+            upload_variant(str(preview_file.id), *variant)
+            for variant in variants
+        ]
+    )
 
-    preview_file_id = str(preview_file.id)
-    file_key = f"previews-{preview_file_id}"
-    if is_picture:
-        file_path = local_picture.path(file_key)
-        ul_func = file_store.add_picture
-        exists_func = file_store.exists_picture
-    elif is_movie:
-        file_path = local_movie.path(file_key)
-        ul_func = file_store.add_movie
-        exists_func = file_store.exists_movie
-    elif is_file:
-        file_path = local_file.path(file_key)
-        ul_func = file_store.add_file
-        exists_func = file_store.exists_file
 
-    if is_movie or is_picture:
-        for prefix in ["thumbnails", "thumbnails-square", "original"]:
-            pic_file_path = local_picture.path(f"{prefix}-{preview_file.id!s}")
-            if os.path.exists(pic_file_path) and not file_store.exists_picture(
-                prefix, preview_file_id
-            ):
-                file_store.add_picture(prefix, preview_file_id, pic_file_path)
-
-    prefix = "previews"
-    if os.path.exists(file_path) and not exists_func(prefix, preview_file_id):
-        ul_func(prefix, preview_file_id, file_path)
+def upload_variant(preview_file_id, prefix, local_store, exists, add):
+    """
+    Upload one file of a preview entry if it is not in the object storage yet.
+    If the file does not exist locally, return False.
+    """
+    file_path = local_store.path(f"{prefix}-{preview_file_id}")
+    if not os.path.exists(file_path):
+        return False
+    if not exists(prefix, preview_file_id):
+        add(prefix, preview_file_id, file_path)
         logger.info(f"{file_path} uploaded")
+    return True
 
 
 def upload_entity_thumbnails_to_storage(days=None):

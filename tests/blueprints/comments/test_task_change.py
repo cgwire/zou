@@ -88,6 +88,51 @@ class RouteTaskChangeTestCase(ApiDBTestCase):
             400,
         )
 
+    def test_retake_cap_applies_to_the_edit_of_a_status(self):
+        task_id = str(self.task.id)
+        self.project.update({"max_retakes": 1})
+        path = f"/actions/tasks/{task_id}/comment"
+        self.post(
+            path,
+            {"task_status_id": self.retake_status_id, "comment": "retake 1"},
+        )
+        comment = self.post(
+            path, {"task_status_id": self.wip_status_id, "comment": "wip"}
+        )
+        self.put(
+            f"/data/comments/{comment['id']}",
+            {"task_status_id": self.retake_status_id},
+            400,
+        )
+
+    def test_the_edit_of_an_old_status_announces_no_change(self):
+        task_id = str(self.task.id)
+        path = f"/actions/tasks/{task_id}/comment"
+        old, last = [
+            self.post(
+                path,
+                {
+                    "task_status_id": self.wip_status_id,
+                    "comment": "note",
+                    "created_at": f"2026-01-0{day} 10:00:00",
+                },
+            )
+            for day in (1, 2)
+        ]
+        captured = self.capture_events("task:status-changed")
+        for comment in (old, last):
+            self.put(
+                f"/data/comments/{comment['id']}",
+                {"task_status_id": self.retake_status_id},
+            )
+        self.assertEqual(
+            [
+                (event["previous_task_status_id"], event["new_task_status_id"])
+                for event in captured
+            ],
+            [(self.wip_status_id, self.retake_status_id)],
+        )
+
     def test_retake_cap_lets_a_comment_keep_the_status(self):
         project_id = str(self.project.id)
         task_id = str(self.task.id)
@@ -178,6 +223,32 @@ class RouteTaskChangeTestCase(ApiDBTestCase):
         self.assertEqual(len(comments), 1)
         comments = self.get(f"data/tasks/{task2_id}/comments")
         self.assertEqual(len(comments), 1)
+
+    def test_comment_many_refuses_the_whole_batch_above_the_retake_cap(self):
+        self.project.update({"max_retakes": 1})
+        capped_task_id = str(self.task.id)
+        for task_status_id in (self.retake_status_id, self.wip_status_id):
+            self.post(
+                f"/actions/tasks/{capped_task_id}/comment",
+                {"task_status_id": task_status_id, "comment": "note"},
+            )
+        self.generate_fixture_task(name="second_task")
+        task_id = str(self.task.id)
+
+        self.post(
+            f"/actions/projects/{self.project.id}/tasks/comment-many",
+            [
+                {
+                    "task_status_id": self.retake_status_id,
+                    "comment": "retake",
+                    "object_id": object_id,
+                }
+                for object_id in (task_id, capped_task_id)
+            ],
+            400,
+        )
+
+        self.assertEqual(self.get(f"data/tasks/{task_id}/comments"), [])
 
     def test_comment_many_as_artist(self):
         project_id = str(self.project.id)

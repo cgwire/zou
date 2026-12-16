@@ -1,7 +1,10 @@
+import json
 import os
 import tempfile
 from unittest import mock
 from unittest.mock import patch
+
+from sqlalchemy import text
 
 from tests.blueprints.comments.base import (
     ClientCommentTestCase,
@@ -12,6 +15,8 @@ from tests.services.cases import (
     PreviewFileTestCase,
     TaskTestCase,
 )
+from zou.app import db
+from zou.app.exceptions import PreviewRevisionLockTimeoutException
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.comment import Comment
 from zou.app.models.news import News
@@ -301,22 +306,22 @@ class StatusChangeTestCase(CommentsTestCase):
         retake_status = self.generate_fixture_task_status_retake().serialize()
         task = self.task.serialize()
 
-        comments_service._check_retake_capping(retake_status, task)
+        comments_service.check_retake_capping(retake_status, task)
         # The cap is a ceiling the count reaches, not one it passes.
         self.task.update({"retake_count": 2})
         with self.assertRaises(exception.WrongParameterException):
-            comments_service._check_retake_capping(
+            comments_service.check_retake_capping(
                 retake_status, self.task.serialize()
             )
 
         self.shot.update({"data": {"max_retakes": 4}})
         entities_service.clear_entity_cache(task["entity_id"])
-        comments_service._check_retake_capping(
+        comments_service.check_retake_capping(
             retake_status, self.task.serialize()
         )
         self.task.update({"retake_count": 5})
         with self.assertRaises(exception.WrongParameterException):
-            comments_service._check_retake_capping(
+            comments_service.check_retake_capping(
                 retake_status, self.task.serialize()
             )
 
@@ -324,14 +329,14 @@ class StatusChangeTestCase(CommentsTestCase):
         self.project.update({"max_retakes": 0})
         retake_status = self.generate_fixture_task_status_retake().serialize()
         self.task.update({"retake_count": 99})
-        comments_service._check_retake_capping(
+        comments_service.check_retake_capping(
             retake_status, self.task.serialize()
         )
 
     def test_a_status_that_is_not_a_retake_is_never_capped(self):
         self.project.update({"max_retakes": 1})
         self.task.update({"retake_count": 99})
-        comments_service._check_retake_capping(
+        comments_service.check_retake_capping(
             self.task_status.serialize(), self.task.serialize()
         )
 
@@ -346,7 +351,7 @@ class StatusChangeTestCase(CommentsTestCase):
             {"retake_count": 1, "task_status_id": retake_status["id"]}
         )
 
-        comments_service._check_retake_capping(
+        comments_service.check_retake_capping(
             retake_status, self.task.serialize()
         )
 
@@ -456,6 +461,25 @@ class CreateCommentTestCase(CommentsTestCase):
                 sibling_status_id,
             )
 
+    def test_an_error_in_a_copy_leaves_the_status_applied(self):
+        self.generate_fixture_shot_task(
+            name="main", task_type_id=self.task_type_modeling.id
+        )
+        wfa_status_id = str(self.wfa_status["id"])
+        with patch.object(
+            comments_service, "_handle_hashtags", side_effect=RuntimeError
+        ), self.assertRaises(RuntimeError):
+            comments_service.create_comment(
+                person_id=self.person_id,
+                task_id=str(self.task.id),
+                task_status_id=wfa_status_id,
+                text="Please check #modeling",
+            )
+        self.assertEqual(
+            tasks_service.get_task(str(self.task.id))["task_status_id"],
+            wfa_status_id,
+        )
+
     def test_the_hashtags_can_be_left_alone(self):
         modeling_task = self.generate_fixture_shot_task(
             name="main", task_type_id=self.task_type_modeling.id
@@ -539,6 +563,21 @@ class MentionTestCase(CommentsTestCase):
             ),
             [],
         )
+
+    def test_a_mention_ends_with_punctuation_or_a_new_line(self):
+        for text, is_mentioned in [
+            ("@John Doe, please", True),
+            ("@John Doe\nplease", True),
+            ("(**@John Doe**)", True),
+            ("@John Doe-Smith", False),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(
+                    comments_service.get_comment_mention_ids(
+                        self.project_id, text
+                    ),
+                    [self.person_id] if is_mentioned else [],
+                )
 
     def test_a_department_is_mentioned_by_name(self):
         self.assertEqual(
@@ -737,6 +776,51 @@ class ReplyTestCase(CommentsTestCase):
             reply["department_mentions"],
             [str(self.department_animation.id)],
         )
+
+    def test_a_reply_posted_at_the_same_time_is_kept(self):
+        """
+        Another request writes its reply between the read and the write of
+        this one: the raw SQL update is not seen by the loaded comment.
+        """
+        comment = self.comment()
+        kept = comments_service.reply_comment(
+            comment["id"], "kept", person_id=self.user["id"]
+        )
+        other = {**kept, "id": str(fields.gen_uuid()), "text": "other"}
+        read_comment = comments_service.get_comment_raw
+
+        def read_then_get_overtaken(comment_id):
+            row = read_comment(comment_id)
+            self.assertIsNotNone(row.replies)
+            db.session.execute(
+                text(
+                    "UPDATE comment SET replies = replies || "
+                    "CAST(:reply AS jsonb) WHERE id = :id"
+                ),
+                {"reply": json.dumps([other]), "id": comment_id},
+            )
+            return row
+
+        def ids():
+            return [
+                reply["id"] for reply in read_comment(comment["id"]).replies
+            ]
+
+        with patch.object(
+            comments_service, "get_comment_raw", read_then_get_overtaken
+        ):
+            mine = comments_service.reply_comment(
+                comment["id"], "mine", person_id=self.user["id"]
+            )
+        self.assertEqual(ids(), [kept["id"], other["id"], mine["id"]])
+
+        other["id"] = str(fields.gen_uuid())
+        with patch.object(
+            comments_service, "get_comment_raw", read_then_get_overtaken
+        ):
+            comments_service.delete_reply(comment["id"], kept["id"])
+        self.assertIn(other["id"], ids())
+        self.assertNotIn(kept["id"], ids())
 
     def test_a_reply_is_announced(self):
         comment = self.comment()
@@ -1450,6 +1534,19 @@ class CommentReaderTestCase(TaskTestCase):
         with_lock.assert_called_once_with(
             f"preview_revision_lock:{self.task_id}"
         )
+
+    def test_a_preview_is_refused_without_the_task_lock(self):
+        comment_id = self.generate_fixture_comment()["id"]
+        with mock.patch.object(redis_lock, "with_lock") as with_lock:
+            with_lock.return_value.__enter__.return_value = False
+            self.assertRaises(
+                PreviewRevisionLockTimeoutException,
+                comments_service.add_preview_file_to_comment,
+                comment_id,
+                self.person_id,
+                self.task_id,
+            )
+        self.assertEqual(Comment.get(comment_id).previews, [])
 
     def test_a_preview_added_to_a_comment_drops_its_cache(self):
         # The comment is read through a memoized serialization, and the

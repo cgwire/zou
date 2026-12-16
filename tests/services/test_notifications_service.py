@@ -141,15 +141,21 @@ class CommentNotificationTestCase(NotificationsTestCase):
             str(self.project.id), comment
         )
 
-        self.assertEqual(result, [self.assignee_id])
+        self.assertEqual(result, {self.assignee_id})
         self.assertEqual(comment["mentions"], [])
+
+        # Also named: still one mention.
+        result = notifications_service.get_mentioned_people(
+            str(self.project.id), {**comment, "mentions": [self.assignee_id]}
+        )
+        self.assertEqual(result, {self.assignee_id})
 
     def test_a_mention_of_someone_by_name(self):
         result = notifications_service.get_mentioned_people(
             str(self.project.id),
             {"mentions": [self.assignee_id], "department_mentions": []},
         )
-        self.assertEqual(result, [self.assignee_id])
+        self.assertEqual(result, {self.assignee_id})
 
     def test_create_notifications_for_task_and_reply(self):
         """

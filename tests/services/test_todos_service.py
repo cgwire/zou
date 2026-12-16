@@ -264,8 +264,22 @@ class OpenTasksTestCase(TaskTestCase, UserContextTestCase):
             )
         return ids_of(result["data"])
 
+    def test_the_total_is_the_same_on_all_the_pages(self):
+        self.generate_fixture_task(name="second")
+        seen = set()
+        for page, is_more in [(1, True), (2, True), (3, False)]:
+            with self.as_user():
+                result = todos_service.get_open_tasks(
+                    tasks_service.OpenTasksFilters(), limit=1, page=page
+                )
+            self.assertEqual(result["stats"]["total"], 3)
+            self.assertEqual(result["is_more"], is_more)
+            seen |= ids_of(result["data"])
+        self.assertEqual(len(seen), 3)
+
     def test_the_open_tasks_are_filtered(self):
         shot_task_id = str(self.shot_task.id)
+        self.shot_task.update({"priority": 3})
         self.assertEqual(self.open_tasks(), {self.task_id, shot_task_id})
         for label, kwargs, expected in [
             ("unassigned", {"person_id": "unassigned"}, {shot_task_id}),
@@ -279,6 +293,7 @@ class OpenTasksTestCase(TaskTestCase, UserContextTestCase):
             ("late start date", {"start_date": "2017-02-21"}, set()),
             ("due date", {"due_date": "2017-03-01"}, {self.task_id}),
             ("early due date", {"due_date": "2017-02-27"}, set()),
+            ("priority", {"priority": 3}, {shot_task_id}),
         ]:
             with self.subTest(label=label):
                 self.assertEqual(self.open_tasks(**kwargs), expected)

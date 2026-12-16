@@ -161,15 +161,15 @@ def get_mentioned_people(project_id, comment):
     Return all people mentioned in the comment: the people mentioned with their
     name, and the people mentioned with their department.
     """
-    # Copy the list: an append in place changes the comment dict. This dict can
-    # come from the cache, or the caller can use it again.
-    mentions = list(comment["mentions"])
+    # A set: a person can be named and be in one or more of the departments.
+    # No unique constraint refuses the second notification.
+    mentions = set(comment["mentions"])
     for department_id in comment["department_mentions"]:
         persons = projects_service.get_department_team(
             project_id, department_id
         )
         for person in persons:
-            mentions.append(str(person.id))
+            mentions.add(str(person.id))
     return mentions
 
 

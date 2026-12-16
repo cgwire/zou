@@ -66,7 +66,9 @@ class ShotsCsvImportResource(BaseCsvProjectImportResource):
             else:
                 tasks_map = {
                     task["task_type_id"]: task
-                    for task in get_tasks_for_shot(str(entity.id))
+                    for task in get_tasks_for_shot(
+                        str(entity.id), relations=True
+                    )
                 }
 
             for task_update in tasks_update:
@@ -76,7 +78,9 @@ class ShotsCsvImportResource(BaseCsvProjectImportResource):
                         entity.serialize(),
                     )
                 task = tasks_map[task_update["task_type_id"]]
-                self.apply_task_update(task, task_update)
+                # None: another request created the task meanwhile.
+                if task is not None:
+                    self.apply_task_update(task, task_update)
         elif shot_creation:
             self.created_shots.append(entity.serialize())
 

@@ -72,10 +72,13 @@ def get_task_types():
 def get_task_types_with_department_names_query():
     """
     Return a query on the task types joined with the name of their
-    department, sorted by department name and task type name.
+    department, sorted by department name and task type name. The task types
+    without a department come at the end.
     """
     query = TaskType.query.order_by(Department.name, TaskType.name)
-    query = query.join(Department, TaskType.department_id == Department.id)
+    query = query.outerjoin(
+        Department, TaskType.department_id == Department.id
+    )
     return query.add_columns(Department.name)
 
 

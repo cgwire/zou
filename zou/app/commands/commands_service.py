@@ -301,6 +301,7 @@ def _ldap_update_persons(users):
     Return the number of users that Zou cannot update or create.
     """
     failures = 0
+    protected_ids = []
     persons_to_update = []
     persons_to_create = []
     for user in sorted(users, key=lambda k: k["active"]):
@@ -323,6 +324,7 @@ def _ldap_update_persons(users):
         if person is None:
             persons_to_create.append(user)
         elif person["email"] in config.PROTECTED_ACCOUNTS:
+            protected_ids.append(person["id"])
             output.info(
                 f"The user {user['desktop_login']} is skipped: it matches "
                 f"the protected account {person['email']}."
@@ -330,9 +332,10 @@ def _ldap_update_persons(users):
         else:
             persons_to_update.append((person, user))
 
+    found_ids = protected_ids + [p[0]["id"] for p in persons_to_update]
     for person in (
         Person.query.filter_by(is_generated_from_ldap=True, active=True)
-        .filter(not_(Person.id.in_([p[0]["id"] for p in persons_to_update])))
+        .filter(not_(Person.id.in_(found_ids)))
         .all()
     ):
         persons_service.update_person(
@@ -395,7 +398,7 @@ def _ldap_update_persons(users):
             )
 
         if user["thumbnail"] is not None:
-            _ldap_save_thumbnail(person, user["thumbnail"])
+            failures += not _ldap_save_thumbnail(person, user)
 
     for user in persons_to_create:
         # Reset for each user. An inactive or failed entry must not
@@ -436,26 +439,41 @@ def _ldap_update_persons(users):
                 )
 
         if person is not None and user["thumbnail"] is not None:
-            _ldap_save_thumbnail(person, user["thumbnail"])
+            failures += not _ldap_save_thumbnail(person, user)
     return failures
 
 
-def _ldap_save_thumbnail(person, thumbnail):
+def _ldap_save_thumbnail(person, user):
     """
-    Store the directory photo as the avatar of the given person.
+    Store the directory photo of the user as the avatar of the given
+    person. Return False if the photo is not usable.
     """
-    fd, thumbnail_path = tempfile.mkstemp(suffix=".jpg")
-    with os.fdopen(fd, "wb") as th_file:
-        th_file.write(thumbnail)
-    thumbnail_png_path = thumbnail_utils.convert_jpg_to_png(thumbnail_path)
-    thumbnail_utils.turn_into_thumbnail(
-        thumbnail_png_path, size=thumbnail_utils.BIG_SQUARE_SIZE
-    )
-    file_store.add_picture("thumbnails", person["id"], thumbnail_png_path)
-    os.remove(thumbnail_png_path)
-    persons_service.update_person(
-        person["id"], {"has_avatar": True}, bypass_protected_accounts=True
-    )
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        thumbnail_path = os.path.join(tmp_dir, "photo.jpg")
+        with open(thumbnail_path, "wb") as th_file:
+            th_file.write(user["thumbnail"])
+        try:
+            thumbnail_png_path = thumbnail_utils.convert_jpg_to_png(
+                thumbnail_path
+            )
+            thumbnail_utils.turn_into_thumbnail(
+                thumbnail_png_path, size=thumbnail_utils.BIG_SQUARE_SIZE
+            )
+            file_store.add_picture(
+                "thumbnails", person["id"], thumbnail_png_path
+            )
+            persons_service.update_person(
+                person["id"],
+                {"has_avatar": True},
+                bypass_protected_accounts=True,
+            )
+        except Exception as e:
+            output.error(
+                f"Zou cannot store the photo of the user "
+                f"{user['desktop_login']}: {output.describe_exception(e)}"
+            )
+            return False
+    return True
 
 
 def sync_with_ldap_server():
@@ -537,10 +555,11 @@ def push_project_to_target(
 ):
     """
     Push the project named ``project_name`` from the local instance to
-    ``target`` through the /import/kitsu/* routes.
+    ``target`` through the /import/kitsu/* routes. Return the number of
+    rows that the target refused.
     """
     with app.app_context():
-        sync_service.push_project_data(
+        return sync_service.push_project_data(
             target,
             login,
             password,

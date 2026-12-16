@@ -78,3 +78,17 @@ class ImportShotgunVersionTestCase(ShotgunTestCase):
             sg_version["sg_uploaded_movie"]["url"],
         )
         self.assertEqual(preview_file["person_id"], str(person.id))
+
+    def test_a_version_of_an_unknown_task_is_skipped(self):
+        sg_version = {
+            "code": "S01_Animation",
+            "description": "",
+            "id": 3,
+            "sg_task": {"id": 9999, "name": "Animation", "type": "Task"},
+            "sg_uploaded_movie": None,
+            "type": "Version",
+        }
+        self.assertEqual(
+            self.post("/import/shotgun/versions", [sg_version], 200), []
+        )
+        self.assertEqual(self.get("data/preview-files"), [])

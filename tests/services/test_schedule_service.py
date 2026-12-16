@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from unittest import mock
 
 from tests.base import ApiDBTestCase
 from zou.app import db
@@ -54,6 +55,41 @@ class ScheduleItemTestCase(ScheduleTestCase):
         self.shot_task.delete()
         items = schedule_service.get_task_types_schedule_items(self.project.id)
         self.assertEqual(len(items), 1)
+
+    def test_two_requests_at_once_make_one_bar(self):
+        """
+        The two requests read no bar, then each one wrote its own.
+        """
+        real_create = ScheduleItem.create
+
+        def create_after_a_rival(**kwargs):
+            real_create(**kwargs)
+            self.spare_fixtures_from_rollbacks()
+            return real_create(**kwargs)
+
+        with mock.patch.object(
+            ScheduleItem, "create", side_effect=create_after_a_rival
+        ):
+            items = schedule_service.get_task_types_schedule_items(
+                self.project_id
+            )
+        self.assertEqual(
+            [item["id"] for item in items],
+            [str(item.id) for item in ScheduleItem.query.all()],
+        )
+
+    def test_a_bar_without_dates_does_not_break_the_schedule(self):
+        ScheduleItem.create(
+            project_id=self.project.id, task_type_id=self.task_type.id
+        )
+        self.generate_fixture_shot_task()
+        items = schedule_service.get_task_types_schedule_items(self.project_id)
+        self.assertEqual(len(items), 2)
+        self.assertIsNone(items[0]["start_date"])
+        items = schedule_service.get_sequences_schedule_items(
+            self.project_id, self.task_type_id
+        )
+        self.assertEqual(items[0]["start_date"], date.today().isoformat())
 
     def test_get_schedule_sequence_items(self):
         """

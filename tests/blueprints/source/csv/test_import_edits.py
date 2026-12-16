@@ -168,6 +168,28 @@ class ImportCsvEditsTestCase(ApiDBTestCase):
             ["", "Approved"],
         )
 
+    def test_a_status_not_available_for_the_task_type_stops_the_import(self):
+        self.generate_fixture_task_type()
+        self.generate_fixture_task_status_wip()
+        self.generate_fixture_task_status_done()
+        projects_service.add_task_type_setting(
+            self.project.id, self.task_type_edit.id
+        )
+        projects_service.set_task_type_task_statuses(
+            self.project.id,
+            str(self.task_type_edit.id),
+            [str(self.task_status_wip.id)],
+        )
+        result = self.upload_file(
+            self.path,
+            self.write_csv("Name,Edit\nOpening,wip\nEnding,Done\n"),
+            code=400,
+        )
+        self.assertEqual(result["line_number"], 3)
+        self.assertEqual(result["imported_rows"], 1)
+        self.assertIn("not available", result["message"])
+        self.assertEqual(Comment.query.count(), 1)
+
     def test_import_assigns_the_people_of_the_assignations_column(self):
         self.generate_fixture_task_type()
         projects_service.add_task_type_setting(

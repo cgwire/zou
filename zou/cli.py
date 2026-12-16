@@ -332,14 +332,14 @@ def create_admin(email, password):
     is empty. If a user with this email exists, give it the admin role and
     ignore --password.
     """
+    import logging
+
     from sqlalchemy.exc import IntegrityError
 
     from zou.app.exceptions import (
         IsUserLimitReachedException,
         PersonNotFoundException,
     )
-    import logging
-
     from zou.app.services import persons_service
     from zou.app.utils import auth
 
@@ -535,15 +535,8 @@ def sync_with_ldap_server():
     Exit with code 1 when Zou cannot create or update a user.
     """
     from zou.app.commands import commands_service as commands
-    from zou.app.services import persons_service
 
     with _get_app().app_context():
-        if persons_service.is_user_limit_reached():
-            limit = organisation_service.get_user_limit()
-            fail(
-                f"The user limit ({limit}) is reached. "
-                "Zou does not add new users."
-            )
         failures = commands.sync_with_ldap_server()
     if failures:
         fail(f"{failures} LDAP users are not synced. See the errors above.")
@@ -762,7 +755,7 @@ def sync_push(target, project, batch_size, throttle, broadcast):
     from zou.app.commands import commands_service as commands
 
     login, password = _get_sync_credentials()
-    commands.push_project_to_target(
+    failed = commands.push_project_to_target(
         target,
         login,
         password,
@@ -771,6 +764,8 @@ def sync_push(target, project, batch_size, throttle, broadcast):
         throttle=throttle,
         silent=not broadcast,
     )
+    if failed:
+        fail(f"{failed} rows are not pushed, see the log above.")
 
 
 @cli.command()
@@ -1325,7 +1320,15 @@ def install_plugin(path, force=False):
     "--id",
     required=True,
 )
-def uninstall_plugin(id):
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    show_default=True,
+    help="Uninstall the plugin even if its migrations cannot be downgraded. "
+    "Its tables stay in the database.",
+)
+def uninstall_plugin(id, force=False):
     """
     Uninstall a plugin: downgrade its migrations (this drops its tables),
     then remove its files and its database entry.
@@ -1333,7 +1336,7 @@ def uninstall_plugin(id):
     from zou.app.services import plugins_service
 
     with _get_app().app_context():
-        plugins_service.uninstall_plugin(id)
+        plugins_service.uninstall_plugin(id, force)
     output.success(
         f"The plugin {id} is uninstalled. "
         "Restart the server to apply the changes."

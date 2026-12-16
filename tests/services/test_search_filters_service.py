@@ -423,22 +423,24 @@ class SearchFilterGroupTestCase(SavedSearchTestCase):
         self.assertIsNone(SearchFilter.get(search_filter["id"]))
         self.assertIsNone(SearchFilter.get(other["id"]).search_filter_group_id)
 
-    def test_removing_the_owner_of_a_group_drops_its_filters_everywhere(self):
+    def test_removing_the_owner_of_a_group_frees_the_filters_of_others(self):
         """
-        Removing a person takes their groups with them, and the filters
-        those hold whoever owns them. The listings are memoized per person:
-        every one showing such a filter has to go.
+        Removing a person takes their groups with them, but not the filters
+        that others put there. The listings are memoized per person: every
+        one showing such a filter in its group has to go.
         """
         with self.as_user(self.user_manager):
             group = self.a_group(is_shared=True)
         with self.as_user():
             self.a_filter(is_shared=True, search_filter_group_id=group["id"])
         # Warm the admin's listing before the removal.
-        self.assertIn("shot", self.filters_of(self.user))
+        [listed] = self.filters_of(self.user)["shot"][self.project_id]
+        self.assertEqual(listed["search_filter_group_id"], group["id"])
 
         cascade_deletion_service.remove_person(self.user_manager["id"])
 
-        self.assertEqual(self.filters_of(self.user), {})
+        [listed] = self.filters_of(self.user)["shot"][self.project_id]
+        self.assertIsNone(listed["search_filter_group_id"])
 
     def test_removing_the_owner_of_a_group_drops_it_everywhere(self):
         with self.as_user(self.user_manager):
@@ -451,3 +453,58 @@ class SearchFilterGroupTestCase(SavedSearchTestCase):
 
         with self.as_user():
             self.assertEqual(search_filters_service.get_filter_groups(), {})
+
+    def test_a_malformed_id_is_not_found(self):
+        with self.as_user(self.user_manager):
+            search_filter = self.a_filter()
+            for call in [
+                lambda: self.a_filter("two", search_filter_group_id="wrong"),
+                lambda: search_filters_service.update_filter(
+                    search_filter["id"], {"search_filter_group_id": "wrong"}
+                ),
+                lambda: search_filters_service.remove_filter_group("wrong"),
+            ]:
+                self.assertRaises(SearchFilterGroupNotFoundException, call)
+            self.assertRaises(
+                SearchFilterNotFoundException,
+                search_filters_service.remove_filter,
+                "wrong",
+            )
+
+    def test_a_private_group_takes_the_filters_of_its_owner_only(self):
+        with self.as_user(self.user_manager):
+            group = self.a_group()
+        with self.as_user(self.user_cg_artist):
+            search_filter = self.a_filter()
+            self.assertRaises(
+                SearchFilterGroupNotFoundException,
+                self.a_filter,
+                "two",
+                search_filter_group_id=group["id"],
+            )
+            self.assertRaises(
+                SearchFilterGroupNotFoundException,
+                search_filters_service.update_filter,
+                search_filter["id"],
+                {"search_filter_group_id": group["id"]},
+            )
+
+    def test_sharing_a_group_leaves_the_filters_of_others_private(self):
+        with self.as_user(self.user_manager):
+            group = self.a_group()
+        with self.as_user(self.user_cg_artist):
+            search_filter = self.a_filter()
+        # Such a row comes from before the check on the owner of the group.
+        SearchFilter.get(search_filter["id"]).update(
+            {"search_filter_group_id": group["id"]}
+        )
+
+        with self.as_user(self.user_manager):
+            search_filters_service.update_filter_group(
+                group["id"], {"is_shared": True}
+            )
+
+        self.assertEqual(self.sharings(group, search_filter), (True, False))
+        self.assertIsNone(
+            SearchFilter.get(search_filter["id"]).search_filter_group_id
+        )

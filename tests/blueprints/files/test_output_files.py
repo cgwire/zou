@@ -1,7 +1,9 @@
 from tests.base import ApiDBTestCase
+from zou.app.models.output_file import OutputFile
 from zou.app.models.output_type import OutputType
 from zou.app.services import (
     files_service,
+    projects_service,
 )
 
 
@@ -118,6 +120,13 @@ class NewOutputFileTestCase(OutputFileTestCase):
             {key: value for key, value in data.items() if value is not None},
             code,
         )
+
+    def test_a_project_without_file_tree_publishes_nothing(self):
+        self.project.update({"file_tree": None})
+        projects_service.clear_project_cache(str(self.project.id))
+        count = OutputFile.query.count()
+        self.publish(400)
+        self.assertEqual(OutputFile.query.count(), count)
 
     def test_publishing_twice_takes_the_next_revision(self):
         """
@@ -299,6 +308,26 @@ class AssetInstanceOutputFileTestCase(OutputFileTestCase):
     An instance carries its own revision count, per temporal entity
     it is placed in.
     """
+
+    def test_a_project_without_file_tree_publishes_nothing(self):
+        self.generate_fixture_scene()
+        self.generate_fixture_scene_asset_instance()
+        self.generate_fixture_shot_asset_instance(
+            self.shot, self.asset_instance
+        )
+        self.project.update({"file_tree": None})
+        projects_service.clear_project_cache(str(self.project.id))
+        self.post(
+            f"data/asset-instances/{self.asset_instance.id}/entities/"
+            f"{self.shot.id}/output-files/new",
+            {
+                "output_type_id": self.cache_type_id,
+                "task_type_id": self.task_type_animation.id,
+                "working_file_id": self.working_file_id,
+            },
+            400,
+        )
+        self.assertEqual(OutputFile.query.count(), 0)
 
     def test_new_instance_output(self):
         self.generate_fixture_scene()

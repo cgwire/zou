@@ -34,6 +34,8 @@ from zou.app.services import (
 )
 from zou.app.utils import auth, events, fields
 
+MAX_GUESTS_PER_SHARE_LINK = 20
+
 # Entity types for which "parent" is a parent record (shot/seq/episode/…).
 # For other types, the entity type name is the logical parent (for
 # example, assets).
@@ -356,7 +358,9 @@ def update_guest_comment(comment_id, guest_id, data, token):
         projects_service.check_task_status_allowed_for_task_type(
             task, new_status_id
         )
-    previous_status_id = instance.get("task_status_id")
+        comments_service.check_retake_capping(
+            new_status, task, instance["created_at"]
+        )
     # Use the value, as the comment route does: the guest panel of Kitsu
     # sends the text again with each tick of the checklist.
     text_changed = "text" in data and (data["text"] or "") != instance["text"]
@@ -379,17 +383,7 @@ def update_guest_comment(comment_id, guest_id, data, token):
     task_id = updated["object_id"]
     task = tasks_service.get_task(task_id)
     if status_changed:
-        tasks_service.reset_task_data(task_id)
-        events.emit(
-            "task:status-changed",
-            {
-                "task_id": task_id,
-                "new_task_status_id": new_status_id,
-                "previous_task_status_id": previous_status_id,
-                "person_id": guest_id,
-            },
-            project_id=task["project_id"],
-        )
+        comments_service.reset_task_after_comment_change(task_id, guest_id)
     comments_service.clear_comment_cache(comment_id)
     if text_changed:
         notifications_service.reset_notifications_for_mentions(
@@ -882,21 +876,30 @@ def create_guest(token, first_name, last_name=""):
     the viewer must not get their identity. The viewer keeps their guest id
     and uses it again through get_guest_for_share_link. The guest always
     has ``is_guest=True`` and ``role=client``.
+
+    The route needs no login. Thus a link has a maximum number of guests, and
+    a new guest does not clear the person cache of the whole instance.
     """
     share_link = validate_share_token(token)
     share_link_id = str(share_link["id"])
+    nb_guests = Person.query.filter(
+        Person.is_guest, Person.data["share_link_id"].astext == share_link_id
+    ).count()
+    if nb_guests >= MAX_GUESTS_PER_SHARE_LINK:
+        raise WrongParameterException(
+            f"This link already has {MAX_GUESTS_PER_SHARE_LINK} guests."
+        )
     first_name = (first_name or "Guest").strip()
     last_name = (last_name or "").strip()
 
     guest = Person.create(
         first_name=first_name,
         last_name=last_name,
-        email=f"guest-{uuid.uuid4().hex[:8]}@guest.kitsu",
+        email=f"guest-{uuid.uuid4().hex}@guest.kitsu",
         role="client",
         is_guest=True,
         data={"share_link_id": share_link_id},
     )
-    persons_service.clear_person_cache()
     events.emit("person:new", {"person_id": str(guest.id)})
     return guest.serialize()
 

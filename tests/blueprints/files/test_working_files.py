@@ -98,6 +98,17 @@ class WorkingFilesTestCase(ApiDBTestCase):
         )
         self.assertIsNone(Software.get_by(name="Blender"))
 
+    def test_a_project_without_file_tree_assigns_nobody(self):
+        self.project.update({"file_tree": None})
+        projects_service.clear_project_cache(str(self.project.id))
+        assignees = list(Task.get(self.task_id).assignees)
+        self.post(
+            f"/data/tasks/{self.task_id}/working-files/new",
+            {"name": "main"},
+            400,
+        )
+        self.assertEqual(list(Task.get(self.task_id).assignees), assignees)
+
     def test_new_working_file(self):
         task = Task.get(self.task_id)
         self.assertEqual(len(task.assignees), 1)

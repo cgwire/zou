@@ -514,13 +514,6 @@ class TimeSpentDurationResource(MethodView, ArgsMixin):
                     persons_departments = persons_service.get_current_user(
                         relations=True
                     )["departments"]
-                    if (
-                        department_id is not None
-                        and department_id not in persons_departments
-                    ):
-                        raise WrongParameterException(
-                            "Supervisor not allowed to access this department"
-                        )
                 scope = user_service.build_supervision_scope_filter(
                     roles, persons_departments
                 )

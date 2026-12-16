@@ -287,8 +287,13 @@ class BuildPlaylistMovieResource(MethodView, ArgsMixin):
 
         shots = [
             {"preview_file_id": x.get("preview_file_id")}
-            for x in playlist["shots"]
+            for x in playlist["shots"] or []
         ]
+        if not playlists_service.playlist_previews(shots, only_movies=True):
+            return {
+                "error": True,
+                "message": "No movie preview to build in this playlist",
+            }, 400
 
         remote = config.ENABLE_JOB_QUEUE and config.ENABLE_JOB_QUEUE_REMOTE
         # The remote worker cannot access the local files of the web app.
@@ -309,7 +314,7 @@ class BuildPlaylistMovieResource(MethodView, ArgsMixin):
                         job,
                         shots,
                         params,
-                        current_user["email"],
+                        current_user["id"],
                         full,
                         remote,
                     ),
@@ -318,6 +323,7 @@ class BuildPlaylistMovieResource(MethodView, ArgsMixin):
                     job_id=f"build_playlist_{playlist['id']}",
                     result_ttl=60,
                     failure_ttl=60,
+                    on_failure=playlist_builds_service.end_build_on_job_failure,
                 )
             except DuplicateJobError:
                 playlist_builds_service.remove_build_job(playlist, job["id"])
@@ -325,6 +331,9 @@ class BuildPlaylistMovieResource(MethodView, ArgsMixin):
                     "error": True,
                     "message": "A build is already in progress for this playlist",
                 }, 409
+            except Exception:
+                playlist_builds_service.remove_build_job(playlist, job["id"])
+                raise
             return job
         else:
             job = playlist_builds_service.build_playlist_movie_file(

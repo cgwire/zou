@@ -81,7 +81,9 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
         if tasks_map is None:
             tasks_map = {
                 task["task_type_id"]: task
-                for task in tasks_service.get_tasks_for_asset(str(entity.id))
+                for task in tasks_service.get_tasks_for_asset(
+                    str(entity.id), relations=True
+                )
             }
         entity_dict = entity.serialize()
         for task_type_id in self.get_task_types_for_asset_type(
@@ -124,6 +126,8 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
     def import_row(self, row, project_id):
         asset_name = row["Name"]
         entity_type_name = row["Type"]
+        if not (asset_name or "").strip():
+            raise RowException("An asset name is required in the Name column")
         if entity_type_name is None or not entity_type_name.strip():
             # An empty cell would create an asset type named "" that every
             # later empty row would then reuse.
@@ -184,17 +188,18 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
             "name": asset_name,
             "project_id": project_id,
             "entity_type_id": entity_type_id,
-            "source_id": episode_id,
         }
 
         # The entity table is polymorphic. Without the type, the query could
         # find a sequence or an episode with the same name, and the update
         # would change its type.
-        entity = entities_service.find_entity_raw(
-            name=asset_values["name"],
-            project_id=asset_values["project_id"],
-            entity_type_id=entity_type_id,
-        )
+        lookup = {**asset_values}
+        # Two episodes can each have an asset with the same name. A file
+        # without this column, as the CSV export makes, says nothing about
+        # the episode of the asset.
+        if self.is_tv_show and "Episode" in row:
+            lookup["source_id"] = episode_id
+        entity = entities_service.find_entity_raw(**lookup)
 
         asset_new_values = {}
 

@@ -21,10 +21,18 @@ from zou.app.exceptions import (
     SequenceNotFoundException,
     ShotNotFoundException,
 )
+from zou.app.models.asset_instance import AssetInstance
+from zou.app.models.budget import Budget
+from zou.app.models.budget_entry import BudgetEntry
+from zou.app.models.chat import Chat
 from zou.app.models.comment import Comment
-from zou.app.models.entity import Entity, EntityLink
+from zou.app.models.day_off import DayOff
+from zou.app.models.entity import Entity, EntityLink, EntityVersion
+from zou.app.models.news import News
 from zou.app.models.output_file import OutputFile
 from zou.app.models.person import Person
+from zou.app.models.playlist import Playlist
+from zou.app.models.playlist_share_link import PlaylistShareLink
 from zou.app.models.preview_file import PreviewFile
 from zou.app.models.production_schedule_version import (
     ProductionScheduleVersion,
@@ -34,16 +42,20 @@ from zou.app.models.project import Project
 from zou.app.models.schedule_item import ScheduleItem
 from zou.app.models.search_filter import SearchFilter
 from zou.app.models.search_filter_group import SearchFilterGroup
+from zou.app.models.subscription import Subscription
 from zou.app.models.task import Task
 from zou.app.models.working_file import WorkingFile
 from zou.app.services import (
     assets_service,
     breakdown_service,
     cascade_deletion_service,
+    chats_service,
     concepts_service,
     deletion_service,
     edits_service,
+    entity_types_service,
     shots_service,
+    time_spents_service,
 )
 
 UNKNOWN = "00000000-0000-0000-0000-000000000000"
@@ -192,6 +204,22 @@ class RemoveEpisodeTestCase(DeletionTestCase):
         with self.assertRaises(EpisodeNotFoundException):
             cascade_deletion_service.remove_episode(UNKNOWN)
 
+    def test_remove_episode_takes_its_edits_and_playlists(self):
+        edit_id = str(self.generate_fixture_edit(parent_id=self.episode.id).id)
+        playlist = self.generate_fixture_playlist(
+            "Dailies", episode_id=self.episode.id
+        )
+        playlist_id = playlist["id"]
+        PlaylistShareLink.create(
+            token="token", playlist_id=playlist_id, created_by=self.person.id
+        )
+
+        cascade_deletion_service.remove_episode(self.episode_id, force=True)
+
+        self.assertIsNone(Entity.get(self.episode_id))
+        self.assertIsNone(Entity.get(edit_id))
+        self.assertIsNone(Playlist.get(playlist_id))
+
     def test_removing_an_episode_leaves_the_other_one_alone(self):
         here = self.episode_id
         elsewhere = self.generate_fixture_episode("E02")
@@ -338,6 +366,36 @@ class RemoveProjectTestCase(DeletionTestCase):
             self.assertIsNotNone(model.get(row_id), model.__name__)
         self.assertIsNotNone(Project.get(str(self.project_standard.id)))
 
+    def test_remove_project_with_assets_used_elsewhere(self):
+        """
+        The production lends an asset to another one, has subscriptions and
+        asset instances: each of them made the removal stop halfway.
+        """
+        self.generate_fixture_project_standard()
+        self.generate_fixture_sequence_standard()
+        borrower = self.generate_fixture_shot(
+            "Borrower", sequence_id=self.sequence_standard.id
+        )
+        borrower.update({"project_id": self.project_standard.id})
+        borrower_id = str(borrower.id)
+        breakdown_service.create_casting_link(borrower_id, str(self.asset.id))
+        borrower.update({"nb_entities_out": 1})
+        scene = self.generate_fixture_scene()
+        instance = self.generate_fixture_scene_asset_instance(scene=scene)
+        borrower.instance_casting.append(instance)
+        borrower.save()
+        Subscription.create(
+            person_id=self.person.id,
+            entity_id=self.sequence.id,
+            task_type_id=self.task_type.id,
+        )
+
+        cascade_deletion_service.remove_project(str(self.project.id))
+
+        self.assertIsNone(Project.get(str(self.project.id)))
+        self.assertEqual(Entity.get(borrower_id).nb_entities_out, 0)
+        self.assertEqual(AssetInstance.query.count(), 0)
+
 
 class RemovePersonTestCase(DeletionTestCase):
     def generate_search_filter_group(self, person):
@@ -388,13 +446,26 @@ class RemovePersonTestCase(DeletionTestCase):
 
         self.assertIsNone(Person.get(person_id))
 
+    def test_the_tasks_lose_the_time_of_a_removed_person(self):
+        task_id = str(self.task.id)
+        person = Person.create(first_name="Jane", last_name="Doe")
+        for person_id, duration in [(person.id, 100), (self.person.id, 40)]:
+            time_spents_service.create_or_update_time_spent(
+                task_id, str(person_id), "2024-01-03", duration
+            )
+        self.assertEqual(Task.get(task_id).duration, 140)
+
+        cascade_deletion_service.remove_person(str(person.id))
+
+        self.assertEqual(Task.get(task_id).duration, 40)
+
     def test_remove_person_with_a_grouped_search_filter(self):
         """
         Regression: the search filter groups of the person were deleted
         before the filters they hold, which the foreign key refused. A
-        shared group may hold the filter of someone else: it goes with the
-        group, as when the group is removed on its own. The groups of the
-        others stay.
+        shared group may hold the filter of someone else: it stays, out of
+        the group, as when the group is removed on its own. The groups of
+        the others stay.
         """
         person = Person.create(first_name="Jane", last_name="Doe")
         group = self.generate_search_filter_group(person)
@@ -406,9 +477,9 @@ class RemovePersonTestCase(DeletionTestCase):
             (Person, str(person.id)),
             (SearchFilterGroup, str(group.id)),
             (SearchFilter, str(own_filter.id)),
-            (SearchFilter, str(other_filter.id)),
         ]
         kept = [
+            (SearchFilter, str(other_filter.id)),
             (SearchFilterGroup, str(other_group.id)),
             (SearchFilter, str(kept_filter.id)),
         ]
@@ -419,6 +490,7 @@ class RemovePersonTestCase(DeletionTestCase):
             self.assertIsNone(model.get(row_id), model.__name__)
         for model, row_id in kept:
             self.assertIsNotNone(model.get(row_id), model.__name__)
+        self.assertIsNone(SearchFilter.get(kept[0][1]).search_filter_group_id)
 
     def test_a_protected_account_is_not_removed(self):
         self.addCleanup(
@@ -469,6 +541,61 @@ class RemovePersonTestCase(DeletionTestCase):
         self.assertIsNone(task.assigner_id)
         self.assertEqual(task.assignees, [])
         self.assertEqual(Comment.get(comment_id).acknowledgements, [])
+
+    def test_every_reference_to_the_person_is_handled(self):
+        """
+        One row for each table that points to a person and that outlives
+        the comments and the tasks. A forgotten table refuses the removal
+        of the person after the rest of their data is gone.
+        """
+        person_id = str(self.person.id)
+        self.generate_fixture_day_off("2026-01-05")
+        self.asset.update({"created_by": person_id})
+        playlist = self.generate_fixture_playlist("Dailies")
+        Playlist.get(playlist["id"]).update({"created_by": person_id})
+        PlaylistShareLink.create(
+            token="token", playlist_id=playlist["id"], created_by=person_id
+        )
+        comment_id = self.generate_fixture_comment(
+            person=self.generate_fixture_assigner().serialize()
+        )["id"]
+        comment = Comment.get(comment_id)
+        comment.mentions = [self.person]
+        comment.editor_id = person_id
+        comment.save()
+        version = EntityVersion.create(
+            name="v1", entity_id=self.asset.id, person_id=person_id
+        )
+        News.create(
+            author_id=person_id,
+            task_id=self.task.id,
+            created_at="2026-01-05T10:00:00",
+        )
+        chat = Chat.create(object_id=self.asset.id, object_type="entity")
+        chat.participants = [self.person]
+        chat.save()
+        chats_service.create_chat_message(str(chat.id), person_id, "Hello")
+        budget = Budget.create(
+            project_id=self.project.id, name="Budget", revision=1
+        )
+        entry = BudgetEntry.create(
+            budget_id=budget.id,
+            department_id=self.department.id,
+            person_id=person_id,
+            start_date="2026-01-01",
+            months_duration=1,
+            daily_salary=100,
+        )
+
+        cascade_deletion_service.remove_person(person_id)
+
+        self.assertIsNone(Person.get(person_id))
+        self.assertIsNone(Entity.get(self.asset.id).created_by)
+        self.assertIsNone(Playlist.get(playlist["id"]).created_by)
+        self.assertIsNone(EntityVersion.get(version.id).person_id)
+        self.assertIsNone(BudgetEntry.get(entry.id).person_id)
+        self.assertEqual(Comment.get(comment_id).mentions, [])
+        self.assertEqual(DayOff.query.count(), 0)
 
 
 class EditRemovalTestCase(ApiDBTestCase):
@@ -654,6 +781,67 @@ class ShotRemovalTestCase(ShotsTestCase):
             shots_service.get_shot(shot_id)
         with pytest.raises(SceneNotFoundException):
             shots_service.get_scene(scene_id)
+
+    def test_a_forced_sequence_removal_takes_a_scene_in_use(self):
+        """
+        A scene that carries a task or an instance was only canceled, then
+        its sequence was refused once the shots were gone.
+        """
+        self.generate_shot_task()
+        sequence_id = str(self.sequence.id)
+        scene_id = str(self.scene.id)
+        self.generate_fixture_task(name="scene", entity_id=self.scene.id)
+        instance = self.generate_fixture_scene_asset_instance()
+        self.generate_fixture_shot_asset_instance(self.shot, instance)
+        EntityVersion.create(name="v1", entity_id=self.sequence.id)
+
+        cascade_deletion_service.remove_sequence(sequence_id, force=True)
+
+        self.assertIsNone(Entity.get(sequence_id))
+        self.assertIsNone(Entity.get(scene_id))
+
+    def test_an_asset_with_instances_is_removed(self):
+        instance = self.generate_fixture_scene_asset_instance()
+        self.generate_fixture_shot_asset_instance(self.shot, instance)
+        asset_id = str(self.asset.id)
+
+        cascade_deletion_service.remove_asset(asset_id)
+
+        self.assertIsNone(Entity.get(asset_id))
+        self.assertEqual(Entity.get(self.shot.id).instance_casting, [])
+
+    def test_a_removed_asset_leaves_the_count_of_its_episode(self):
+        asset_id = str(self.asset.id)
+        breakdown_service.update_casting(
+            str(self.episode.id), [{"asset_id": asset_id, "nb_occurences": 1}]
+        )
+        self.assertEqual(Entity.get(self.episode.id).nb_entities_out, 1)
+
+        cascade_deletion_service.remove_asset(asset_id)
+
+        self.assertEqual(Entity.get(self.episode.id).nb_entities_out, 0)
+
+    def test_an_edit_and_a_concept_with_an_output_file_are_removed(self):
+        self.generate_shot_task()
+        self.generate_fixture_output_type()
+        self.generate_fixture_software()
+        edit = self.generate_fixture_edit()
+        concept = Entity.create(
+            name="Concept",
+            project_id=self.project.id,
+            entity_type_id=entity_types_service.get_concept_type()["id"],
+        )
+        for entity, remove in [
+            (edit, cascade_deletion_service.remove_edit),
+            (concept, cascade_deletion_service.remove_concept),
+        ]:
+            entity_id = str(entity.id)
+            output_file = self.generate_fixture_output_file(
+                task=self.shot_task, name=entity.name
+            )
+            output_file.update({"entity_id": entity_id})
+            remove(entity_id)
+            self.assertIsNone(Entity.get(entity_id))
 
 
 class RemoveProjectCastingTestCase(ApiDBTestCase):

@@ -2,6 +2,10 @@ from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 from slugify import slugify
 
+from zou.app.exceptions import (
+    EntityNotFoundException,
+    PreviewFileNotFoundException,
+)
 from zou.app.services import (
     entities_service,
     files_service,
@@ -36,10 +40,9 @@ class PlaylistCsvExport(MethodView):
         self.task_status_map = task_types_service.get_task_status_map()
         task_ids = []
         for shot in playlist["shots"]:
-            preview_file = files_service.get_preview_file(
-                shot["preview_file_id"]
-            )
-            task_ids.append(preview_file["task_id"])
+            preview_file = self.get_preview_file(shot)
+            if preview_file is not None:
+                task_ids.append(preview_file["task_id"])
         self.task_comment_map = tasks_service.get_last_comment_map(task_ids)
         episode = self.get_episode(playlist)
 
@@ -90,9 +93,17 @@ class PlaylistCsvExport(MethodView):
         return headers
 
     def build_row(self, shot):
-        entity = entities_service.get_entity(shot["entity_id"])
-        name, _, _ = entities_service.get_full_entity_name(shot["entity_id"])
-        preview_file = files_service.get_preview_file(shot["preview_file_id"])
+        try:
+            entity = entities_service.get_entity(shot["entity_id"])
+            name, _, _ = entities_service.get_full_entity_name(
+                shot["entity_id"]
+            )
+        except EntityNotFoundException:
+            entity = {}
+            name = ""
+        preview_file = self.get_preview_file(shot)
+        if preview_file is None:
+            return [name, entity.get("nb_frames", ""), *[""] * 7]
         task = tasks_service.get_task(preview_file["task_id"])
         task_type = self.task_type_map[task["task_type_id"]]
         task_status = self.task_status_map[task["task_status_id"]]
@@ -110,6 +121,19 @@ class PlaylistCsvExport(MethodView):
             date,
             comment.get("text", ""),
         ]
+
+    def get_preview_file(self, shot):
+        """
+        Return the preview file of a playlist entry. Return None if the entry
+        has no preview file, or if the preview file does not exist anymore.
+        """
+        preview_file_id = shot.get("preview_file_id")
+        if not preview_file_id:
+            return None
+        try:
+            return files_service.get_preview_file(preview_file_id)
+        except PreviewFileNotFoundException:
+            return None
 
     def get_episode(self, playlist):
         episode = None

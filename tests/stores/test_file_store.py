@@ -1,3 +1,4 @@
+import io
 import os
 import unittest
 from contextlib import contextmanager
@@ -68,12 +69,23 @@ class FileStoreTestCase(unittest.TestCase):
         result_path = file_store.path(file_store.pictures, file_name)
         self.assertTrue(os.path.exists(result_path))
 
+    def test_a_local_write_copies_the_content_in_chunks(self):
+        class Movie(io.BytesIO):
+            def read(self, size=-1):
+                assert size > 0, "the whole file is read in memory"
+                return super().read(size)
+
+        key = "previews-63e453f1-9655-49ad-acba-ff7f27c49e9d"
+        written = file_store.movies.write(key, Movie(b"frames"))
+        self.assertEqual(written, 6)
+        self.assertEqual(file_store.movies.read(key), b"frames")
+
     def test_a_failed_local_write_keeps_the_previous_file(self):
         key = "thumbnails-63e453f1-9655-49ad-acba-ff7f27c49e9d"
         file_store.pictures.write(key, b"good")
 
         class Broken:
-            def read(self):
+            def read(self, *_):
                 raise OSError("disk full")
 
         with self.assertRaises(OSError):

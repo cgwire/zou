@@ -404,11 +404,52 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             ) as send_email,
         ):
             playlist_builds_service.build_playlist_job(
-                playlist, job, [], None, self.user["email"], False, False
+                playlist, job, [], None, self.user["id"], False, False
             )
 
         send_email.assert_called_once()
         self.assertIn(job["id"], send_email.call_args.args[1])
+
+    def test_a_mail_failure_does_not_fail_a_finished_build(self):
+        self.generate_fixture_playlists()
+        playlist = self.playlist.serialize()
+        job = playlist_builds_service.start_build_job(playlist)
+        with (
+            patch.object(
+                playlist_builds_service,
+                "build_playlist_movie_file",
+                return_value={**job, "status": "succeeded"},
+            ),
+            patch.object(
+                playlist_builds_service.emails,
+                "send_email",
+                side_effect=OSError("smtp"),
+            ) as send_email,
+        ):
+            playlist_builds_service.build_playlist_job(
+                playlist, job, [], None, self.user["id"], False, False
+            )
+        send_email.assert_called_once()
+
+    def test_a_killed_worker_ends_the_build(self):
+        self.generate_fixture_playlists()
+        playlist = self.playlist.serialize()
+        for ended, expected in [
+            (False, "The build was interrupted."),
+            (True, "codec"),
+        ]:
+            with self.subTest(ended=ended):
+                job = playlist_builds_service.start_build_job(playlist)
+                if ended:
+                    playlist_builds_service.end_build_job(
+                        playlist, job, False, "codec"
+                    )
+                playlist_builds_service.end_build_on_job_failure(
+                    MagicMock(args=(playlist, job, [])), None, None, None, None
+                )
+                build_job = BuildJob.get(job["id"])
+                self.assertEqual(build_job.status, "failed")
+                self.assertEqual(build_job.message, expected)
 
     def test_the_build_mail_escapes_the_playlist_name(self):
         self.generate_fixture_preview_files()
@@ -429,7 +470,7 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             ) as send_email,
         ):
             playlist_builds_service.build_playlist_job(
-                playlist, job, [], None, self.user["email"], False, False
+                playlist, job, [], None, self.user["id"], False, False
             )
 
         body = send_email.call_args.args[1]
@@ -444,13 +485,13 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
         playlist = self.playlist.serialize()
         job = playlist_builds_service.start_build_job(playlist)
         finished = {**job, "status": "succeeded"}
-        email = self.user["email"]
+        person_id = self.user["id"]
         errors = []
 
         def run_job():
             try:
                 playlist_builds_service.build_playlist_job(
-                    playlist, job, [], None, email, False, False
+                    playlist, job, [], None, person_id, False, False
                 )
             except Exception as exception:
                 errors.append(exception)
@@ -594,6 +635,30 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             os.remove(zip_path)
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_the_zip_lists_the_missing_files(self):
+        # No file of these previews is in the storage.
+        self.generate_fixture_preview_files()
+        zip_path = playlist_builds_service.build_playlist_zip_file(
+            {
+                "id": "zip-missing",
+                "shots": [{"preview_file_id": str(self.preview_file_1.id)}],
+            }
+        )
+        try:
+            with ZipFile(zip_path) as archive:
+                self.assertEqual(archive.namelist(), ["missing.txt"])
+                names = archive.read("missing.txt").decode().splitlines()
+            self.assertEqual(
+                names,
+                [
+                    preview_files_service.get_preview_file_name(
+                        str(self.preview_file_1.id)
+                    )
+                ],
+            )
+        finally:
+            os.remove(zip_path)
 
     def test_a_build_without_tmp_dir_still_ends_its_job(self):
         # The working directory was created before the try: a full or

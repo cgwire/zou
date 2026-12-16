@@ -891,6 +891,41 @@ class PushProjectDataTestCase(ApiDBTestCase):
         self.assertEqual([item["id"] for item in pushed], [preview_file_id])
         self.assertNotIn("source_file_id", pushed[0])
 
+    def test_every_kind_of_entity_is_pushed(self):
+        """
+        No entity type is named "Asset": the assets were skipped without a
+        word, and the edits and the scenes were not in the list.
+        """
+        self.generate_fixture_project()
+        self.generate_fixture_asset()
+        self.generate_fixture_episode()
+        self.generate_fixture_sequence()
+        self.generate_fixture_shot()
+        self.generate_fixture_scene()
+        self.generate_fixture_edit()
+        entity_ids = {str(entity.id) for entity in Entity.get_all()}
+        with mock.patch.object(
+            sync_service.gazu, "set_host"
+        ), mock.patch.object(sync_service.gazu, "log_in"), mock.patch.object(
+            sync_service.gazu.client, "post"
+        ) as post:
+            failed = sync_service.push_project_data(
+                "http://target", "login", "password", self.project.name
+            )
+            pushed = [
+                item["id"]
+                for call in post.call_args_list
+                if call.args[0].startswith("/import/kitsu/entities")
+                for item in call.args[1]
+            ]
+            post.side_effect = Exception("timeout")
+            all_failed = sync_service.push_project_data(
+                "http://target", "login", "password", self.project.name
+            )
+        self.assertCountEqual(pushed, entity_ids)
+        self.assertEqual(failed, 0)
+        self.assertGreaterEqual(all_failed, len(entity_ids) + 1)
+
 
 class PushQueryTestCase(ApiDBTestCase):
     """
@@ -957,9 +992,12 @@ class RunListenersTestCase(unittest.TestCase):
             sync_service.gazu.events,
             "run_client",
             side_effect=[Exception("disconnected"), None],
-        ) as run_client:
+        ) as run_client, mock.patch.object(
+            sync_service.time, "sleep"
+        ) as sleep:
             sync_service.run_listeners("event-client")
         self.assertEqual(run_client.call_count, 2)
+        sleep.assert_called_once_with(sync_service.LISTENER_RETRY_DELAY)
 
 
 class CheckSyncAccountTestCase(unittest.TestCase):

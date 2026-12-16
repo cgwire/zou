@@ -1,5 +1,6 @@
 import datetime
 from unittest import mock
+from unittest.mock import patch
 
 from sqlalchemy import text
 
@@ -11,6 +12,7 @@ from zou.app.exceptions import (
     PreviewBackgroundFileNotFoundException,
     PreviewFileNotFoundException,
 )
+from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.comment import Comment
 from zou.app.models.entity import Entity
 from zou.app.models.event import ApiEvent
@@ -29,6 +31,7 @@ from zou.app.services import (
     projects_service,
     tasks_service,
 )
+from zou.app.stores import file_store
 from zou.app.utils import date_helpers, events
 
 UNKNOWN = "00000000-0000-0000-0000-000000000000"
@@ -191,11 +194,22 @@ class RemoveTaskTestCase(DeletionTestCase):
         itself, the output files before the working file they come from.
         """
         self.generate_fixture_comment()
+        attachment_file_id = str(
+            AttachmentFile.create(
+                name="notes.txt",
+                extension="txt",
+                size=1,
+                comment_id=self.comment["id"],
+            ).id
+        )
         working_file_id = str(self.generate_fixture_working_file().id)
         self.generate_fixture_output_type()
         output_file = self.generate_fixture_output_file()
         output_file.update({"source_file_id": working_file_id})
         output_file_id = str(output_file.id)
+        self.generate_fixture_preview_file().update(
+            {"source_file_id": output_file_id}
+        )
         subscription_id = self.generate_fixture_subscription()["id"]
         comment_notification_id = self.generate_fixture_notification()["id"]
         task_notification_id = str(
@@ -207,8 +221,21 @@ class RemoveTaskTestCase(DeletionTestCase):
             ).id
         )
 
-        deletion_service.remove_task(str(self.task.id), force=True)
+        with patch.object(file_store, "remove_file") as remove_file:
+            deletion_service.remove_task(str(self.task.id), force=True)
 
+        self.assertLessEqual(
+            {
+                ("attachments", attachment_file_id),
+                ("output", output_file_id),
+                ("working", working_file_id),
+            },
+            {
+                (call.args[0], str(call.args[1]))
+                for call in remove_file.mock_calls
+            },
+        )
+        self.assertIsNone(AttachmentFile.get(attachment_file_id))
         self.assertIsNone(WorkingFile.get(working_file_id))
         self.assertIsNone(OutputFile.get(output_file_id))
         self.assertIsNone(Subscription.get(subscription_id))

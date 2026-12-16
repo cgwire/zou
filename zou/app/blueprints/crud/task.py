@@ -165,6 +165,17 @@ class TasksResource(BaseModelsResource, ArgsMixin):
                     "Task type of the task does not match entity type."
                 )
 
+            if data.get("task_status_id") is not None:
+                # No current status: the task does not exist yet.
+                projects_service.check_task_status_allowed_for_task_type(
+                    {
+                        "project_id": entity["project_id"],
+                        "task_type_id": task_type["id"],
+                        "task_status_id": None,
+                    },
+                    data["task_status_id"],
+                )
+
             if is_assignees:
                 assignees = data["assignees"]
                 tasks_service.check_no_preview_assignee(assignees)
@@ -230,10 +241,19 @@ class TaskResource(BaseModelResource, ArgsMixin):
         permissions_service.check_manager_project_access(task["project_id"])
 
     def pre_update(self, instance_dict, data):
+        self._previous_task_status_id = instance_dict["task_status_id"]
         if data.get("task_status_id"):
             projects_service.check_task_status_allowed_for_task_type(
                 instance_dict, data["task_status_id"]
             )
+            changes = tasks_service.get_status_change_fields(
+                instance_dict, data["task_status_id"]
+            )
+            for field, value in changes.items():
+                # gazu sends the whole task back: only a value that the
+                # caller changed wins.
+                if data.get(field) in (None, instance_dict[field]):
+                    data[field] = value
         if "assignees" in data:
             tasks_service.check_no_preview_assignee(data["assignees"])
             self._previous_assignees = {
@@ -247,6 +267,17 @@ class TaskResource(BaseModelResource, ArgsMixin):
 
     def post_update(self, instance_dict, data):
         tasks_service.clear_task_cache(instance_dict["id"])
+        if instance_dict["task_status_id"] != self._previous_task_status_id:
+            events.emit(
+                "task:status-changed",
+                {
+                    "task_id": instance_dict["id"],
+                    "new_task_status_id": instance_dict["task_status_id"],
+                    "previous_task_status_id": self._previous_task_status_id,
+                    "person_id": persons_service.get_current_user()["id"],
+                },
+                project_id=instance_dict["project_id"],
+            )
         # If the generic update sets assignees, it emits the same events and
         # assignation notifications as the assign/clear-assignation routes.
         # Thus listeners and assignees stay in sync.

@@ -1,4 +1,4 @@
-from sqlalchemy import Text, cast, func, or_
+from sqlalchemy import Text, and_, cast, func, or_
 from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.orm import aliased
 
@@ -847,6 +847,22 @@ def get_scenes_for_sequence(sequence_id):
     return Entity.serialize_list(result, "Scene")
 
 
+def _get_entity_before_creation(**lookup):
+    """
+    Return the entity that matches the given name, type, project and parent,
+    or None. The unique constraint does not apply to the entities without a
+    parent. For these, lock the project until the creation is committed, so
+    that two requests do not create the same entity.
+    """
+    entity = Entity.get_by(**lookup)
+    if entity is None and lookup["parent_id"] is None:
+        Project.query.with_entities(Project.id).filter(
+            Project.id == lookup["project_id"]
+        ).with_for_update(key_share=True).first()
+        entity = Entity.get_by(**lookup)
+    return entity
+
+
 def create_episode(
     project_id,
     name,
@@ -863,8 +879,11 @@ def create_episode(
     if data is None:
         data = {}
     episode_type = entity_types_service.get_episode_type()
-    episode = Entity.get_by(
-        entity_type_id=episode_type["id"], project_id=project_id, name=name
+    episode = _get_entity_before_creation(
+        entity_type_id=episode_type["id"],
+        parent_id=None,
+        project_id=project_id,
+        name=name,
     )
     if status not in ["running", "complete", "standby", "canceled"]:
         status = "running"
@@ -908,7 +927,7 @@ def create_sequence(
         "project_id": project_id,
         "name": name,
     }
-    sequence = Entity.get_by(**lookup)
+    sequence = _get_entity_before_creation(**lookup)
     if sequence is None:
         try:
             sequence = Entity.create(
@@ -964,7 +983,7 @@ def create_shot(
         "project_id": project_id,
         "name": name,
     }
-    shot = Entity.get_by(**lookup)
+    shot = _get_entity_before_creation(**lookup)
     if shot is None:
         try:
             shot = Entity.create(
@@ -1011,7 +1030,7 @@ def create_scene(project_id, sequence_id, name, created_by=None):
         if sequence["project_id"] != str(project_id):
             raise SequenceNotFoundException
 
-    scene = Entity.get_by(
+    scene = _get_entity_before_creation(
         entity_type_id=scene_type["id"],
         parent_id=sequence_id,
         project_id=project_id,
@@ -1136,36 +1155,32 @@ def set_frames_from_task_type_preview_files(
     Shot = aliased(Entity)
     Sequence = aliased(Entity)
 
+    # Only a movie that is ready gives a frame count. The other shots keep
+    # the one they have.
+    is_movie = and_(
+        PreviewFile.extension == "mp4",
+        PreviewFile.status == "ready",
+        PreviewFile.position == 1,
+        PreviewFile.duration > 0,
+    )
+    last_previews = (
+        db.session.query(
+            Shot.id.label("entity_id"),
+            func.max(PreviewFile.created_at).label("max_created_at"),
+        )
+        .join(Task, PreviewFile.task_id == Task.id)
+        .join(Shot, Task.entity_id == Shot.id)
+        .filter(Shot.project_id == project_id)
+        .filter(Shot.entity_type_id == shot_type["id"])
+        .filter(Task.task_type_id == task_type_id)
+        .filter(is_movie)
+        .group_by(Shot.id)
+    )
     if episode_id is not None:
-        subquery = (
-            db.session.query(
-                Shot.id.label("entity_id"),
-                func.max(PreviewFile.created_at).label("max_created_at"),
-            )
-            .join(Task, PreviewFile.task_id == Task.id)
-            .join(Shot, Task.entity_id == Shot.id)
-            .join(Sequence, Sequence.id == Shot.parent_id)
-            .filter(Shot.project_id == project_id)
-            .filter(Shot.entity_type_id == shot_type["id"])
-            .filter(Task.task_type_id == task_type_id)
-            .filter(Sequence.parent_id == episode_id)
-            .group_by(Shot.id)
-            .subquery()
-        )
-    else:
-        subquery = (
-            db.session.query(
-                Shot.id.label("entity_id"),
-                func.max(PreviewFile.created_at).label("max_created_at"),
-            )
-            .join(Task, PreviewFile.task_id == Task.id)
-            .join(Shot, Task.entity_id == Shot.id)
-            .filter(Shot.project_id == project_id)
-            .filter(Shot.entity_type_id == shot_type["id"])
-            .filter(Task.task_type_id == task_type_id)
-            .group_by(Shot.id)
-            .subquery()
-        )
+        last_previews = last_previews.join(
+            Sequence, Sequence.id == Shot.parent_id
+        ).filter(Sequence.parent_id == episode_id)
+    subquery = last_previews.subquery()
 
     query = (
         db.session.query(Shot, PreviewFile.duration)
@@ -1178,13 +1193,14 @@ def set_frames_from_task_type_preview_files(
         )
         .filter(Task.task_type_id == task_type_id)
         .filter(Shot.project_id == project_id)
+        .filter(is_movie)
     )
 
     results = query.all()
-    project = projects_service.get_project(project_id)
+    fps = projects_service.get_project_fps(project_id)
     updates = []
     for shot, preview_duration in results:
-        nb_frames = round(preview_duration * float(project["fps"]))
+        nb_frames = round(preview_duration * fps)
         updates.append(
             {
                 "id": shot.id,

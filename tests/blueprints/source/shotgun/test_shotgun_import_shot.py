@@ -51,7 +51,9 @@ class ImportShotgunShotTestCase(ShotgunTestCase):
         scene = Entity.get_by(name=self.sg_shot["sg_scene"]["name"])
         self.assertEqual(shot["name"], self.sg_shot["code"])
         self.assertEqual(shot["data"]["frame_in"], 0)
-        self.assertEqual(shot["data"]["frame_out"], 122)
+        # From 0 to 121, there are 122 frames.
+        self.assertEqual(shot["data"]["frame_out"], 121)
+        self.assertEqual(shot["nb_frames"], 122)
         self.assertEqual(shot["data"]["sg_custom_field"], "test")
         self.assertEqual(shot["parent_id"], str(sequence.id))
         self.assertEqual(shot["entities_out"][0], str(entity.id))
@@ -104,6 +106,33 @@ class ImportShotgunShotTestCase(ShotgunTestCase):
         shot = self.get("data/shots/all")[0]
         self.assertEqual(shot["data"]["fps"], "25")
         self.assertEqual(shot["data"]["sg_custom_field"], "test")
+
+    def test_the_cut_out_of_shotgun_is_kept(self):
+        self.load_fixture("projects")
+        self.load_fixture("sequences")
+        self.sg_shot["sg_cut_in"] = 1001
+        self.sg_shot["sg_cut_out"] = 1050
+        self.sg_shot["sg_cut_duration"] = 50
+        self.post("/import/shotgun/shots", [self.sg_shot], 200)
+
+        shot = self.get("data/shots/all")[0]
+        self.assertEqual(shot["data"]["frame_in"], 1001)
+        self.assertEqual(shot["data"]["frame_out"], 1050)
+        self.assertEqual(shot["nb_frames"], 50)
+
+    def test_a_refused_shot_does_not_stop_the_import(self):
+        self.load_fixture("projects")
+        self.spare_fixtures_from_rollbacks()
+        too_long = {**self.sg_shot, "id": 2, "code": "S" * 500}
+        not_formatted = {**self.sg_shot, "id": 3, "project": None}
+
+        shots = self.post(
+            "/import/shotgun/shots",
+            [too_long, not_formatted, self.sg_shot],
+            200,
+        )
+
+        self.assertEqual([shot["name"] for shot in shots], ["SH03"])
 
     def test_remove_shots(self):
         self.load_fixture("projects")

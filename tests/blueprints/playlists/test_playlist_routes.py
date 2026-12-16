@@ -7,6 +7,7 @@ from zou.app.models.notification import Notification
 from zou.app.models.person import Person
 from zou.app.models.playlist import Playlist
 from zou.app.services import projects_service, tasks_service
+from zou.app.stores import queue_store
 from zou.app.utils import fields
 
 
@@ -635,6 +636,25 @@ class PlaylistRoutesTestCase(ApiDBTestCase):
             config, "ENABLE_JOB_QUEUE_REMOTE", True
         ), patch.object(config, "FS_BACKEND", "local"):
             self.get(f"/data/playlists/{self.playlist.id}/build/mp4", 400)
+        self.assertEqual(BuildJob.query.count(), 0)
+
+    def test_a_queue_out_of_reach_leaves_no_build_job(self):
+        self.generate_fixture_playlist("Playlist")
+        self.generate_fixture_preview_file()
+        self.playlist.update(
+            {"shots": [{"preview_file_id": str(self.preview_file.id)}]}
+        )
+        path = f"/data/playlists/{self.playlist.id}/build/mp4"
+        with patch.object(config, "ENABLE_JOB_QUEUE", True), patch.object(
+            queue_store, "job_queue"
+        ) as job_queue:
+            job_queue.enqueue.side_effect = ConnectionError("redis")
+            self.get(path, 500)
+        self.assertEqual(BuildJob.query.count(), 0)
+
+    def test_a_playlist_without_movie_starts_no_build(self):
+        self.generate_fixture_playlist("Playlist")
+        self.get(f"/data/playlists/{self.playlist.id}/build/mp4", 400)
         self.assertEqual(BuildJob.query.count(), 0)
 
     def test_a_vendor_made_supervisor_downloads_the_builds(self):

@@ -1,7 +1,7 @@
 from flask import current_app, request
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, StatementError
 
 from zou.app.blueprints.crud.base import build_db_error_message
 from zou.app.blueprints.crud.milestone import check_milestone_fields
@@ -32,6 +32,7 @@ from zou.app.services import (
     comments_service,
     entities_service,
     entity_types_service,
+    index_service,
     playlists_service,
     tasks_service,
 )
@@ -101,13 +102,28 @@ class BaseImportKitsuResource(MethodView, ArgsMixin):
                         self.emit_event("new", entry)
             except IntegrityError as exc:
                 raise WrongParameterException(build_db_error_message(exc))
+            except (KeyError, StatementError) as exc:
+                # No ID, an unknown key or a malformed UUID.
+                current_app.logger.warning(str(exc), exc_info=1)
+                message = (
+                    f"missing or unknown key {exc}"
+                    if isinstance(exc, KeyError)
+                    else build_db_error_message(exc)
+                )
+                raise WrongParameterException(
+                    f"Entry {entry.get('id')}: {message}"
+                )
             except TypeError as exc:
                 # A relation that is not a list of IDs, or another value of a
                 # bad type. The log keeps the error, in case Zou is the cause.
                 current_app.logger.warning(str(exc), exc_info=1)
                 raise WrongParameterException(str(exc))
             instances.append(instance)
+        self.post_processing(instances)
         return fields.serialize_models(instances)
+
+    def post_processing(self, instances):
+        pass
 
     def check_entry(self, entry):
         pass
@@ -147,6 +163,9 @@ class ImportKitsuCommentsResource(BaseImportKitsuResource):
 class ImportKitsuEntitiesResource(BaseImportKitsuResource):
     def __init__(self):
         BaseImportKitsuResource.__init__(self, Entity)
+
+    def post_processing(self, instances):
+        index_service.index_entities([entity.id for entity in instances])
 
     @jwt_required()
     @swag_from(SPECS["ImportKitsuEntitiesResource_post"])

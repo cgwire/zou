@@ -376,6 +376,39 @@ class SamlRoutesTestCase(ApiDBTestCase):
         self.person.update({"active": False})
         persons_service.clear_person_cache()
         self.assertIsNone(self._sign_in("inactive@example.com", JANE))
+        # A refusal, not a redirection to the login page without a word.
+        response = self._post_sso("inactive@example.com", JANE)
+        self.assertEqual(response.status_code, 400)
+
+    def test_a_response_that_is_not_valid_is_refused(self):
+        parse = self.flask_app.extensions[
+            "saml_client"
+        ].parse_authn_request_response
+        for outcome in (Exception("Assertion expired"), [None]):
+            with self.subTest(outcome=repr(outcome)):
+                parse.side_effect = outcome
+                response = self.app.post(
+                    "auth/saml/sso",
+                    data={"SAMLResponse": "fake"},
+                    headers=self.base_headers,
+                )
+                self.assertEqual(response.status_code, 400)
+
+    def test_two_first_logins_at_once_share_the_account(self):
+        # The other request creates the account after the read of this one.
+        self.spare_fixtures_from_rollbacks()
+        create_person = persons_service.create_person
+
+        def create_twice(*args, **kwargs):
+            create_person(*args, **kwargs)
+            return create_person(*args, **kwargs)
+
+        with mock.patch.object(
+            persons_service, "create_person", side_effect=create_twice
+        ):
+            person_id = self._sign_in("jane@example.com", JANE)
+        person = Person.get_by(email="jane@example.com")
+        self.assertEqual(person_id, str(person.id))
 
     def test_enforced_2fa_restricts_the_session(self):
         config.ENFORCE_2FA = True

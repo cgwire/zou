@@ -35,33 +35,48 @@ from zou.utils import movie
 logger = logging.getLogger(__name__)
 
 
-def retrieve_playlist_tmp_files(preview_files, full=False, tmp_dir=None):
+def retrieve_playlist_tmp_files(
+    preview_files, full=False, tmp_dir=None, missing_names=None
+):
     """
     Copy the files of the given previews into tmp_dir (TMP_DIR if None). With
     full, copy all preview files of the same revision. The caller owns tmp_dir
     and removes it at the end. Return a list of (copy path, file name) tuples.
+
+    If the storage confirms that a file is missing, raise
+    ConfirmedFileNotFound. If the caller gives the missing_names list, add the
+    file name to it instead, and continue.
     """
     if tmp_dir is None:
         tmp_dir = config.TMP_DIR
+    if full:
+        revisions = [
+            files_service.get_preview_file(preview_file["id"])
+            for preview_file in preview_files
+        ]
+        preview_files = [
+            preview_file
+            for revision in revisions
+            for preview_file in (
+                preview_files_service.get_preview_files_for_revision(
+                    revision["task_id"], revision["revision"]
+                )
+            )
+        ]
     file_paths = []
     for preview_file in preview_files:
-        if full:
-            preview_file = files_service.get_preview_file(preview_file["id"])
-            sub_preview_files = (
-                preview_files_service.get_preview_files_for_revision(
-                    preview_file["task_id"], preview_file["revision"]
-                )
-            )
-            for preview_file in sub_preview_files:
-                tmp_file_path, file_name = retrieve_playlist_tmp_file(
+        try:
+            file_paths.append(
+                retrieve_playlist_tmp_file(
                     preview_file, tmp_dir, len(file_paths)
                 )
-                file_paths.append((tmp_file_path, file_name))
-        else:
-            tmp_file_path, file_name = retrieve_playlist_tmp_file(
-                preview_file, tmp_dir, len(file_paths)
             )
-            file_paths.append((tmp_file_path, file_name))
+        except fs.ConfirmedFileNotFound:
+            if missing_names is None:
+                raise
+            missing_names.append(
+                preview_files_service.get_preview_file_name(preview_file["id"])
+            )
     return file_paths
 
 
@@ -130,13 +145,15 @@ def _retrieve_playlist_movie(preview_file):
 
 def build_playlist_zip_file(playlist):
     """
-    Build a zip of all files of the given playlist in the temporary folder.
+    Build a zip of all files of the given playlist in the temporary folder. If
+    the storage does not have some of them, list their names in missing.txt.
     """
-    previews = playlists_service.playlist_previews(playlist["shots"])
+    previews = playlists_service.playlist_previews(playlist["shots"] or [])
     tmp_dir = tempfile.mkdtemp(prefix="playlist-zip-", dir=config.TMP_DIR)
     try:
+        missing_names = []
         tmp_file_paths = retrieve_playlist_tmp_files(
-            previews, full=True, tmp_dir=tmp_dir
+            previews, full=True, tmp_dir=tmp_dir, missing_names=missing_names
         )
 
         zip_file_path = get_playlist_zip_file_path(playlist)
@@ -149,6 +166,12 @@ def build_playlist_zip_file(playlist):
                     file_name = os.path.basename(file_path)
                 file_names.add(file_name)
                 zip.write(file_path, file_name)
+            if missing_names:
+                logger.warning(
+                    f"Files missing from the zip of the playlist "
+                    f"{playlist['id']}: {missing_names}"
+                )
+                zip.writestr("missing.txt", "\n".join(missing_names) + "\n")
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
     return zip_file_path
@@ -174,7 +197,7 @@ def build_playlist_movie_file(playlist, job, shots, params, full, remote):
             previews = playlists_service.playlist_previews(
                 shots, only_movies=True
             )
-            movie_file_path = get_playlist_movie_file_path(job)
+            movie_file_path = os.path.join(tmp_dir, f"{job['id']}.mp4")
 
             if previews:
                 if not remote:
@@ -219,7 +242,12 @@ def build_playlist_movie_file(playlist, job, shots, params, full, remote):
                 else:
                     try:
                         _run_remote_job_build_playlist(
-                            app, job, previews, params, movie_file_path, full
+                            app,
+                            job,
+                            previews,
+                            params,
+                            get_playlist_movie_file_path(job),
+                            full,
                         )
                         success = True
                     except Exception as exc:
@@ -264,6 +292,9 @@ def _run_concatenation(
         message = result.get("message")
         if result["success"] and os.path.exists(movie_file_path):
             file_store.add_movie("playlists", job["id"], movie_file_path)
+            if config.FS_BACKEND != "local":
+                # Fill the cache that the download route reads.
+                os.replace(movie_file_path, get_playlist_movie_file_path(job))
             success = True
         if message:
             from zou.app import app
@@ -383,10 +414,27 @@ def end_build_job(playlist, job, success, message=None):
     return build_job.serialize()
 
 
-def build_playlist_job(playlist, job, shots, params, email, full, remote):
+def end_build_on_job_failure(job, connection, exc_type, exc_value, traceback):
+    """
+    RQ failure callback for build_playlist_job: end the build job. Without it,
+    a worker that is killed leaves the build on "running" forever.
+    """
+    from zou.app import app
+
+    playlist, build_job_dict = job.args[:2]
+    with app.app_context():
+        build_job = BuildJob.get(build_job_dict["id"])
+        # A build that failed by itself is already ended.
+        if build_job is not None and build_job.status == "running":
+            end_build_job(
+                playlist, build_job_dict, False, "The build was interrupted."
+            )
+
+
+def build_playlist_job(playlist, job, shots, params, person_id, full, remote):
     """
     Build the playlist file (concatenate all movie previews). If the build
-    succeeds, send the download link by email to the given address. Run this
+    succeeds, send the download link by email to the given person. Run this
     function as a job in a job queue.
     """
     # The job dict given to the queue still says "running". Test the status
@@ -398,17 +446,28 @@ def build_playlist_job(playlist, job, shots, params, email, full, remote):
         from zou.app import app
 
         with app.app_context():
-            person = persons_service.get_person_by_email_raw(email)
-            organisation = organisation_service.get_organisation()
-            playlist_url = (
-                f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}"
-                f"/api/data/playlists/{playlist['id']}/jobs/{job['id']}"
-                "/build/mp4"
-            )
-            # The names are user input, put into an HTML mail.
-            first_name = html.escape(person.first_name or "")
-            playlist_name = html.escape(playlist["name"])
-            body = f"""<p>Hello {first_name},</p>
+            try:
+                _send_build_email(playlist, job, person_id)
+            except Exception:
+                # The movie is stored: the build did not fail.
+                app.logger.error(
+                    f"Unable to send the build email of {playlist['id']}",
+                    exc_info=True,
+                )
+
+
+def _send_build_email(playlist, job, person_id):
+    person = persons_service.get_person_raw(person_id)
+    organisation = organisation_service.get_organisation()
+    playlist_url = (
+        f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}"
+        f"/api/data/playlists/{playlist['id']}/jobs/{job['id']}"
+        "/build/mp4"
+    )
+    # The names are user input, put into an HTML mail.
+    first_name = html.escape(person.first_name or "")
+    playlist_name = html.escape(playlist["name"])
+    body = f"""<p>Hello {first_name},</p>
 <p>Your playlist {playlist_name} build is available:
 </p>
 <p class="cta">
@@ -416,10 +475,10 @@ def build_playlist_job(playlist, job, shots, params, email, full, remote):
 </p>
 """
 
-            subject = f"{organisation['name']} - Kitsu: playlist download"
-            title = "Playlist Download"
-            email_html_body = templates_service.generate_html_body(title, body)
-            emails.send_email(subject, email_html_body, email)
+    subject = f"{organisation['name']} - Kitsu: playlist download"
+    title = "Playlist Download"
+    email_html_body = templates_service.generate_html_body(title, body)
+    emails.send_email(subject, email_html_body, person.email)
 
 
 def get_playlist_download_context_name(project, playlist):

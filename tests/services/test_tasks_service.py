@@ -15,6 +15,7 @@ from zou.app.exceptions import (
 )
 from zou.app.models.comment import Comment
 from zou.app.models.task import Task
+from zou.app.models.task_status import TaskStatus
 from zou.app.models.task_type import TaskType
 from zou.app.services import (
     assets_service,
@@ -43,6 +44,41 @@ class TaskCreationTestCase(TaskTestCase):
         self.assertEqual(task["task_type_id"], task_type["id"])
         self.assertEqual(task["project_id"], shot["project_id"])
         self.assertEqual(task["task_status_id"], status["id"])
+
+    def test_create_tasks_while_another_request_creates_some(self):
+        shot = self.shot.serialize()
+        shot_2 = self.generate_fixture_shot("S02").serialize()
+        task_type = self.task_type.serialize()
+        self.spare_fixtures_from_rollbacks()
+        build_task = tasks_service._build_task_no_commit
+        rival_tasks = []
+
+        def build_task_after_rival(task_type, status, entity, user_id):
+            if not rival_tasks:
+                rival_tasks.append(
+                    Task.create(
+                        name="main",
+                        project_id=shot["project_id"],
+                        task_type_id=task_type["id"],
+                        task_status_id=status["id"],
+                        entity_id=shot["id"],
+                    )
+                )
+                self.spare_fixtures_from_rollbacks()
+            return build_task(task_type, status, entity, user_id)
+
+        with mock.patch.object(
+            tasks_service, "_build_task_no_commit", build_task_after_rival
+        ):
+            tasks = tasks_service.create_tasks(task_type, [shot, shot_2])
+
+        self.assertEqual([task["entity_id"] for task in tasks], [shot_2["id"]])
+        self.assertEqual(
+            Task.query.filter_by(
+                entity_id=shot["id"], task_type_id=task_type["id"]
+            ).count(),
+            1,
+        )
 
     def test_create_tasks(self):
         shot = self.shot.serialize()
@@ -495,6 +531,51 @@ class ResetTaskDataTestCase(ApiDBTestCase):
         task = tasks_service.get_task(self.task_id)
         self.assertEqual(task["retake_count"], 2)
         self.assertIsNotNone(task["real_start_date"])
+
+    def test_the_replay_gives_the_same_task_as_the_live_changes(self):
+        """
+        The live change and the replay had two policies: removing a comment
+        of a reopened task gave its done date back.
+        """
+        wfa_status = TaskStatus.get(
+            self.generate_fixture_task_status_wfa()["id"]
+        )
+        done_status = self.generate_fixture_task_status_done()
+        columns = (
+            "task_status_id",
+            "retake_count",
+            "real_start_date",
+            "end_date",
+            "done_date",
+        )
+        self.task.update({"real_start_date": None})
+        for day, (task_status, is_ended, is_done) in enumerate(
+            [
+                (self.task_status_wip, False, False),
+                (wfa_status, True, False),
+                (self.task_status_retake, False, False),
+                (wfa_status, True, False),
+                (done_status, True, True),
+                (self.task_status_wip, False, False),
+            ],
+            start=1,
+        ):
+            with self.subTest(task_status=task_status.name):
+                comments_service.create_comment(
+                    str(self.person.id),
+                    self.task_id,
+                    str(task_status.id),
+                    "comment",
+                    created_at=f"2026-03-0{day}T10:00:00",
+                )
+                live = Task.get(self.task_id).serialize()
+                self.assertEqual(live["end_date"] is not None, is_ended)
+                self.assertEqual(live["done_date"] is not None, is_done)
+                replayed = tasks_service.reset_task_data(self.task_id)
+                self.assertEqual(
+                    {column: replayed[column] for column in columns},
+                    {column: live[column] for column in columns},
+                )
 
     def test_the_duration_is_the_sum_of_the_time_spents(self):
         for date, duration in [("2024-01-08", 120), ("2024-01-09", 300)]:

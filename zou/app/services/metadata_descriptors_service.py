@@ -1,6 +1,6 @@
 import slugify
 from sqlalchemy import and_, false, or_
-from sqlalchemy.exc import IntegrityError, StatementError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 from sqlalchemy.orm.exc import ObjectDeletedError
 
@@ -212,6 +212,29 @@ def check_metadata_descriptor_field_name(entity_type, field_name):
         )
 
 
+def _check_metadata_descriptor_name_length(name, field_name):
+    columns = MetadataDescriptor.__table__.c
+    if (
+        len(name) > columns.name.type.length
+        or len(field_name) > columns.field_name.type.length
+    ):
+        raise WrongParameterException("Metadata descriptor name is too long.")
+
+
+def _get_descriptor_departments(department_ids):
+    """
+    Return the departments that have the given IDs as active records. If one
+    does not exist, raise DepartmentNotFoundException.
+    """
+    return [
+        base_service.get_instance(
+            Department, department_id, DepartmentNotFoundException
+        )
+        for department_id in department_ids or []
+        if department_id is not None
+    ]
+
+
 def _check_metadata_descriptor_rename(descriptor, name, field_name):
     """
     Refuse a new name in these conditions:
@@ -223,12 +246,7 @@ def _check_metadata_descriptor_rename(descriptor, name, field_name):
     name must also not be the key of a built-in field. A column created with
     such a key before this check keeps it.
     """
-    columns = MetadataDescriptor.__table__.c
-    if (
-        len(name) > columns.name.type.length
-        or len(field_name) > columns.field_name.type.length
-    ):
-        raise WrongParameterException("Metadata descriptor name is too long.")
+    _check_metadata_descriptor_name_length(name, field_name)
     if field_name != descriptor.field_name:
         check_metadata_descriptor_field_name(
             descriptor.entity_type, field_name
@@ -269,19 +287,10 @@ def add_metadata_descriptor(
     Raise WrongParameterException if the field name is the key of a built-in
     field or if the descriptor already exists.
     """
-    if not departments:
-        departments = []
     field_name = slugify.slugify(name, separator="_")
+    _check_metadata_descriptor_name_length(name, field_name)
     check_metadata_descriptor_field_name(entity_type, field_name)
-
-    try:
-        departments_objects = [
-            Department.get(department_id)
-            for department_id in departments
-            if department_id is not None
-        ]
-    except StatementError:
-        raise DepartmentNotFoundException()
+    departments_objects = _get_descriptor_departments(departments)
 
     try:
         descriptor = MetadataDescriptor.create(
@@ -375,6 +384,17 @@ def is_metadata_descriptor_visible(
     return query.first() is not None
 
 
+def move_stored_values_no_commit(descriptor, name, field_name):
+    """
+    Check the new name and the new field name of the given descriptor, and
+    move the stored values to the new field name. The caller commits them with
+    the descriptor.
+    """
+    _check_metadata_descriptor_rename(descriptor, name, field_name)
+    if descriptor.field_name != field_name:
+        _migrate_descriptor_field_rename(descriptor, field_name)
+
+
 def update_metadata_descriptor(metadata_descriptor_id, changes):
     """
     Update the metadata descriptor for the given ID. All the checks that can
@@ -388,27 +408,15 @@ def update_metadata_descriptor(metadata_descriptor_id, changes):
         changes.pop("name", None)
 
     if "departments" in changes:
-        if not changes["departments"]:
-            changes["departments"] = []
-
-        try:
-            departments_objects = [
-                Department.get(department_id)
-                for department_id in changes["departments"]
-                if department_id is not None
-            ]
-        except StatementError:
-            raise DepartmentNotFoundException()
-
-        changes["departments"] = departments_objects
+        changes["departments"] = _get_descriptor_departments(
+            changes["departments"]
+        )
 
     if "name" in changes:
         changes["field_name"] = slugify.slugify(changes["name"], separator="_")
-        _check_metadata_descriptor_rename(
+        move_stored_values_no_commit(
             descriptor, changes["name"], changes["field_name"]
         )
-        if descriptor.field_name != changes["field_name"]:
-            _migrate_descriptor_field_rename(descriptor, changes["field_name"])
 
     descriptor.update(changes)
     events.emit(

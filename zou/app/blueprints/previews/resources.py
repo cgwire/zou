@@ -1,4 +1,5 @@
 import os
+import re
 import unicodedata
 from urllib.parse import quote
 
@@ -964,6 +965,20 @@ class BaseBatchComment(BaseNewPreviewFilePicture, ArgsMixin):
                     f"The links of comment {i} must be a list of texts."
                 )
 
+    def get_comment_files(self, kind, index):
+        """
+        Return the uploaded files of the given kind (attachment_file or
+        preview_file) for the comment at the given index of the batch. The
+        name of the form field is kind-index or kind-index-position.
+        """
+        # A digit after the index is the name of another comment: 1 and 10.
+        pattern = re.compile(rf"{kind}-{index}(?!\d)")
+        return {
+            name: uploaded_file
+            for name, uploaded_file in request.files.items()
+            if pattern.match(name)
+        }
+
     def process_comments(self, task_id=None):
         """
         Create the comments of the request, with their attachments and their
@@ -1006,6 +1021,12 @@ class BaseBatchComment(BaseNewPreviewFilePicture, ArgsMixin):
                 comment.get("created_at"),
             )
 
+        # The hashtags do not post the text again on a task that the batch
+        # posts it on.
+        posted_comments = {
+            (str(task_id or comment["task_id"]), comment["text"])
+            for comment in args["comments"]
+        }
         new_comments = []
         for i, comment in enumerate(args["comments"]):
             new_comment = comments_service.create_comment(
@@ -1014,21 +1035,16 @@ class BaseBatchComment(BaseNewPreviewFilePicture, ArgsMixin):
                 comment["task_status_id"],
                 comment["text"],
                 comment.get("checklist", []),
-                {
-                    k: v
-                    for (k, v) in request.files.items()
-                    if f"attachment_file-{i}" in k
-                },
+                self.get_comment_files("attachment_file", i),
                 comment.get("created_at", None),
                 comment.get("links", []),
+                posted_comments=posted_comments,
             )
 
             new_comment["preview_files"] = []
-            for uploaded_preview_file in {
-                k: v
-                for (k, v) in request.files.items()
-                if f"preview_file-{i}" in k
-            }.values():
+            for uploaded_preview_file in self.get_comment_files(
+                "preview_file", i
+            ).values():
                 new_preview_file = (
                     comments_service.add_preview_file_to_comment(
                         new_comment["id"],
@@ -2021,9 +2037,7 @@ class CreatePreviewBackgroundFileResource(MethodView):
             current_app.logger.info(
                 f"Wrong file format, extension: {extension}"
             )
-            deletion_service.remove_preview_background_file_by_id(
-                instance_id, force=True
-            )
+            deletion_service.remove_empty_preview_background_file(instance_id)
             raise WrongParameterException(
                 f"Wrong file format, extension: {extension}"
             )

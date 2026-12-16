@@ -42,7 +42,7 @@ class CastingEntrySchema(BaseSchema):
 
     asset_id: UUID
     nb_occurences: int = Field(default=1, ge=0)
-    label: str = ""
+    label: Optional[str] = ""
 
 
 class SetSharedAssetsSchema(BaseSchema):

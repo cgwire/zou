@@ -1,7 +1,9 @@
+import uuid
+
 from tests.base import ApiDBTestCase
 from zou.app import db
 from zou.app.models.metadata_descriptor import MetadataDescriptor
-from zou.app.models.project import ProjectTaskTypeLink
+from zou.app.models.project import Project, ProjectTaskTypeLink
 from zou.app.models.project_template import ProjectTemplateTaskTypeLink
 from zou.app.services import projects_service
 
@@ -327,6 +329,15 @@ class ProjectTemplatesRoutesTestCase(ApiDBTestCase):
         self.assertIn(
             str(self.task_type_modeling.id), full.get("task_types", [])
         )
+
+    def test_create_project_from_an_unknown_template_creates_nothing(self):
+        count = Project.query.count()
+        self.post(
+            "/data/projects",
+            {"name": "Orphan", "project_template_id": str(uuid.uuid4())},
+            404,
+        )
+        self.assertEqual(Project.query.count(), count)
 
     def test_create_project_explicit_field_overrides_template(self):
         template = self.post(

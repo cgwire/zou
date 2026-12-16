@@ -33,6 +33,15 @@ class ScheduleItem(db.Model, BaseMixin, SerializerMixin):
             "object_id",
             name="schedule_item_uc",
         ),
+        # The constraint above ignores the rows without an object: two null
+        # values are distinct.
+        db.Index(
+            "schedule_item_task_type_uc",
+            "project_id",
+            "task_type_id",
+            unique=True,
+            postgresql_where=db.text("object_id IS NULL"),
+        ),
     )
 
     def present(self):

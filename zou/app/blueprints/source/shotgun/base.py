@@ -15,7 +15,13 @@ from zou.app.exceptions import (
     ShotNotFoundException,
     TaskNotFoundException,
 )
-from zou.app.services import assets_service, shots_service, tasks_service
+from zou.app.models.entity import Entity
+from zou.app.services import (
+    assets_service,
+    index_service,
+    shots_service,
+    tasks_service,
+)
 from zou.app.utils import fields, permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
@@ -45,8 +51,10 @@ class BaseImportShotgunResource(MethodView):
                 results.append(result_entry)
             except ShotgunEntryImportFailed as exception:
                 current_app.logger.warning(exception)
-            except KeyError as exception:
-                current_app.logger.warning(exception)
+            # The previous entries are stored. An error that stops the import
+            # here would stop it at the same entry at each try.
+            except (KeyError, TypeError, AttributeError) as exception:
+                current_app.logger.warning(exception, exc_info=1)
                 current_app.logger.error(
                     f"Your data is not properly formatted: {sg_entry}"
                 )
@@ -55,15 +63,16 @@ class BaseImportShotgunResource(MethodView):
                 current_app.logger.error(
                     f"Data information are duplicated or wrong: {sg_entry}"
                 )
-                raise
             except DataError as exception:
                 current_app.logger.error(exception)
                 current_app.logger.error(
                     f"Data cannot be stored (schema error): {sg_entry}"
                 )
-                raise
 
         self.post_processing()
+        index_service.index_entities(
+            [entry.id for entry in results if isinstance(entry, Entity)]
+        )
 
         return fields.serialize_models(results), 200
 

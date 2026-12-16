@@ -1536,8 +1536,9 @@ ProductionMilestonesResource_get:
 
 ProductionMonthTimeSpentsResource_get:
   summary: Get the time spent of a project by month
-  description: Get the total time spent of a project for each month. You must
-    be an administrator.
+  description: Get the total time spent of a project for each month, by
+    department and by person. The "null" key holds the time spent on the task
+    types without a department. You must be an administrator.
   tags:
     - Projects
   parameters:

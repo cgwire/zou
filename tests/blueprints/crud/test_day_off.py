@@ -1,5 +1,6 @@
 from tests.base import ApiDBTestCase
 from zou.app.models.day_off import DayOff
+from zou.app.models.task import Task
 from zou.app.models.time_spent import TimeSpent
 from zou.app.services import (
     projects_service,
@@ -167,6 +168,7 @@ class DayOffTimeSpentTestCase(ApiDBTestCase):
             self.logged_days(),
             ["2024-01-01", "2024-01-02", "2024-01-04", "2024-01-05"],
         )
+        self.assertEqual(Task.get(self.task.id).duration, 400)
 
     def test_a_day_off_of_several_days_wipes_all_of_them(self):
         """
@@ -199,3 +201,6 @@ class DayOffTimeSpentTestCase(ApiDBTestCase):
             {"date": "2024-01-01", "end_date": "2024-01-02"},
         )
         self.assertEqual(self.logged_days(), ["2024-01-03", "2024-01-05"])
+
+    def test_create_day_off_needs_its_dates(self):
+        self.post("data/day-offs", {"person_id": self.person_id}, 400)

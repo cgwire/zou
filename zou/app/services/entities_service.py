@@ -6,6 +6,7 @@ from zou.app import db
 from zou.app.exceptions import (
     EntityLinkNotFoundException,
     EntityNotFoundException,
+    WrongParameterException,
 )
 from zou.app.models.entity import Entity, EntityConceptLink, EntityLink
 from zou.app.models.entity_type import EntityType
@@ -125,6 +126,14 @@ def clear_entity_cache(entity_id):
     cache.cache.delete_memoized(get_full_entity_name, entity_id)
 
 
+def lock_entity_data(entity):
+    """
+    Read again the data of the given active record and lock its row until the
+    next commit.
+    """
+    db.session.refresh(entity, ["data"], with_for_update=True)
+
+
 def _load_entities(entity_ids, *already_loaded):
     """
     Return the serialized entities for the given IDs, keyed by id. Use again
@@ -167,7 +176,9 @@ def get_full_entity_name(entity_id):
     """
     entity = get_entity(entity_id)
     episode_id = None
-    if entity_types_service.is_shot(entity):
+    if entity_types_service.is_shot(entity) and entity["parent_id"] is None:
+        name = entity["name"]
+    elif entity_types_service.is_shot(entity):
         sequence = get_entity(entity["parent_id"])
         if sequence["parent_id"] is None:
             name = f"{sequence['name']} / {entity['name']}"
@@ -329,6 +340,25 @@ def remove_entity_links_no_commit(entity):
     EntityLink.delete_all_by_no_commit(entity_out_id=entity["id"])
     EntityConceptLink.delete_all_by_no_commit(entity_in_id=entity["id"])
     EntityConceptLink.delete_all_by_no_commit(entity_out_id=entity["id"])
+
+
+def check_episode_of_project(episode_id, project_id):
+    """
+    If the given ID is not an episode of the given project, raise
+    WrongParameterException.
+    """
+    try:
+        episode = get_entity(episode_id)
+    except EntityNotFoundException:
+        episode = None
+    if (
+        episode is None
+        or not entity_types_service.is_episode(episode)
+        or episode["project_id"] != str(project_id)
+    ):
+        raise WrongParameterException(
+            f"{episode_id} is not an episode of this project."
+        )
 
 
 def get_entity_raw(entity_id):
@@ -810,7 +840,7 @@ def get_entities_and_tasks(criterions=None):
                 "id": row.id,
                 "name": row.name,
                 "status": status,
-                "episode_id": str(row.parent_id),
+                "episode_id": row.parent_id,
                 "description": row.description,
                 "frame_in": data.get("frame_in", None),
                 "frame_out": data.get("frame_out", None),

@@ -12,6 +12,7 @@ this module, so a module-level import here makes an import cycle.
 import datetime
 import logging
 
+from sqlalchemy import or_
 from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
 
 from zou.app import db
@@ -21,10 +22,9 @@ from zou.app.exceptions import (
     PreviewBackgroundFileNotFoundException,
     PreviewFileNotFoundException,
 )
+from zou.app.models.asset_instance import AssetInstance
 from zou.app.models.comment import Comment
-from zou.app.models.entity import (
-    Entity,
-)
+from zou.app.models.entity import AssetInstanceLink, Entity
 from zou.app.models.event import ApiEvent
 from zou.app.models.login_log import LoginLog
 from zou.app.models.news import News
@@ -182,8 +182,9 @@ def _remove_task(task_id, force, restore_main):
                 source_file_id=working_file.id
             )
             for output_file in output_files:
-                output_file.delete()
+                _remove_output_file(output_file)
             working_file.delete()
+            remove_working_file_content(str(working_file.id))
 
         comments = Comment.query.filter_by(object_id=task_id)
         for comment in comments:
@@ -193,6 +194,8 @@ def _remove_task(task_id, force, restore_main):
             news_service.delete_news(
                 News.get_all_by(comment_id=comment.id), project_id
             )
+            for attachment in list(comment.attachment_files):
+                attachment_files_service.remove_attachment_file(attachment)
             comment.delete()
 
         subscriptions = Subscription.query.filter_by(task_id=task_id)
@@ -237,27 +240,87 @@ def _remove_task(task_id, force, restore_main):
     return task_serialized
 
 
+def _remove_output_file(output_file):
+    """
+    Remove the given output file and its stored content. Before this, clear
+    the PreviewFile source_file_id references to it.
+    """
+    PreviewFile.query.filter_by(source_file_id=output_file.id).update(
+        {"source_file_id": None}
+    )
+    output_file.delete()
+    remove_output_file_content(str(output_file.id))
+
+
+def remove_output_file_content(output_file_id):
+    """
+    Remove the cache and the stored content of a deleted output file.
+    """
+    files_service.clear_output_file_cache(output_file_id)
+    files_service.remove_quietly(
+        file_store.remove_file, "output", output_file_id
+    )
+
+
+def remove_working_file_content(working_file_id):
+    """
+    Remove the cache and the stored content of a deleted working file.
+    """
+    files_service.clear_working_file_cache(working_file_id)
+    files_service.remove_quietly(
+        file_store.remove_file, "working", working_file_id
+    )
+
+
 def remove_output_files_for_entity(entity_id):
     """
     Remove all the OutputFile rows that reference the given entity
-    (entity_id). This prevents an FK violation when the entity is deleted.
-    Before the deletion of each OutputFile, clear the PreviewFile
-    source_file_id references to it.
+    (entity_id, or temporal_entity_id for the output files of an asset
+    instance). This prevents an FK violation when the entity is deleted.
     """
-    output_files = OutputFile.query.filter_by(entity_id=entity_id).all()
-    for output_file in output_files:
-        PreviewFile.query.filter_by(source_file_id=output_file.id).update(
-            {"source_file_id": None}
+    output_files = OutputFile.query.filter(
+        or_(
+            OutputFile.entity_id == entity_id,
+            OutputFile.temporal_entity_id == entity_id,
         )
-        output_file.delete()
+    ).all()
+    for output_file in output_files:
+        _remove_output_file(output_file)
     return output_files
+
+
+def remove_asset_instances(entity_ids):
+    """
+    Remove the asset instances of the given entities (a list or a subquery
+    of IDs): the instances of an asset, and the instances in a scene, a shot
+    or a target asset. The output files of these instances stay.
+    """
+    instance_ids = [
+        row[0]
+        for row in AssetInstance.query.with_entities(AssetInstance.id).filter(
+            or_(
+                AssetInstance.asset_id.in_(entity_ids),
+                AssetInstance.scene_id.in_(entity_ids),
+                AssetInstance.target_asset_id.in_(entity_ids),
+                AssetInstance.entity_id.in_(entity_ids),
+            )
+        )
+    ]
+    OutputFile.query.filter(
+        OutputFile.asset_instance_id.in_(instance_ids)
+    ).update({"asset_instance_id": None}, synchronize_session=False)
+    AssetInstanceLink.query.filter(
+        or_(
+            AssetInstanceLink.entity_id.in_(entity_ids),
+            AssetInstanceLink.asset_instance_id.in_(instance_ids),
+        )
+    ).delete(synchronize_session=False)
+    AssetInstance.delete_all_by(AssetInstance.id.in_(instance_ids))
 
 
 def remove_output_files_for_project(project_id):
     """
     Remove all the OutputFile rows that reference an entity of the project.
-    The caller removed the preview files and tasks before this call.
-    Because of this, it is not necessary to clear PreviewFile.source_file_id.
     """
     output_files = (
         OutputFile.query.join(Entity, OutputFile.entity_id == Entity.id)
@@ -265,7 +328,7 @@ def remove_output_files_for_project(project_id):
         .all()
     )
     for output_file in output_files:
-        output_file.delete()
+        _remove_output_file(output_file)
     return output_files
 
 
@@ -415,8 +478,7 @@ def remove_preview_background_file_by_id(
 ):
     """
     Remove all the files related to the preview background file that has the
-    given ID. Then remove the preview background file entry from the
-    database.
+    given ID, and its entry in the database.
     """
     preview_background_file = PreviewBackgroundFile.get(
         preview_background_file_id
@@ -426,14 +488,34 @@ def remove_preview_background_file_by_id(
     return remove_preview_background_file(preview_background_file, force=force)
 
 
+def remove_empty_preview_background_file(preview_background_file_id):
+    """
+    Remove the preview background file that has the given ID if it never got a
+    file. After a refused upload, a background that already has a valid file
+    keeps it.
+    """
+    preview_background_file = PreviewBackgroundFile.get(
+        preview_background_file_id
+    )
+    if (
+        preview_background_file is not None
+        and not preview_background_file.extension
+    ):
+        remove_preview_background_file(preview_background_file, force=True)
+
+
 def remove_preview_background_file(preview_background_file, force=False):
     """
-    Remove all the files related to the given preview background file. Then
-    remove the preview background file entry from the database.
+    Remove the given preview background file entry from the database. Then
+    remove all the files related to it.
     """
-    clear_preview_background_files(preview_background_file.id, force=force)
+    # The row first: if its removal fails, its files must still be there.
+    preview_background_file_dict = preview_background_file.serialize()
     preview_background_file.delete()
-    return preview_background_file.serialize()
+    clear_preview_background_files(
+        preview_background_file_dict["id"], force=force
+    )
+    return preview_background_file_dict
 
 
 def _remove_files_quietly(files, force=False):

@@ -28,7 +28,7 @@ from ldap3.core.exceptions import (
 from sqlalchemy import func
 from sqlalchemy.orm.attributes import flag_modified
 
-from zou.app import config
+from zou.app import config, db
 from zou.app.exceptions import (
     EmailOTPAlreadyEnabledException,
     EmailOTPNotEnabledException,
@@ -63,7 +63,12 @@ from zou.app.utils.email_i18n import get_email_translation
 
 MAX_LOGIN_FAILED_ATTEMPS = 5
 LOGIN_LOCKOUT_DELAY = timedelta(minutes=1)
+MAX_LOGIN_LOCKOUT_DELAY = timedelta(minutes=15)
+# The failed login counter of a person holds the number of lockouts since the
+# last login (in thousands) and the failures since the last lockout.
+LOGIN_LOCKOUT_STEP = 1000
 APP_LOGIN_CODE_TTL = 60
+EMAIL_OTP_COOLDOWN = 60
 
 # The methods that replace the preferred method if it is disabled, in
 # order of preference.
@@ -591,7 +596,8 @@ def get_two_factor_authentication_enabled(person):
 def remove_otp_revovery_code(person_id, recovery_hash):
     """
     Remove an OTP recovery code of a person_id, and clear the person
-    cache. Return the person as a dict.
+    cache. Return False if the person does not have this code anymore: another
+    login used it.
     """
     # recovery_hash can be a str (serialized login path) or bytes (raw ORM
     # value from get_current_user(unsafe=True)). Convert it to the bytes
@@ -599,11 +605,15 @@ def remove_otp_revovery_code(person_id, recovery_hash):
     if isinstance(recovery_hash, str):
         recovery_hash = recovery_hash.encode()
     person = Person.get(person_id)
-    person.otp_recovery_codes.remove(recovery_hash)
-    flag_modified(person, "otp_recovery_codes")
+    # The lock makes two logins with the same code run one after the other.
+    db.session.refresh(person, ["otp_recovery_codes"], with_for_update=True)
+    is_removed = recovery_hash in (person.otp_recovery_codes or [])
+    if is_removed:
+        person.otp_recovery_codes.remove(recovery_hash)
+        flag_modified(person, "otp_recovery_codes")
     person.commit()
     persons_service.clear_person_cache()
-    return person.serialize()
+    return is_removed
 
 
 def _remove_spaces(code):
@@ -646,10 +656,9 @@ def check_recovery_code(person, recovery_code):
     digits, so a code typed in lowercase or with spaces matches too.
     """
     recovery_code = _remove_spaces(recovery_code).upper()
-    for recovery_hash in person["otp_recovery_codes"]:
+    for recovery_hash in person["otp_recovery_codes"] or []:
         if auth.check_password(recovery_hash, recovery_code):
-            remove_otp_revovery_code(person["id"], recovery_hash)
-            return True
+            return remove_otp_revovery_code(person["id"], recovery_hash)
     return False
 
 
@@ -793,16 +802,32 @@ def disable_email_otp(person_id):
     return True
 
 
+def send_login_email_otp(person):
+    """
+    Send the OTP of a login by email. Anyone can ask for it, without
+    authentication: if an email left a moment ago and its OTP is still valid,
+    send nothing.
+    """
+    sent_key = f"email-otp-sent-{person['email']}"
+    count_key = f"email-otp-count-{person['email']}"
+    if auth_tokens_store.get(sent_key) and auth_tokens_store.get(count_key):
+        return
+    auth_tokens_store.add(sent_key, "true", ttl=EMAIL_OTP_COOLDOWN)
+    send_email_otp(person)
+
+
 def send_email_otp(person):
     """
-    Send an email with an OTP, and store the OTP for a check later. The
-    email text uses the locale of the person.
+    Send an email with an OTP, and store the OTP for a check later. An OTP
+    that is still valid is sent again: a new one would refuse the code that
+    the person is typing. The email text uses the locale of the person.
     """
-    count = random.randint(0, 999999999999)
-    otp = pyotp.HOTP(person["email_otp_secret"]).at(count)
-    auth_tokens_store.add(
-        f"email-otp-count-{person['email']}", count, ttl=60 * 5
+    count_key = f"email-otp-count-{person['email']}"
+    count = int(
+        auth_tokens_store.get(count_key) or random.randint(1, 999999999999)
     )
+    otp = pyotp.HOTP(person["email_otp_secret"]).at(count)
+    auth_tokens_store.add(count_key, count, ttl=60 * 5)
     organisation = organisation_service.get_organisation()
     locale = person.get("locale") or config.DEFAULT_LOCALE
     if hasattr(locale, "language"):
@@ -1150,17 +1175,28 @@ def hash_recovery_codes(recovery_codes):
     ]
 
 
+def get_login_lockout_delay(nb_lockouts):
+    """
+    Return the length of a lockout that comes after the given number of
+    lockouts: 1 minute, then 2, 4, 8 and 15 minutes.
+    """
+    return min(
+        LOGIN_LOCKOUT_DELAY * 2 ** min(nb_lockouts, 4),
+        MAX_LOGIN_LOCKOUT_DELAY,
+    )
+
+
 def check_login_failed_attempts(person):
     """
     Return the count to continue from. If the account is in a lockout
-    window, raise.
+    window, raise. Each lockout is longer than the one before, until a login
+    succeeds.
 
-    When a window ends, the burst ends and the counter goes back to zero.
-    If the counter stayed at its maximum, one wrong password locked the
-    account again for one more minute. Thus a person who knew an address
-    could keep the account locked with one request each minute. This
-    also locked out the owner with the correct password. Now, a new lock
-    needs a new burst.
+    When a window ends, the burst ends. If the failures of the burst stayed
+    at their maximum, one wrong password locked the account again. Thus a
+    person who knew an address could keep the account locked with one
+    request for each window. This also locked out the owner with the correct
+    password. Now, a new lock needs a new burst.
 
     Read the counter from the row, not from the person dict. That dict
     comes from a search memoized for two minutes. To keep it current, each
@@ -1175,17 +1211,19 @@ def check_login_failed_attempts(person):
         .one()
     )
     login_failed_attemps = row.login_failed_attemps or 0
-    if login_failed_attemps < MAX_LOGIN_FAILED_ATTEMPS:
+    nb_lockouts, nb_failures = divmod(login_failed_attemps, LOGIN_LOCKOUT_STEP)
+    if nb_failures < MAX_LOGIN_FAILED_ATTEMPS:
         return login_failed_attemps
 
     last_login_failed = row.last_login_failed
     if last_login_failed is not None:
-        locked_until = last_login_failed + LOGIN_LOCKOUT_DELAY
+        locked_until = last_login_failed + get_login_lockout_delay(nb_lockouts)
         if locked_until > date_helpers.get_utc_now_datetime():
             raise TooManyLoginFailedAttempts()
 
-    update_login_failed_attempts(person["id"], 0)
-    return 0
+    login_failed_attemps = (nb_lockouts + 1) * LOGIN_LOCKOUT_STEP
+    update_login_failed_attempts(person["id"], login_failed_attemps)
+    return login_failed_attemps
 
 
 def logout(jti, refresh_jti=None):

@@ -278,6 +278,10 @@ class LoginLogsRoutesTestCase(ApiDBTestCase):
         logs = self.get("/data/events/login-logs/last?limit=2")
         self.assertEqual(len(logs), 2)
 
+    def test_a_negative_limit_is_refused(self):
+        self.get("/data/events/login-logs/last?limit=-1", 400)
+        self.get("/data/events/last?limit=-1", 400)
+
     def test_get_last_login_logs_before(self):
         now = datetime.now().replace(microsecond=0)
         for i in range(3):

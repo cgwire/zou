@@ -35,6 +35,9 @@ class ScheduleItemsResource(BaseModelsResource):
         )
 
     def check_creation_integrity(self, data):
+        for field in ("start_date", "end_date"):
+            if not data.get(field):
+                raise WrongParameterException(f"{field} is required.")
         schedule_item = schedule_service.find_schedule_item_raw(
             data.get("project_id", None),
             data.get("task_type_id", None),
@@ -84,6 +87,12 @@ class ScheduleItemResource(BaseModelResource):
         Delete schedule item
         """
         return super().delete(instance_id)
+
+    def pre_update(self, instance_dict, data):
+        for field in ("start_date", "end_date"):
+            if field in data and not data[field]:
+                raise WrongParameterException(f"{field} cannot be empty.")
+        return data
 
     def update_data(self, data, instance_id):
         data = super().update_data(data, instance_id)

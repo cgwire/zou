@@ -15,7 +15,7 @@ import collections
 import dataclasses
 from typing import Optional
 
-from sqlalchemy import and_, any_, cast, or_
+from sqlalchemy import and_, any_, case, cast, or_
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased, selectinload
@@ -609,6 +609,18 @@ def get_open_projects_tasks_query(project_ids):
     Sequence = aliased(Entity, name="sequence")
     Episode = aliased(Entity, name="episode")
     open_status = projects_service.get_open_status()
+    # A sequence and an edit have the episode as their parent, and an asset
+    # has it as its source.
+    episode_id = case(
+        (Sequence.id != None, Sequence.parent_id),
+        (
+            Entity.entity_type_id.in_(
+                entity_types_service.get_temporal_type_ids()
+            ),
+            Entity.parent_id,
+        ),
+        else_=Entity.source_id,
+    )
 
     query = Task.query.order_by(Project.name, TaskType.name, Task.name)
     query = query.join(Project, Task.project_id == Project.id)
@@ -618,8 +630,22 @@ def get_open_projects_tasks_query(project_ids):
     query = query.join(EntityType)
     query = (
         query.outerjoin(Person, Task.assigner_id == Person.id)
-        .outerjoin(Sequence, Sequence.id == Entity.parent_id)
-        .outerjoin(Episode, Episode.id == Sequence.parent_id)
+        .outerjoin(
+            Sequence,
+            and_(
+                Sequence.id == Entity.parent_id,
+                Sequence.entity_type_id
+                == entity_types_service.get_sequence_type()["id"],
+            ),
+        )
+        .outerjoin(
+            Episode,
+            and_(
+                Episode.id == episode_id,
+                Episode.entity_type_id
+                == entity_types_service.get_episode_type()["id"],
+            ),
+        )
     )
     query = query.add_columns(
         Project.name,
@@ -725,18 +751,37 @@ def create_tasks(task_type, entities):
         == entity_types_service.get_concept_type()["id"]
     )
 
-    tasks = []
-    for entity in entities:
-        if str(entity["id"]) not in existing_entity_ids:
-            tasks.append(
-                _build_task_no_commit(
-                    task_type, task_status, entity, current_user_id
-                )
-            )
-    Task.commit()
+    return _create_task_batch(
+        [
+            (task_type, entity)
+            for entity in entities
+            if str(entity["id"]) not in existing_entity_ids
+        ],
+        task_status,
+        current_user_id,
+    )
 
+
+def _create_task_batch(couples, task_status, current_user_id):
+    """
+    Create a task for each of the given (task type, entity) couples in one
+    commit, and return the new tasks. If another request creates some of these
+    tasks at the same time, create only the others.
+    """
+    tasks = [
+        _build_task_no_commit(task_type, task_status, entity, current_user_id)
+        for task_type, entity in couples
+    ]
+    try:
+        Task.commit()
+    except IntegrityError:
+        created_tasks = [
+            create_task(task_type, entity) for task_type, entity in couples
+        ]
+        return [task for task in created_tasks if task is not None]
     return [
-        _finalize_task_creation(task_type, task_status, task) for task in tasks
+        _finalize_task_creation(task_type, task_status, task)
+        for (task_type, _), task in zip(couples, tasks)
     ]
 
 
@@ -841,20 +886,15 @@ def create_tasks_for_entity(entity, task_types=None):
     except RuntimeError:
         pass
 
-    new_tasks = []
-    for task_type in task_types:
-        if str(task_type["id"]) in existing_type_ids:
-            continue
-        task = _build_task_no_commit(
-            task_type, task_status, entity, current_user_id
-        )
-        new_tasks.append((task_type, task))
-    Task.commit()
-
-    return [
-        _finalize_task_creation(task_type, task_status, task)
-        for task_type, task in new_tasks
-    ]
+    return _create_task_batch(
+        [
+            (task_type, entity)
+            for task_type in task_types
+            if str(task_type["id"]) not in existing_type_ids
+        ],
+        task_status,
+        current_user_id,
+    )
 
 
 def create_task(task_type, entity, name="main"):
@@ -935,29 +975,45 @@ def _finalize_task_creation(task_type, task_status, task):
     return task_dict
 
 
-def update_task(task_id, data):
+def get_status_change_fields(task, task_status_id, changed_at=None):
     """
-    Update the task with the given data. If the status changes, set
-    end_date and done_date to match the new status. This changes data in
-    place.
+    Return the fields of the given task (a dict) that change when it goes
+    to the given status at the given date (now by default): the end date,
+    the done date, the real start date and the retake count. If the task has
+    this status already, return an empty dict.
+
+    If a task goes back from done or feedback, the matching dates are
+    cleared. Else, the stats continue to count the task as finished.
+    """
+    if str(task_status_id) == str(task["task_status_id"]):
+        return {}
+    task_status = task_types_service.get_task_status(str(task_status_id))
+    changed_at = changed_at or date_helpers.get_utc_now_datetime()
+    changes = {"done_date": changed_at if task_status["is_done"] else None}
+    if task_status["is_feedback_request"]:
+        changes["end_date"] = changed_at
+    elif not task_status["is_done"]:
+        changes["end_date"] = None
+    if task_status["is_retake"]:
+        changes["retake_count"] = (task["retake_count"] or 0) + 1
+    if task_status["is_wip"] and task["real_start_date"] is None:
+        changes["real_start_date"] = changed_at
+    return changes
+
+
+def update_task(task_id, data, changed_at=None):
+    """
+    Update the task with the given data. If the status changes, set the
+    fields that follow it (see get_status_change_fields).
     """
     task = get_task_raw(task_id)
-
-    if "task_status_id" in data and data["task_status_id"] != str(
-        task.task_status_id
-    ):
-        new_status = task_types_service.get_task_status_raw(
-            data["task_status_id"]
-        )
-        now = date_helpers.get_utc_now_datetime()
-        # If a task goes back from done or feedback, clear the matching
-        # dates. Else, the stats continue to count the task as finished.
-        if new_status.is_feedback_request:
-            data["end_date"] = now
-        elif not new_status.is_done:
-            data["end_date"] = None
-        data["done_date"] = now if new_status.is_done else None
-
+    if "task_status_id" in data:
+        data = {
+            **data,
+            **get_status_change_fields(
+                task.serialize(), data["task_status_id"], changed_at
+            ),
+        }
     task.update(data)
     clear_task_cache(task_id)
     events.emit(
@@ -1223,69 +1279,38 @@ def reset_task_data(task_id):
     - last comment date.
     """
     task = base_service.get_instance(Task, task_id, TaskNotFoundException)
-    retake_count = 0
-    real_start_date = None
-    last_comment_date = None
-    end_date = None
-    done_date = None
     entity = entities_service.get_entity(task.entity_id)
-    task_status_id = task_types_service.get_default_task_status(
-        for_concept=entity["entity_type_id"]
-        == entity_types_service.get_concept_type()["id"]
-    )["id"]
+    data = {
+        "task_status_id": task_types_service.get_default_task_status(
+            for_concept=entity["entity_type_id"]
+            == entity_types_service.get_concept_type()["id"]
+        )["id"],
+        "retake_count": 0,
+        "real_start_date": None,
+        "last_comment_date": None,
+        "end_date": None,
+        "done_date": None,
+    }
     comments = (
         Comment.query.join(TaskStatus)
         .filter(Comment.object_id == task_id)
         .order_by(Comment.created_at)
-        .add_columns(
-            TaskStatus.is_retake,
-            TaskStatus.is_feedback_request,
-            TaskStatus.is_done,
-            TaskStatus.is_wip,
-        )
         .all()
     )
+    for comment in comments:
+        data.update(
+            get_status_change_fields(
+                data, comment.task_status_id, comment.created_at
+            )
+        )
+        data["task_status_id"] = comment.task_status_id
+        data["last_comment_date"] = comment.created_at
 
-    previous_is_retake = False
-    for (
-        comment,
-        task_status_is_retake,
-        task_status_is_feedback_request,
-        task_status_is_done,
-        task_status_is_wip,
-    ) in comments:
-        if task_status_is_retake and not previous_is_retake:
-            retake_count += 1
-        previous_is_retake = task_status_is_retake
-
-        if task_status_is_wip and real_start_date is None:
-            real_start_date = comment.created_at
-
-        if task_status_is_feedback_request and end_date is None:
-            end_date = comment.created_at
-
-        if task_status_is_done:
-            done_date = comment.created_at
-
-        task_status_id = comment.task_status_id
-        last_comment_date = comment.created_at
-
-    duration = 0
-    time_spents = TimeSpent.get_all_by(task_id=task.id)
-    for time_spent in time_spents:
-        duration += time_spent.duration
-
-    task.update(
-        {
-            "duration": duration,
-            "retake_count": retake_count,
-            "real_start_date": real_start_date,
-            "last_comment_date": last_comment_date,
-            "end_date": end_date,
-            "done_date": done_date,
-            "task_status_id": task_status_id,
-        }
+    data["duration"] = sum(
+        time_spent.duration
+        for time_spent in TimeSpent.get_all_by(task_id=task.id)
     )
+    task.update(data)
     # Invalidate after the write. Else, a concurrent read can put the old
     # row in the cache again between the invalidation and the update.
     clear_task_cache(task_id)

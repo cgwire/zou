@@ -23,7 +23,7 @@ from zou.app.services import (
     shots_service,
     tasks_service,
 )
-from zou.app.utils import permissions, string
+from zou.app.utils import csv_utils, permissions, string
 
 
 class ImportRowException(Exception):
@@ -136,6 +136,10 @@ class BaseCsvImportResource(MethodView, ArgsMixin):
                     for value in row.values()
                 ):
                     continue
+                row = {
+                    column: csv_utils.unescape_formula(value)
+                    for column, value in row.items()
+                }
                 try:
                     row = self.import_row(row, *args)
                     result.append(row)
@@ -314,6 +318,31 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
                 new_data[descriptor["field_name"]] = value
         return new_data
 
+    def get_person_lookup(self):
+        """
+        Return a dict that maps the IDs, emails and full names, in lower case,
+        to the person IDs. If several persons have the same name, the name is
+        the one of the active person. If more than one is active, it maps to
+        None.
+        """
+        lookup = {}
+        homonyms = {}
+        for person in persons_service.get_persons_raw():
+            name = person.full_name.lower()
+            homonyms.setdefault(name, []).append(person)
+            lookup[str(person.id)] = str(person.id)
+            if person.email:
+                lookup[person.email.lower()] = str(person.id)
+        for name, persons in homonyms.items():
+            if len(persons) > 1:
+                persons = [
+                    person
+                    for person in persons
+                    if person.active and not person.is_bot
+                ]
+            lookup[name] = str(persons[0].id) if len(persons) == 1 else None
+        return lookup
+
     def get_person_id(self, value):
         """
         Resolve a person cell to a person ID. Accept the full name, the email
@@ -323,15 +352,15 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
         if value in (None, ""):
             return value
         if self.person_lookup is None:
-            self.person_lookup = {}
-            for person in persons_service.get_persons_raw():
-                self.person_lookup[str(person.id)] = str(person.id)
-                self.person_lookup[person.full_name.lower()] = str(person.id)
-                if person.email:
-                    self.person_lookup[person.email.lower()] = str(person.id)
-        person_id = self.person_lookup.get(value.strip().lower())
-        if person_id is None:
+            self.person_lookup = self.get_person_lookup()
+        key = value.strip().lower()
+        if key not in self.person_lookup:
             raise RowException(f"Person not found for {value}")
+        person_id = self.person_lookup[key]
+        if person_id is None:
+            raise RowException(
+                f"Several persons are named {value}, use the email instead"
+            )
         return person_id
 
     def get_assignation_ids(self, row, task_type_name):
@@ -421,5 +450,5 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
                     {},
                     "",
                 )
-            except WrongParameterException:
-                pass
+            except WrongParameterException as e:
+                raise RowException(str(e))

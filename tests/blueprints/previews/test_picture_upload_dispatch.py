@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import shutil
@@ -308,6 +309,50 @@ class UnreadablePictureUploadTestCase(BasePreviewDispatchTestCase):
         )
         self.assertEqual(
             files_service.get_preview_files_for_task(self.task_id), []
+        )
+
+    def test_a_batch_gives_each_comment_its_own_files(self):
+        """
+        The names of the files of the comment 10 start like the ones of the
+        comment 1, which used to get them.
+        """
+        comments = [
+            {"task_status_id": self.wip_status_id, "text": str(i)}
+            for i in range(11)
+        ]
+        with open(self.picture_path, "rb") as picture:
+            content = picture.read()
+        data = {"comments": json.dumps(comments)}
+        for field, name in (
+            ("attachment_file-1", "note-1.png"),
+            ("attachment_file-10-0", "note-10.png"),
+            ("preview_file-1-0", "shot-1.png"),
+            ("preview_file-10-0", "shot-10.png"),
+            ("preview_file-10-1", "shot-10b.png"),
+        ):
+            data[field] = (io.BytesIO(content), name)
+
+        response = self.app.post(
+            f"/actions/tasks/{self.task_id}/batch-comment",
+            data=data,
+            headers=self.base_headers,
+        )
+
+        self.assertEqual(response.status_code, 201)
+        files = {
+            comment["text"]: (
+                [file["name"] for file in comment["attachment_files"]],
+                [file["original_name"] for file in comment["preview_files"]],
+            )
+            for comment in response.json
+            if comment["attachment_files"] or comment["preview_files"]
+        }
+        self.assertEqual(
+            files,
+            {
+                "1": (["note-1.png"], ["shot-1"]),
+                "10": (["note-10.png"], ["shot-10", "shot-10b"]),
+            },
         )
 
 

@@ -8,6 +8,7 @@ from zou.app.exceptions import (
     ProjectTemplateNotFoundException,
     WrongParameterException,
 )
+from zou.app.models.department import Department
 from zou.app.models.entity_type import EntityType
 from zou.app.models.metadata_descriptor import MetadataDescriptor
 from zou.app.models.preview_background_file import PreviewBackgroundFile
@@ -46,6 +47,9 @@ PRODUCTION_SETTING_FIELDS = [
     "is_preview_download_allowed",
     "is_set_preview_automated",
     "is_publish_default_for_artists",
+    "is_single_preview_per_revision",
+    "is_frame_in_numbering",
+    "revision_padding",
     "homepage",
     "hd_bitrate_compression",
     "ld_bitrate_compression",
@@ -110,7 +114,7 @@ def create_project_template(name=None, description=None, **settings):
     """
     if not name:
         raise WrongParameterException("name is required")
-    projects_service.validate_fps(settings.get("fps"))
+    projects_service.normalize_fps(settings)
     projects_service.validate_movie_bitrates(settings)
     data = {"name": name, "description": description}
     for key, value in settings.items():
@@ -120,6 +124,10 @@ def create_project_template(name=None, description=None, **settings):
             "metadata_descriptors",
         ):
             data[key] = value
+    if "metadata_descriptors" in data:
+        data["metadata_descriptors"] = _clean_descriptors(
+            data["metadata_descriptors"]
+        )
     try:
         template = ProjectTemplate.create(**data)
     except IntegrityError:
@@ -135,14 +143,15 @@ def update_project_template(template_id, changes):
     Update the fields of the template.
     """
     template = get_project_template_raw(template_id)
-    projects_service.validate_fps((changes or {}).get("fps"))
+    changes = changes or {}
+    projects_service.normalize_fps(changes)
     projects_service.validate_movie_bitrates(
-        changes or {}, current=template.serialize()
+        changes, current=template.serialize()
     )
     # Remove the fields that the caller cannot change directly.
     safe_changes = {
         key: value
-        for key, value in (changes or {}).items()
+        for key, value in changes.items()
         if key
         not in (
             "id",
@@ -155,6 +164,10 @@ def update_project_template(template_id, changes):
             "status_automations",
         )
     }
+    if "metadata_descriptors" in safe_changes:
+        safe_changes["metadata_descriptors"] = _clean_descriptors(
+            safe_changes["metadata_descriptors"]
+        )
     try:
         template.update(safe_changes)
     except IntegrityError:
@@ -482,14 +495,17 @@ def set_template_asset_type_workflow(
     removes the workflow, so the asset type uses the studio workflow again.
     """
     template = _ensure_template_exists(template_id)
-    if asset_type_id not in {str(at.id) for at in template.asset_types}:
+    # A template that lists no asset type accepts all of them.
+    if template.asset_types and asset_type_id not in {
+        str(at.id) for at in template.asset_types
+    }:
         raise WrongParameterException(
             f"Asset type {asset_type_id} is not in template {template_id}."
         )
     asset_task_type_ids = {
         str(task_type.id)
         for task_type in template.task_types
-        if task_type.for_entity == "Asset"
+        if (task_type.for_entity or "Asset") == "Asset"
     }
     wanted_ids = set(task_type_ids)
     invalid_ids = wanted_ids - asset_task_type_ids
@@ -533,7 +549,7 @@ def _status_links_in_settings(status_links, settings):
     """
     Return the task status links of task types whose task type and task
     status are both in the settings of the given project or template. Do not
-    copy a stale link.
+    copy a stale link. Settings with no task status accept all of them.
     """
     task_type_ids = {task_type.id for task_type in settings.task_types}
     task_status_ids = {status.id for status in settings.task_statuses}
@@ -541,7 +557,7 @@ def _status_links_in_settings(status_links, settings):
         link
         for link in status_links
         if link.task_type_id in task_type_ids
-        and link.task_status_id in task_status_ids
+        and (not task_status_ids or link.task_status_id in task_status_ids)
     ]
 
 
@@ -715,8 +731,18 @@ def set_template_metadata_descriptors(template_id, descriptors):
     Replace the JSONB snapshot of the metadata descriptors on the template.
     """
     template = _ensure_template_exists(template_id)
+    template.update({"metadata_descriptors": _clean_descriptors(descriptors)})
+    _notify_template_change(template.id)
+    return template.serialize()
+
+
+def _clean_descriptors(descriptors):
+    """
+    Check and normalize the metadata descriptors that a caller sends for a
+    template. If one is malformed, raise WrongParameterException.
+    """
     if descriptors is None:
-        descriptors = []
+        return []
     if not isinstance(descriptors, list):
         raise WrongParameterException("metadata_descriptors must be a list")
     cleaned = []
@@ -725,10 +751,14 @@ def set_template_metadata_descriptors(template_id, descriptors):
             raise WrongParameterException(
                 "Each metadata descriptor must be an object"
             )
-        cleaned.append(_clean_descriptor_dict(entry))
-    template.update({"metadata_descriptors": cleaned})
-    _notify_template_change(template.id)
-    return template.serialize()
+        descriptor = _clean_descriptor_dict(entry)
+        for department_id in descriptor["departments"]:
+            if not fields.is_valid_id(department_id):
+                raise WrongParameterException(
+                    f"{department_id} is not a valid department id."
+                )
+        cleaned.append(descriptor)
+    return cleaned
 
 
 def _clean_descriptor_dict(descriptor):
@@ -1112,7 +1142,7 @@ def apply_template_to_project(project_id, template_id, override_settings=None):
     for descriptor in descriptors_snapshot:
         _create_descriptor_from_snapshot(project.id, descriptor)
 
-    projects_service.remove_unlisted_task_type_task_statuses(project)
+    projects_service.remove_unlisted_setting_links(project)
     projects_service.clear_project_cache(str(project.id))
     events.emit("project:update", {}, project_id=str(project.id))
     return project.serialize()
@@ -1142,6 +1172,19 @@ def _create_descriptor_from_snapshot(project_id, descriptor):
     if existing is not None:
         return existing
 
+    # A department can be deleted after the snapshot.
+    department_ids = [
+        str(department_id)
+        for (department_id,) in db.session.query(Department.id).filter(
+            Department.id.in_(
+                [
+                    department_id
+                    for department_id in descriptor.get("departments") or []
+                    if fields.is_valid_id(department_id)
+                ]
+            )
+        )
+    ]
     try:
         return metadata_descriptors_service.add_metadata_descriptor(
             project_id=project_id,
@@ -1150,7 +1193,7 @@ def _create_descriptor_from_snapshot(project_id, descriptor):
             data_type=descriptor.get("data_type"),
             choices=descriptor.get("choices") or [],
             for_client=bool(descriptor.get("for_client", False)),
-            departments=descriptor.get("departments") or [],
+            departments=department_ids,
             task_type_id=task_type_id,
         )
     except WrongParameterException:

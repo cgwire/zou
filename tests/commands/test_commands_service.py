@@ -121,6 +121,27 @@ class LdapSyncTestCase(LdapDirectoryMixin, ApiDBTestCase):
         self.assertFalse(person.is_generated_from_ldap)
         self.assertNotEqual(person.desktop_login, "intruder")
 
+    def test_a_protected_ldap_person_is_not_disabled(self):
+        person_id = self.create_ldap_person("boss")
+        self.addCleanup(
+            setattr, config, "PROTECTED_ACCOUNTS", config.PROTECTED_ACCOUNTS
+        )
+        config.PROTECTED_ACCOUNTS = ["boss@studio.local"]
+        self.sync([("boss", ad_user("boss", mail="boss@studio.local"))])
+        self.assertTrue(Person.get(person_id).active)
+
+    def test_an_unreadable_photo_does_not_stop_the_sync(self):
+        self.sync(
+            [
+                ("first", ad_user("first", thumbnailPhoto=b"not a picture")),
+                ("last", ad_user("last", thumbnailPhoto=b"not a picture")),
+            ]
+        )
+        for login in ("first", "last"):
+            person = Person.get_by(desktop_login=login)
+            self.assertIsNotNone(person)
+            self.assertFalse(person.has_avatar)
+
     def test_a_failed_creation_does_not_stop_the_sync(self):
         # Same objectGUID, so the second creation breaks the unique
         # ldap_uid. The mock directory returns the entries in any order.

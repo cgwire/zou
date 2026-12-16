@@ -415,6 +415,16 @@ class ProjectServiceTestCase(ApiDBTestCase):
         projects_service.update_project(self.project.id, {"fps": "30"})
         fps = projects_service.get_project_fps(self.project.id)
         self.assertEqual(fps, 30.00)
+        # A row older than the check on the fps can hold any text.
+        for stored, expected in [("23,976", 23.976), ("0", 25.0), ("", 25.0)]:
+            with self.subTest(stored=stored):
+                projects_service.update_project(
+                    self.project.id, {"fps": stored}
+                )
+                self.assertEqual(
+                    projects_service.get_project_fps(self.project.id),
+                    expected,
+                )
 
     def link_the_same_task_type_to_both_productions(self, here, elsewhere):
         """

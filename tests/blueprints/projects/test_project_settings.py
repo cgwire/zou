@@ -910,6 +910,12 @@ class ProjectBudgetRoutesTestCase(ApiDBTestCase):
         )
         self.assertEqual(result[str(self.department.id)]["total"], 500)
 
+        self.task_type.update({"department_id": None})
+        result = self.get(
+            f"/data/projects/{self.project_id}/budgets/time-spents"
+        )
+        self.assertEqual(result["null"]["total"], 500)
+
     def test_budgets_time_spents_are_for_admins(self):
         self.generate_fixture_user_manager()
         projects_service.add_team_member(
@@ -1087,6 +1093,34 @@ class ProjectAssetTypeWorkflowTestCase(ApiDBTestCase):
         self.put(self.route, {"task_type_ids": []})
         self.assertEqual(self.workflows(), {})
 
+    def test_a_project_without_asset_types_accepts_all_of_them(self):
+        projects_service.remove_asset_type_setting(
+            self.project_id, self.asset_type_id
+        )
+        TaskType.get(self.shaders_id).update({"for_entity": None})
+        self.put(self.route, {"task_type_ids": [self.shaders_id]})
+        self.assertEqual(
+            self.workflows(), {self.asset_type_id: [self.shaders_id]}
+        )
+
+    def test_a_project_update_drops_the_workflows_it_does_not_list(self):
+        self.put(self.route, {"task_type_ids": [self.shaders_id]})
+        self.put(
+            f"/data/projects/{self.project_id}",
+            {"task_types": [self.concept_id]},
+        )
+        self.assertEqual(self.workflows(), {})
+        self.assertEqual(self.created_task_type_ids(), {self.concept_id})
+
+    def test_settings_of_an_unknown_project_are_not_found(self):
+        for path in [
+            f"asset-types/{self.asset_type_id}",
+            f"task-types/{self.shaders_id}",
+            f"task-status/{self.task_status.id}",
+        ]:
+            with self.subTest(path=path):
+                self.delete(f"/data/projects/not-an-id/settings/{path}", 404)
+
     def test_set_workflow_refuses_invalid_ids(self):
         self.put(self.route, {"task_type_ids": ["not-a-task-type"]}, 400)
         other_type = TaskType.create(
@@ -1097,6 +1131,10 @@ class ProjectAssetTypeWorkflowTestCase(ApiDBTestCase):
         )
         self.put(self.route, {"task_type_ids": [str(other_type.id)]}, 400)
         self.put(self.route, {}, 400)
+        self.generate_fixture_asset_types()
+        projects_service.add_asset_type_setting(
+            self.project_id, str(self.asset_type_character.id)
+        )
         projects_service.remove_asset_type_setting(
             self.project_id, self.asset_type_id
         )
@@ -1276,12 +1314,36 @@ class ProjectTaskTypeTaskStatusesTestCase(ApiDBTestCase):
         )
         self.assertEqual(self.get(f"data/tasks/{self.task.id}/comments"), [])
 
+    def test_batch_comment_refuses_the_whole_batch(self):
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        self.post(
+            f"/actions/tasks/{self.task.id}/batch-comment",
+            {
+                "comments": [
+                    {"task_status_id": self.wip_id, "text": "ok"},
+                    {"task_status_id": self.done_id, "text": "refused"},
+                ]
+            },
+            400,
+        )
+        self.assertEqual(self.get(f"data/tasks/{self.task.id}/comments"), [])
+
     def test_task_update_follows_the_task_statuses_of_the_task_type(self):
         self.put(self.route, {"task_status_ids": [self.wip_id]})
         self.put(
             f"data/tasks/{self.task.id}", {"task_status_id": self.done_id}, 400
         )
         self.put(f"data/tasks/{self.task.id}", {"task_status_id": self.wip_id})
+
+    def test_task_creation_follows_the_task_statuses_of_the_task_type(self):
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        task = {
+            "name": "second",
+            "task_type_id": self.task_type_id,
+            "entity_id": str(self.task.entity_id),
+        }
+        self.post("data/tasks", {**task, "task_status_id": self.done_id}, 400)
+        self.post("data/tasks", {**task, "task_status_id": self.wip_id})
 
     def test_removing_a_task_status_removes_it_from_the_task_types(self):
         self.put(self.route, {"task_status_ids": [self.wip_id, self.done_id]})

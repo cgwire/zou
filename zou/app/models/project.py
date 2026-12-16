@@ -370,12 +370,57 @@ class Project(db.Model, BaseMixin, SerializerMixin):
             "preview_background_file_id",
         )
 
+    def set_asset_type_workflows(self, workflows):
+        """
+        Replace the asset type workflows of the project with the given ones:
+        a dict of task type IDs by asset type ID.
+        """
+        ProjectAssetTypeTaskTypeLink.query.filter_by(
+            project_id=self.id
+        ).delete()
+        db.session.add_all(
+            ProjectAssetTypeTaskTypeLink(
+                project_id=self.id,
+                asset_type_id=asset_type_id,
+                task_type_id=task_type_id,
+            )
+            for asset_type_id, task_type_ids in workflows.items()
+            for task_type_id in task_type_ids
+        )
+        self.commit()
+
+    def set_task_type_task_statuses(self, task_type_links):
+        """
+        Replace the task statuses available for each task type of the project
+        with the given ones: the task type links of the project route.
+        """
+        ProjectTaskTypeTaskStatusLink.query.filter_by(
+            project_id=self.id
+        ).delete()
+        db.session.add_all(
+            ProjectTaskTypeTaskStatusLink(
+                project_id=self.id,
+                task_type_id=task_type_id,
+                task_status_id=task_status_id,
+            )
+            for task_type_id, link in task_type_links.items()
+            for task_status_id in link.get("task_status_ids", [])
+        )
+        self.commit()
+
     @classmethod
     def create_from_import(cls, data):
         is_update = False
         previous_project = cls.get(data["id"])
-        data.pop("type", None)
-        data.pop("project_status_name", None)
+        workflows = data.pop("asset_type_workflows", None)
+        task_type_links = data.pop("task_type_links", None)
+        # The project route adds fields that are not columns, such as the
+        # descriptors: the constructor refuses them.
+        data = {
+            field: value
+            for field, value in data.items()
+            if field != "type" and hasattr(cls, field)
+        }
         person_ids = data.pop("team", None)
         task_type_ids = data.pop("task_types", None)
         task_status_ids = data.pop("task_statuses", None)
@@ -412,5 +457,11 @@ class Project(db.Model, BaseMixin, SerializerMixin):
             previous_project.set_preview_background_files(
                 preview_background_files_ids
             )
+
+        if workflows is not None:
+            previous_project.set_asset_type_workflows(workflows)
+
+        if task_type_links is not None:
+            previous_project.set_task_type_task_statuses(task_type_links)
 
         return (previous_project, is_update)

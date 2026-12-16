@@ -54,6 +54,9 @@ from zou.app.models.time_spent import TimeSpent
 from zou.app.services import (
     closures_service,
     deletion_service,
+    entity_types_service,
+    index_service,
+    projects_service,
     tasks_service,
 )
 from zou.app.utils import date_helpers, events
@@ -61,6 +64,9 @@ from zou.app.utils import date_helpers, events
 # The root logger, so the log file of the sync daemon also gets the logs
 # of sync_files_service. The command line sets its handler and its level.
 logger = logging.getLogger()
+
+# Seconds between two tries of the event listener.
+LISTENER_RETRY_DELAY = 5
 
 
 event_name_model_map = {
@@ -74,6 +80,7 @@ event_name_model_map = {
     "concept": Entity,
     "department": Department,
     "day-off": DayOff,
+    "edit": Entity,
     "entity": Entity,
     "entity-link": EntityLink,
     "entity-type": EntityType,
@@ -115,6 +122,7 @@ event_name_model_path_map = {
     "custom-action": "custom-actions",
     "day-off": "day-offs",
     "department": "departments",
+    "edit": "edits",
     "entity": "entities",
     "entity-link": "entity-links",
     "entity-type": "entity-types",
@@ -150,6 +158,7 @@ project_events = [
     "sequence",
     "asset",
     "shot",
+    "edit",
     "task",
     "preview-file",
     "time-spent",
@@ -293,8 +302,8 @@ def set_logger(logs_dir):
 def run_listeners(event_client):
     """
     Run the event listener. The listener runs the callbacks added before for
-    each event that it receives. If an error occurs, log it and start the
-    listener again.
+    each event that it receives. If an error occurs, log it, wait a moment and
+    start the listener again.
     """
     while True:
         try:
@@ -302,6 +311,7 @@ def run_listeners(event_client):
             return
         except Exception:
             logger.error("An error occured.", exc_info=1)
+            time.sleep(LISTENER_RETRY_DELAY)
 
 
 def run_main_data_sync(project=None):
@@ -340,6 +350,7 @@ def run_project_data_sync(project=None):
             sync_project_entries(project, path, model)
         sync_entity_thumbnails(project, "assets")
         sync_entity_thumbnails(project, "shots")
+        sync_entity_thumbnails(project, "edits")
         sync_entity_thumbnails(project, "concepts")
         logger.info(f"Sync of {project['name']} complete.")
 
@@ -375,9 +386,9 @@ def push_project_data(
     /import/kitsu/* routes. The reference data (persons, departments, task
     types and statuses, asset types, studios) must already exist on the target
     with the same UUIDs. If not, the batches fail on a foreign-key violation.
-    If a batch fails, the function logs it and continues the push. If the
-    project does not exist locally, raise a ClickException. The CLI prints this
-    exception without a traceback.
+    If a batch fails, the function logs it and continues the push. Return the
+    number of failed rows. If the project does not exist locally, raise a
+    ClickException. The CLI prints this exception without a traceback.
 
     ``throttle`` is a pause (in seconds) between each batch POST. Use it to
     decrease the load on the target instance. If the default rate causes
@@ -399,9 +410,9 @@ def push_project_data(
     project_id = str(project.id)
     logger.info(f"Pushing {project.name} ({project_id}) to {target}...")
 
-    _push_project(project, silent=silent)
+    failed = _push_project(project, silent=silent)
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/metadata-descriptors",
         MetadataDescriptor.query.filter_by(project_id=project_id),
         batch_size=batch_size,
@@ -409,7 +420,7 @@ def push_project_data(
         silent=silent,
         relations=True,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/milestones",
         Milestone.query.filter_by(project_id=project_id),
         batch_size=batch_size,
@@ -418,36 +429,36 @@ def push_project_data(
     )
 
     # Hierarchy order, so that each parent_id FK resolves on arrival.
-    for entity_type_name in (
-        "Episode",
-        "Sequence",
-        "Asset",
-        "Shot",
-        "ConceptFolder",
-        "Concept",
+    for label, entity_type_filter in (
+        ("Episode", _build_type_filter("Episode")),
+        ("Sequence", _build_type_filter("Sequence")),
+        # An asset has the type of its kind (Character, Prop...).
+        ("Asset", entity_types_service.build_asset_type_filter()),
+        ("Shot", _build_type_filter("Shot")),
+        ("Scene", _build_type_filter("Scene")),
+        ("Edit", _build_type_filter("Edit")),
+        ("ConceptFolder", _build_type_filter("ConceptFolder")),
+        ("Concept", _build_type_filter("Concept")),
     ):
-        entity_type = EntityType.get_by(name=entity_type_name)
-        if entity_type is None:
-            continue
-        _push_query(
+        failed += _push_query(
             "/import/kitsu/entities",
-            Entity.query.filter_by(
-                project_id=project_id, entity_type_id=entity_type.id
+            Entity.query.filter(
+                Entity.project_id == project_id, entity_type_filter
             ),
             batch_size=batch_size,
             throttle=throttle,
             silent=silent,
-            label=f"/import/kitsu/entities ({entity_type_name})",
+            label=f"/import/kitsu/entities ({label})",
         )
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/schedule-items",
         ScheduleItem.query.filter_by(project_id=project_id),
         batch_size=batch_size,
         throttle=throttle,
         silent=silent,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/entity-links",
         EntityLink.query.join(
             Entity, EntityLink.entity_in_id == Entity.id
@@ -457,28 +468,28 @@ def push_project_data(
         silent=silent,
     )
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/tasks",
         Task.query.filter_by(project_id=project_id),
         batch_size=batch_size,
         throttle=throttle,
         silent=silent,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/subscriptions",
         Subscription.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
         throttle=throttle,
         silent=silent,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/notifications",
         Notification.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
         throttle=throttle,
         silent=silent,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/time-spents",
         TimeSpent.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
@@ -486,7 +497,7 @@ def push_project_data(
         silent=silent,
     )
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/comments",
         Comment.query.join(Task, Comment.object_id == Task.id).filter(
             Task.project_id == project_id
@@ -496,7 +507,7 @@ def push_project_data(
         silent=silent,
         relations=True,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/preview-files",
         PreviewFile.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
@@ -509,7 +520,7 @@ def push_project_data(
         strip_fields=["source_file_id"],
     )
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/attachment-files",
         AttachmentFile.query.join(Comment)
         .join(Task, Comment.object_id == Task.id)
@@ -518,7 +529,7 @@ def push_project_data(
         throttle=throttle,
         silent=silent,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/news",
         News.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
@@ -526,7 +537,7 @@ def push_project_data(
         silent=silent,
     )
 
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/playlists",
         Playlist.query.filter_by(project_id=project_id),
         batch_size=batch_size,
@@ -534,7 +545,7 @@ def push_project_data(
         silent=silent,
         relations=True,
     )
-    _push_query(
+    failed += _push_query(
         "/import/kitsu/build-jobs",
         BuildJob.query.join(Playlist).filter(
             Playlist.project_id == project_id
@@ -545,6 +556,16 @@ def push_project_data(
     )
 
     logger.info(f"Push of {project.name} complete.")
+    return failed
+
+
+def _build_type_filter(name):
+    """
+    Return a query filter that keeps the entities whose type has this name.
+    """
+    return Entity.entity_type_id.in_(
+        sqlalchemy.select(EntityType.id).where(EntityType.name == name)
+    )
 
 
 def _push_query(
@@ -559,10 +580,11 @@ def _push_query(
 ):
     """
     Get the rows of a query page by page (offset+limit) and POST one batch at a
-    time. If a batch fails, log it and count it, but do not raise. The function
-    does not load the full table into memory before the first POST. This is
-    important on large tables (comments, preview-files), mostly when
-    ``relations=True`` adds joined lookups for each row.
+    time. If a batch fails, log it and count it, but do not raise. Return the
+    number of failed rows. The function does not load the full table into
+    memory before the first POST. This is important on large tables (comments,
+    preview-files), mostly when ``relations=True`` adds joined lookups for
+    each row.
 
     The function uses offset+limit, not ``yield_per``, because some models have
     eager loaders on their collections (joinedload/subqueryload), and
@@ -573,7 +595,7 @@ def _push_query(
     total_expected = query.count()
     if total_expected == 0:
         logger.info(f"  {display}: nothing to push")
-        return
+        return 0
 
     logger.info(f"  {display}: pushing {total_expected} rows...")
 
@@ -618,20 +640,36 @@ def _push_query(
         )
     else:
         logger.info(f"  {display}: pushed {total} rows")
+    return failed
 
 
 def _push_project(project, silent=True):
     """
-    POST the project itself to the target instance.
+    POST the project itself to the target instance. Return the number of
+    failed rows.
     """
     path = "/import/kitsu/projects"
     post_path = f"{path}?silent=true" if silent else path
+    data = project.serialize(relations=True)
+    extra_data = projects_service.get_project_with_extra_data(project)
+    workflows = {
+        "asset_type_workflows": extra_data["asset_type_workflows"],
+        "task_type_links": {
+            task_type_id: link
+            for task_type_id, link in extra_data["task_type_links"].items()
+            if link["task_status_ids"]
+        },
+    }
+    # A target older than these fields refuses them: send only the ones that
+    # hold something.
+    data.update({field: value for field, value in workflows.items() if value})
     try:
-        gazu.client.post(post_path, [project.serialize(relations=True)])
+        gazu.client.post(post_path, [data])
     except Exception:
         logger.error(f"  {path}: failed", exc_info=1)
-    else:
-        logger.info(f"  {path}: pushed")
+        return 1
+    logger.info(f"  {path}: pushed")
+    return 0
 
 
 def add_time_window(path, minutes):
@@ -696,6 +734,15 @@ def clear_memoized_list(model):
         closures_service.clear_closure_cache()
 
 
+def index_imported_entities(model, entries):
+    """
+    Add the imported assets and shots to the search index. The other models
+    are not in this index.
+    """
+    if model is Entity:
+        index_service.index_entities([entry["id"] for entry in entries])
+
+
 def sync_event(event):
     """
     Use the information of an event to get the related data and apply it.
@@ -714,6 +761,7 @@ def sync_event(event):
     if action in ["update", "new"]:
         instance = gazu.client.fetch_one(path, instance_id)
         model.create_from_import(instance)
+        index_imported_entities(model, [instance])
     elif action in ["delete"]:
         model.delete_from_import(instance_id)
     clear_memoized_list(model)
@@ -786,6 +834,7 @@ def sync_project_entries(project, model_name, model):
         results = gazu.client.fetch_all(path)
         instances += results
         model.create_from_import_list(instances)
+        index_imported_entities(model, instances)
 
     elif model_name == "news":
         while init or result_length > 0:
@@ -904,6 +953,7 @@ def create_entry(model_name, event_name, model, event_type):
         try:
             instance = gazu.client.fetch_one(model_name, model_id)
             model.create_from_import(instance)
+            index_imported_entities(model, [instance])
             clear_memoized_list(model)
             forward_base_event(event_name, event_type, data)
             if event_type == "new":
@@ -934,6 +984,10 @@ def delete_entry(model_name, event_name, model):
             tasks_service.reset_task_data(comment["object_id"])
         else:
             model.delete_all_by(id=model_id)
+            if event_name == "asset":
+                index_service.remove_asset_index(model_id)
+            elif event_name == "shot":
+                index_service.remove_shot_index(model_id)
             clear_memoized_list(model)
         forward_base_event(event_name, "delete", data)
         logger.info(f"Deletion: {model_name} {model_id}")

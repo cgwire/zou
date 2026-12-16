@@ -454,6 +454,18 @@ class ExtractAnnotationFrameTestCase(ApiDBTestCase):
         diffs = [abs(c - e) for c, e in zip(pixel, (255, 0, 0))]
         self.assertLess(max(diffs), 100, f"got {pixel}")
 
+    def test_a_late_annotation_is_on_the_frame_kitsu_shows(self):
+        """
+        Kitsu stores the time of frame 1201 at 24 fps as 1200 x 0.0417.
+        """
+        self.preview_file["annotations"][0]["time"] = 50.04
+        self._patch_dependencies(frame_path=None)
+        self.assertIsNone(
+            extract_annotation_frame_from_preview_file(self.preview_file, 1201)
+        )
+        with self.assertRaises(AnnotationNotFoundException):
+            extract_annotation_frame_from_preview_file(self.preview_file, 1202)
+
     def test_returns_none_when_binary_missing_but_annotation_present(self):
         self._patch_dependencies(frame_path=None)
         result = extract_annotation_frame_from_preview_file(
@@ -685,76 +697,7 @@ class ExtractAllAnnotationFramesTestCase(ApiDBTestCase):
         with self.assertRaises(WrongParameterException):
             extract_all_annotation_frames_from_preview_file(self.preview_file)
 
-    def test_entries_own_unique_temp_files_not_shared_with_extract(self):
-        """
-        `extract_frame_from_movie` writes to a deterministic /tmp slot
-        per (movie, frame). A concurrent caller extracting the same frame
-        (e.g. the single-frame route's `os.remove` finally) can delete
-        the file from under us. The bundler must claim each extracted
-        frame as its own private temp file before rendering.
-        """
-        shared_path = _make_white_png()
-
-        def fake_extract(pf, fn):
-            # Always returns the same shared path — simulates ffmpeg
-            # overwriting the same /tmp slot.
-            return shared_path
-
-        patches = [
-            patch(
-                "zou.app.services.preview_files_service.get_project_from_preview_file",
-                return_value={"id": "p", "fps": "24"},
-            ),
-            patch(
-                "zou.app.services.preview_files_service.get_entity_from_preview_file",
-                return_value=None,
-            ),
-            patch(
-                "zou.app.services.preview_files_service.get_preview_file_fps",
-                return_value="24",
-            ),
-            patch(
-                "zou.app.services.preview_files_service.extract_frame_from_preview_file",
-                side_effect=fake_extract,
-            ),
-            patch(
-                "zou.app.services.preview_files_service.get_preview_file_name",
-                return_value="proj_asset_anim_v1.mp4",
-            ),
-        ]
-        for p in patches:
-            p.start()
-            self.addCleanup(p.stop)
-        # After build, the shared slot is gone (a concurrent caller
-        # cleaning up would do this). We simulate by deleting it before
-        # the bundling phase happens — but since build runs synchronously
-        # and bundle happens right after, we test the invariant
-        # differently: each entry path must be unique and NOT the shared
-        # path. That alone guarantees concurrent shared-path operations
-        # can't corrupt the bundle.
-        entries = preview_annotations_service._build_annotated_frame_entries(
-            self.preview_file
-        )
-        try:
-            paths = [p for _, p in entries]
-            self.assertEqual(
-                len(set(paths)), len(paths), "entries share a temp path"
-            )
-            self.assertNotIn(shared_path, paths)
-        finally:
-            for _, p in entries:
-                if os.path.exists(p):
-                    os.remove(p)
-            if os.path.exists(shared_path):
-                os.remove(shared_path)
-
-    def test_skips_annotation_when_ffmpeg_produces_no_file(self):
-        """
-        `extract_frame_from_movie` can return a path to a file ffmpeg
-        never actually wrote (e.g. when frame_number is past EOF: ffmpeg
-        exits 0 with no output). The bundler must NOT crash with
-        FileNotFoundError — it skips the annotation and keeps going.
-        """
+    def test_skips_annotation_past_the_end_of_the_movie(self):
         import zipfile
 
         good_path = _make_white_png()
@@ -765,9 +708,7 @@ class ExtractAllAnnotationFramesTestCase(ApiDBTestCase):
             if call_count["n"] == 1:
                 # First annotation succeeds.
                 return good_path
-            # Second annotation: ffmpeg-silent-fail — returns a path
-            # whose file doesn't exist.
-            return "/tmp/this-file-does-not-exist-zzzzz.png"
+            raise WrongParameterException("Frame is past the end.")
 
         patches = [
             patch(

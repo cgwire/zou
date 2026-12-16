@@ -1,5 +1,7 @@
 import copy
+import itertools
 import os
+import re
 import tempfile
 
 from tests.base import ApiDBTestCase
@@ -12,6 +14,12 @@ from zou.app.exceptions import (
 from zou.app.models.entity import Entity
 from zou.app.models.task_type import TaskType
 from zou.app.services import file_tree_service, files_service
+
+KNOWN_TOKENS = {"OutputFile", "WorkingFile", "Revision"} | {
+    value
+    for name, value in vars(file_tree_service.PathTokens).items()
+    if name.isupper()
+}
 
 
 class FileTreeTestCase(ApiDBTestCase):
@@ -100,6 +108,17 @@ class TreeLookupTestCase(FileTreeTestCase):
             self.asset.serialize()
         )
         self.assertEqual(project["name"], self.project.name)
+
+    def test_the_supplied_trees_use_known_tokens(self):
+        for tree_name in ["default", "simple"]:
+            tree = file_tree_service.get_tree_from_file(tree_name)
+            for mode, part in itertools.product(
+                tree, ["folder_path", "file_name"]
+            ):
+                for template in tree[mode].get(part, {}).values():
+                    for token in re.findall("<([^>]*)>", template):
+                        with self.subTest(tree=tree_name, token=token):
+                            self.assertIn(token.split(".")[0], KNOWN_TOKENS)
 
     def test_the_root_path_is_the_mountpoint_and_the_root(self):
         tree = file_tree_service.get_tree_from_file("simple")
@@ -1232,6 +1251,57 @@ class GuessFromPathTestCase(FileTreeTestCase):
                 "Version": "3",
             },
         )
+
+    def test_a_rendered_path_finds_its_names_again(self):
+        """
+        The rendering slugifies the names: each special character is an
+        underscore in the path, whatever it is in the database.
+        """
+        self.generate_fixture_shot("SH1010")
+        expected = self.generate_fixture_shot("SH-010")
+        for path, sep in [
+            (
+                "/simple/productions/cosmos_landromat/shots/s01/sh_010/"
+                "animation/max",
+                "/",
+            ),
+            (
+                "/simple\\productions\\cosmos_landromat\\shots\\s01\\sh_010"
+                "\\animation\\max",
+                "\\",
+            ),
+        ]:
+            with self.subTest(sep=sep):
+                self.assertEqual(
+                    self.guess(path, sep=sep)["shot"]["Shot"],
+                    str(expected.id),
+                )
+        self.assertNotIn(
+            "Shot",
+            self.guess(
+                "/simple/productions/cosmos_landromat/shots/s01/%/animation"
+                "/max"
+            )["shot"],
+        )
+
+    def test_a_token_with_a_field_is_read_on_this_field(self):
+        tree = copy.deepcopy(self.project.file_tree)
+        tree["working"]["folder_path"][
+            "shot"
+        ] = "<Project>/shots/<Sequence>/<Shot.id>/<TaskType.short_name>"
+        self.project.update({"file_tree": tree})
+        self.task_type_animation.update({"short_name": "anim"})
+        root = "/simple/productions/cosmos landromat/shots/s01"
+
+        shot = self.guess(f"{root}/{self.shot.id}/anim")["shot"]
+        self.assertEqual(shot["Shot"], str(self.shot.id))
+        self.assertEqual(shot["TaskType"], str(self.task_type_animation.id))
+        self.assertNotIn("Shot", self.guess(f"{root}/p01/anim")["shot"])
+
+    def test_a_project_without_a_tree_is_refused(self):
+        self.project.update({"file_tree": None})
+        with self.assertRaises(MalformedFileTreeException):
+            self.guess("/simple")
 
     def test_the_style_key_of_a_tree_is_not_a_template(self):
         """

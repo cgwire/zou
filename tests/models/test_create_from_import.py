@@ -1,3 +1,4 @@
+import copy
 from unittest import mock
 
 from sqlalchemy.exc import IntegrityError
@@ -12,6 +13,7 @@ from zou.app.models.preview_file import PreviewFile
 from zou.app.models.project import (
     Project,
     ProjectAssetTypeLink,
+    ProjectAssetTypeTaskTypeLink,
     ProjectPersonLink,
     ProjectPreviewBackgroundFileLink,
     ProjectStatusAutomationLink,
@@ -19,6 +21,7 @@ from zou.app.models.project import (
     ProjectTaskTypeLink,
 )
 from zou.app.models.task import Task
+from zou.app.services import projects_service
 from zou.app.utils import fields
 
 
@@ -325,6 +328,59 @@ class CreateFromImportTestCase(ApiDBTestCase):
         self.assertEqual(EntityType.get(entity_type_id).name, "Vehicles")
         self.assertEqual(
             linked_task_type_ids(), {str(self.task_type_modeling.id)}
+        )
+
+    def test_a_project_comes_with_its_workflows(self):
+        """
+        The project route sends the workflows, and fields that are not
+        columns: the import refused the project, or lost its workflows.
+        """
+        project_id = str(self.project.id)
+        character_id = str(self.asset_type_character.id)
+        task_type_id = str(self.task_type.id)
+        task_status_id = str(self.task_status.id)
+        self.project.set_asset_types([character_id])
+        self.project.set_task_types([task_type_id])
+        self.project.set_task_statuses([task_status_id])
+        projects_service.set_asset_type_workflow(
+            project_id, character_id, [task_type_id]
+        )
+        projects_service.set_task_type_task_statuses(
+            project_id, task_type_id, [task_status_id]
+        )
+        source = projects_service.get_project_with_extra_data(self.project)
+        self.assertIn("descriptors", source)
+        copy_id = str(fields.gen_uuid())
+
+        for _ in range(2):
+            Project.create_from_import(
+                {**copy.deepcopy(source), "id": copy_id, "name": "Copy"}
+            )
+            self.assertEqual(
+                projects_service.get_asset_type_workflow(
+                    copy_id, character_id
+                ),
+                [task_type_id],
+            )
+            self.assertEqual(
+                projects_service.get_task_statuses_by_task_type(copy_id),
+                {task_type_id: [task_status_id]},
+            )
+
+        # A workflow removed from the source goes back to the studio one.
+        Project.create_from_import(
+            {
+                **source,
+                "id": copy_id,
+                "name": "Copy",
+                "asset_type_workflows": {},
+            }
+        )
+        self.assertEqual(
+            ProjectAssetTypeTaskTypeLink.query.filter_by(
+                project_id=copy_id
+            ).all(),
+            [],
         )
 
     def test_project_sets_its_links_then_updates(self):

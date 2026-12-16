@@ -13,6 +13,15 @@ from zou.app.utils.openapi import load_specs, swag_from
 SPECS = load_specs(__file__, "openapi.yml")
 
 
+def get_limit(args):
+    """
+    Return the limit parameter, capped. PostgreSQL refuses a negative one.
+    """
+    if args["limit"] < 0:
+        raise WrongParameterException("limit must be a positive integer.")
+    return min(args["limit"], 1000)
+
+
 class EventsResource(MethodView, ArgsMixin):
     @jwt_required()
     @swag_from(SPECS["EventsResource_get"])
@@ -61,7 +70,7 @@ class EventsResource(MethodView, ArgsMixin):
         before = self.parse_date_parameter(args["before"], "before")
         after = self.parse_date_parameter(args["after"], "after")
         cursor_event_id = args["cursor_event_id"]
-        limit = min(args["limit"], 1000)
+        limit = get_limit(args)
         only_files = args["only_files"] == "true"
         name = args["name"]
         if cursor_event_id is not None and not fields.is_valid_id(
@@ -119,7 +128,7 @@ class LoginLogsResource(MethodView, ArgsMixin):
         before = self.parse_date_parameter(args["before"], "before")
         after = self.parse_date_parameter(args["after"], "after")
         cursor_login_log_id = args["cursor_login_log_id"]
-        limit = min(args["limit"], 1000)
+        limit = get_limit(args)
         if cursor_login_log_id is not None and not fields.is_valid_id(
             cursor_login_log_id
         ):

@@ -278,7 +278,7 @@ class AuthTestCase(ApiDBTestCase):
         self.assertTrue(result["too_many_failed_login_attemps"])
         self.assertEqual(
             result["message"],
-            "Too many failed login attempts, retry in a minute.",
+            "Too many failed login attempts, retry in a few minutes.",
         )
 
         self._expire_the_lockout_window()
@@ -1268,6 +1268,27 @@ class EmailOTPTestCase(ApiDBTestCase):
             },
             400,
         )
+
+    def test_an_email_otp_is_not_replaced_while_it_is_valid(self):
+        """
+        Anyone can call the route: it must not refuse the code that the
+        person received, nor fill their mailbox.
+        """
+        _, headers = self.login()
+        self.enable_email_otp(headers)
+        email = self.credentials["email"]
+        key = f"email-otp-count-{email}"
+        auth_tokens_store.delete(key)
+        with mock.patch.object(auth_service.emails, "send_email") as send:
+            self.app.get(f"auth/email-otp?email={email}")
+            count = auth_tokens_store.get(key)
+            self.app.get(f"auth/email-otp?email={email}")
+            self.assertEqual(send.call_count, 1)
+            auth_tokens_store.delete(f"email-otp-sent-{email}")
+            self.app.get(f"auth/email-otp?email={email}")
+            self.assertEqual(send.call_count, 2)
+        self.assertIsNotNone(count)
+        self.assertEqual(auth_tokens_store.get(key), count)
 
     def test_send_email_otp_not_enabled(self):
         """

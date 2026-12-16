@@ -112,11 +112,8 @@ def get_preview_file_fps(project, entity=None):
     """
     entity_data = (entity or {}).get("data") or {}
     for value in (entity_data.get("fps"), project.get("fps")):
-        try:
-            fps = float(str(value).replace(",", "."))
-        except ValueError:
-            continue
-        if 0 < fps < float("inf"):
+        fps = projects_service.parse_fps(value)
+        if fps is not None:
             return f"{fps:.3f}"
     return "25.000"
 
@@ -784,7 +781,9 @@ def _encode_locally(
         raise PreviewProcessingFailedException(err)
     if high_def_path is not None:
         file_store.add_movie("previews", preview_file_id, high_def_path)
+        clear_variant_from_cache(preview_file_id, "previews", "mp4")
     file_store.add_movie("lowdef", preview_file_id, low_def_path)
+    clear_variant_from_cache(preview_file_id, "lowdef", "mp4")
     return high_def_path or low_def_path
 
 
@@ -1115,8 +1114,8 @@ def save_preview_background_file(
     """
     Save the uploaded preview background file and, for an HDR file, its
     thumbnail in the file storage and clear their cached copies. Return its
-    size in a dict. On a failure, remove the preview background file and
-    raise WrongParameterException.
+    size in a dict. On a failure, raise WrongParameterException, and remove the
+    preview background file if it had no file before.
     """
     from zou.app import app as current_app
 
@@ -1147,9 +1146,7 @@ def save_preview_background_file(
         current_app.logger.error(
             f"Error while saving preview background file and thumbnail: {instance_id}"
         )
-        deletion_service.remove_preview_background_file_by_id(
-            instance_id, force=True
-        )
+        deletion_service.remove_empty_preview_background_file(instance_id)
         raise WrongParameterException(
             f"Error while saving preview background file and thumbnail: {instance_id}"
         )

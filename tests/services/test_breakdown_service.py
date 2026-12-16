@@ -145,17 +145,6 @@ class CastingTestCase(BreakdownTestCase):
         self.assertEqual(link["nb_occurences"], 5)
         self.assertEqual(link["label"], "moving")
 
-    def test_a_cast_entry_missing_its_count_is_left_out(self):
-        breakdown_service.update_casting(
-            self.shot_id,
-            [
-                {"asset_id": self.asset_id, "nb_occurences": 1},
-                {"asset_id": self.asset_character_id},
-            ],
-        )
-
-        self.assertEqual(self.cast_asset_ids(self.shot_id), [self.asset_id])
-
     def test_a_casting_change_says_what_changed(self):
         """
         casting-update events must include added_asset_ids and
@@ -602,6 +591,12 @@ class CastingListingTestCase(BreakdownTestCase):
         self.assertEqual(cast_in[0]["shot_name"], self.shot.name)
         self.assertEqual(cast_in[0]["sequence_name"], self.sequence.name)
         self.assertEqual(cast_in[0]["episode_name"], self.episode.name)
+        self.assertEqual(cast_in[0]["episode_id"], str(self.episode.id))
+
+        # Without episodes, Kitsu opened the page of an episode "None".
+        self.sequence.update({"parent_id": None})
+        cast_in = breakdown_service.get_cast_in(self.asset_character_id)
+        self.assertIsNone(cast_in[0]["episode_id"])
 
 
 class AssetInstanceTestCase(BreakdownTestCase):
@@ -631,6 +626,16 @@ class AssetInstanceTestCase(BreakdownTestCase):
             ),
             "Rabbit_0005",
         )
+
+    def test_an_instance_enters_a_shot_once(self):
+        instance = self.new_scene_instance(self.asset_id)
+        self.new_shot_instance(instance["id"])
+        self.new_shot_instance(instance["id"])
+
+        instances = breakdown_service.get_asset_instances_for_shot(
+            self.shot_id
+        )
+        self.assertEqual(len(instances[str(self.asset_id)]), 1)
 
     def test_the_instances_of_a_scene_are_numbered_in_order(self):
         self.assertEqual(
@@ -926,6 +931,30 @@ class CastingReadyStatsTestCase(ApiDBTestCase):
         # Both are ready for layout and animation, only the character is
         # ready for compositing.
         self.assert_ready_counts(2, 2, 1)
+
+    def test_refresh_casting_stats_uses_the_project_of_the_shot(self):
+        """
+        A shared asset of a library is cast here: the library does not
+        order the same task types, and its listeners have nothing to do.
+        """
+        self.generate_fixture_project_standard()
+        shared = self.generate_fixture_asset(
+            "Shared", project_id=self.project_standard.id
+        )
+        shared_id = str(shared.id)
+        shared.update({"is_shared": True})
+        self.cast_in_the_shot(self.asset_id, shared_id)
+        self.set_ready_for(self.asset_id, self.animation_id)
+        captured = self.capture_events("task:update-casting-stats")
+
+        breakdown_service.refresh_casting_stats(
+            assets_service.get_asset(shared_id)
+        )
+
+        self.assert_ready_counts(2, 2, 1)
+        self.assertEqual(
+            {event["project_id"] for event in captured}, {self.project_id}
+        )
 
     def test_an_archived_asset_stops_counting(self):
         self.cast_in_the_shot(self.asset_id, self.asset_character_id)

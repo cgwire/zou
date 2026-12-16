@@ -82,7 +82,12 @@ def apply_criterions_to_db_query(model, db_query, criterions):
                 many_join_filter.append((key, value))
 
             elif value_is_list:
-                value_array = json.loads(value)
+                try:
+                    value_array = json.loads(value)
+                except ValueError:
+                    raise WrongParameterException(
+                        f"Malformed list filter for field {key}."
+                    )
                 in_filter.append(
                     field_key.in_(
                         [cast_value(value, field_key) for value in value_array]
@@ -167,6 +172,8 @@ def get_paginated_results(
         return serialize(apply_cursor(query, cursor_id, limit).all())
     else:
         limit = limit or config.NB_RECORDS_PER_PAGE
+        if limit < 0:
+            raise WrongParameterException("limit must be a positive integer.")
         total = query.count()
         offset = (page - 1) * limit
 

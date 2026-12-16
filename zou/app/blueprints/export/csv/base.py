@@ -1,8 +1,12 @@
-from flask import abort
+from itertools import chain, islice
+
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
-from zou.app.services import metadata_descriptors_service
+from zou.app.services import (
+    metadata_descriptors_service,
+    organisation_service,
+)
 from zou.app.utils import csv_utils, permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
@@ -30,13 +34,15 @@ class BaseCsvExport(MethodView):
         self.prepare_import()
         self.check_permissions()
 
-        def row_generator():
-            yield self.build_headers()
-            for result in self.build_query().yield_per(500):
-                yield self.build_row(result)
-
+        rows = (
+            self.build_row(result)
+            for result in self.build_query().yield_per(500)
+        )
+        # Run the query and build the first row before the response starts:
+        # after the status is sent, an error can only cut the file.
+        first_rows = [self.build_headers(), *islice(rows, 1)]
         return csv_utils.build_csv_stream_response(
-            row_generator(), file_name=self.file_name
+            chain(first_rows, rows), file_name=self.file_name
         )
 
 
@@ -50,6 +56,7 @@ class EntityCsvExportMixin:
 
     entity_type = None
     entity_headers = []
+    hours_by_day = None
 
     def build_entity_columns(self, result):
         raise NotImplementedError
@@ -90,8 +97,11 @@ class EntityCsvExportMixin:
         for _, field_name, data_type in metadata_infos:
             result_metadata = result_data.get(field_name, "")
             if data_type == "boolean":
+                # A script can store a real boolean or null.
                 row.append(
-                    "true" if result_metadata.lower() == "true" else "false"
+                    "true"
+                    if str(result_metadata).lower() == "true"
+                    else "false"
                 )
             else:
                 row.append(result_metadata)
@@ -150,6 +160,16 @@ class EntityCsvExportMixin:
 
         return columns
 
+    def get_hours_by_day(self):
+        """
+        Return the length of a day for the organisation. Read it only once
+        for each export: the resource lives for one request.
+        """
+        if self.hours_by_day is None:
+            organisation = organisation_service.get_organisation()
+            self.hours_by_day = organisation["hours_by_day"] or 8
+        return self.hours_by_day
+
     def get_time_spent(self, result):
         time_spent = 0
         for task in result["tasks"]:
@@ -157,6 +177,6 @@ class EntityCsvExportMixin:
                 time_spent += task["duration"]
 
         if time_spent > 0:
-            time_spent = time_spent / 8.0 / 60.0
+            time_spent = time_spent / self.get_hours_by_day() / 60.0
 
         return f"{time_spent:.2f}"

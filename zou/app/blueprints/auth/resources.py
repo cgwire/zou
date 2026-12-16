@@ -13,7 +13,7 @@ from flask_jwt_extended import (
     unset_refresh_cookies,
 )
 from saml2 import client_base, entity
-from sqlalchemy.exc import OperationalError, TimeoutError
+from sqlalchemy.exc import IntegrityError, OperationalError, TimeoutError
 
 from zou.app import app, config
 from zou.app.blueprints.auth.schemas import (
@@ -335,7 +335,7 @@ class LoginResource(MethodView):
                     "login": False,
                     "too_many_failed_login_attemps": True,
                     "message": "Too many failed login attempts, "
-                    "retry in a minute.",
+                    "retry in a few minutes.",
                 },
                 400,
             )
@@ -809,7 +809,7 @@ class EmailOTPResource(MethodView, ArgsMixin):
         if not person["active"] or not person["email_otp_enabled"]:
             return generic_response
 
-        auth_service.send_email_otp(person)
+        auth_service.send_login_email_otp(person)
         return generic_response
 
     @jwt_required()
@@ -1093,21 +1093,33 @@ class RecoveryCodesResource(MethodView):
             )
 
 
+def get_or_create_sso_person(email, create_info):
+    """
+    Return the person with the given email. If there is none, create it with a
+    random password.
+    """
+    try:
+        return persons_service.get_person_by_email(email)
+    except PersonNotFoundException:
+        random_password = auth.encrypt_password(secrets.token_urlsafe(48))
+        try:
+            return persons_service.create_person(
+                email, random_password, **create_info
+            )
+        except IntegrityError:
+            # Another sign-in of the same person created it meanwhile.
+            return persons_service.get_person_by_email(email)
+
+
 def link_sso_person(protocol, issuer, subject, email, create_info):
     """
     On the first login of an identity, bind the identity to the person with
     its email. If no person has this email, create one. This function never
     binds a protected account: an administrator binds it explicitly.
     """
-    try:
-        user = persons_service.get_person_by_email(email)
-        if user["email"] in config.PROTECTED_ACCOUNTS:
-            raise PersonInProtectedAccounts()
-    except PersonNotFoundException:
-        random_password = auth.encrypt_password(secrets.token_urlsafe(48))
-        user = persons_service.create_person(
-            email, random_password, **create_info
-        )
+    user = get_or_create_sso_person(email, create_info)
+    if user["email"] in config.PROTECTED_ACCOUNTS:
+        raise PersonInProtectedAccounts()
     persons_service.link_sso_identity(user["id"], protocol, issuer, subject)
     return user
 
@@ -1147,11 +1159,23 @@ class SAMLSSOResource(MethodView):
         """
         if not config.SAML_ENABLED:
             return {"error": "SAML is not enabled."}, 400
-        authn_response = get_saml_client().parse_authn_request_response(
-            request.form["SAMLResponse"], entity.BINDING_HTTP_POST
-        )
-        authn_response.get_identity()
-        email = authn_response.get_subject().text
+        saml_client = get_saml_client()
+        saml_response = request.form["SAMLResponse"]
+        try:
+            authn_response = saml_client.parse_authn_request_response(
+                saml_response, entity.BINDING_HTTP_POST
+            )
+            authn_response.get_identity()
+            email = authn_response.get_subject().text
+        except Exception:
+            # Expired or badly signed assertion, refusal of the provider...
+            # pysaml2 has no common class for them, and returns None for a
+            # response that it cannot read.
+            current_app.logger.warning(
+                "SAML sign-in refused: the response is not valid.",
+                exc_info=True,
+            )
+            return SSO_REFUSED, 400
         person_info = {
             k: (
                 " ".join(v)
@@ -1211,6 +1235,12 @@ class SAMLSSOResource(MethodView):
                 extra={"email": email},
             )
             return SSO_REFUSED, 400
+        if not user["active"]:
+            current_app.logger.warning(
+                "SAML sign-in refused: the account is not active.",
+                extra={"email": user["email"]},
+            )
+            return SSO_REFUSED, 400
         if is_saml_person_info_new(
             persons_service.get_person(user["id"]), person_info
         ):
@@ -1222,35 +1252,32 @@ class SAMLSSOResource(MethodView):
             redirect(f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}")
         )
 
-        if user["active"]:
-            # Apply the 2FA enforcement, except if the configuration lets
-            # SAML sessions skip it (for example, if the identity provider
-            # already enforces MFA). The OIDC callback does the same.
-            requires_2fa_setup = False
-            if config.ENFORCE_2FA and not config.SAML_SKIP_2FA:
-                if not auth_service.is_user_exempt_from_2fa(user, app):
-                    if not auth_service.person_two_factor_authentication_enabled(
-                        user
-                    ):
-                        requires_2fa_setup = True
+        # Apply the 2FA enforcement, except if the configuration lets
+        # SAML sessions skip it (for example, if the identity provider
+        # already enforces MFA). The OIDC callback does the same.
+        requires_2fa_setup = False
+        if config.ENFORCE_2FA and not config.SAML_SKIP_2FA:
+            if not auth_service.is_user_exempt_from_2fa(user, app):
+                if not auth_service.person_two_factor_authentication_enabled(
+                    user
+                ):
+                    requires_2fa_setup = True
 
-            additional_claims = {"identity_type": "person"}
-            if requires_2fa_setup:
-                additional_claims["requires_2fa_setup"] = True
-            if config.SAML_SKIP_2FA:
-                additional_claims["skip_2fa_setup"] = True
+        additional_claims = {"identity_type": "person"}
+        if requires_2fa_setup:
+            additional_claims["requires_2fa_setup"] = True
+        if config.SAML_SKIP_2FA:
+            additional_claims["skip_2fa_setup"] = True
 
-            access_token, refresh_token = auth_service.create_auth_tokens(
-                user["id"], additional_claims
-            )
+        access_token, refresh_token = auth_service.create_auth_tokens(
+            user["id"], additional_claims
+        )
 
-            ip_address = request.environ.get(
-                "HTTP_X_REAL_IP", request.remote_addr
-            )
+        ip_address = request.environ.get("HTTP_X_REAL_IP", request.remote_addr)
 
-            set_access_cookies(response, access_token)
-            set_refresh_cookies(response, refresh_token)
-            events_service.create_login_log(user["id"], ip_address, "web")
+        set_access_cookies(response, access_token)
+        set_refresh_cookies(response, refresh_token)
+        events_service.create_login_log(user["id"], ip_address, "web")
 
         return response
 
@@ -1267,15 +1294,7 @@ class SAMLSSOResource(MethodView):
         # create_person requires the names, but the assertion can omit them.
         create_info = {"first_name": "", "last_name": "", **person_info}
         if not config.SAML_SUBJECT_ATTRIBUTE:
-            try:
-                return persons_service.get_person_by_email(email)
-            except PersonNotFoundException:
-                random_password = auth.encrypt_password(
-                    secrets.token_urlsafe(48)
-                )
-                return persons_service.create_person(
-                    email, random_password, **create_info
-                )
+            return get_or_create_sso_person(email, create_info)
         issuer = authn_response.issuer()
         subject = get_subject_from_ava(authn_response.ava)
         if not issuer or not subject:
@@ -1415,6 +1434,12 @@ class OIDCCallbackResource(MethodView):
                     extra={"email": email, "issuer": issuer},
                 )
                 return SSO_REFUSED, 400
+        if not user["active"]:
+            current_app.logger.warning(
+                "OIDC sign-in refused: the account is not active.",
+                extra={"email": user["email"]},
+            )
+            return SSO_REFUSED, 400
         for k, v in person_info.items():
             if user.get(k) != v:
                 persons_service.update_person(
@@ -1426,34 +1451,31 @@ class OIDCCallbackResource(MethodView):
             redirect(f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}")
         )
 
-        if user["active"]:
-            # Apply the 2FA enforcement, except if the configuration lets
-            # OIDC sessions skip it (for example, if the identity provider
-            # already enforces MFA).
-            requires_2fa_setup = False
-            if config.ENFORCE_2FA and not config.OIDC_SKIP_2FA:
-                if not auth_service.is_user_exempt_from_2fa(user, app):
-                    if not auth_service.person_two_factor_authentication_enabled(
-                        user
-                    ):
-                        requires_2fa_setup = True
+        # Apply the 2FA enforcement, except if the configuration lets
+        # OIDC sessions skip it (for example, if the identity provider
+        # already enforces MFA).
+        requires_2fa_setup = False
+        if config.ENFORCE_2FA and not config.OIDC_SKIP_2FA:
+            if not auth_service.is_user_exempt_from_2fa(user, app):
+                if not auth_service.person_two_factor_authentication_enabled(
+                    user
+                ):
+                    requires_2fa_setup = True
 
-            additional_claims = {"identity_type": "person"}
-            if requires_2fa_setup:
-                additional_claims["requires_2fa_setup"] = True
-            if config.OIDC_SKIP_2FA:
-                additional_claims["skip_2fa_setup"] = True
+        additional_claims = {"identity_type": "person"}
+        if requires_2fa_setup:
+            additional_claims["requires_2fa_setup"] = True
+        if config.OIDC_SKIP_2FA:
+            additional_claims["skip_2fa_setup"] = True
 
-            access_token, refresh_token = auth_service.create_auth_tokens(
-                user["id"], additional_claims
-            )
+        access_token, refresh_token = auth_service.create_auth_tokens(
+            user["id"], additional_claims
+        )
 
-            ip_address = request.environ.get(
-                "HTTP_X_REAL_IP", request.remote_addr
-            )
+        ip_address = request.environ.get("HTTP_X_REAL_IP", request.remote_addr)
 
-            set_access_cookies(response, access_token)
-            set_refresh_cookies(response, refresh_token)
-            events_service.create_login_log(user["id"], ip_address, "web")
+        set_access_cookies(response, access_token)
+        set_refresh_cookies(response, refresh_token)
+        events_service.create_login_log(user["id"], ip_address, "web")
 
         return response

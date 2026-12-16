@@ -53,7 +53,11 @@ class SearchResource(MethodView, ArgsMixin):
             project_ids = user_service.get_open_project_ids()
 
         if project_id is not None and len(project_id) > 0:
-            if project_id in project_ids:
+            # An admin can search in a closed project too.
+            if (
+                project_id in project_ids
+                or permissions.has_admin_permissions()
+            ):
                 project_ids = [project_id]
             else:
                 project_ids = []
@@ -72,30 +76,18 @@ class SearchResource(MethodView, ArgsMixin):
                     minimal=not permissions.has_admin_permissions(),
                 )
         if "assets" in index_names:
-            if (
-                len(project_ids) == 0
-                and not permissions.has_admin_permissions()
-            ):
-                results["assets"] = []
-            else:
-                results["assets"] = self.scope_to_vendor(
-                    "Asset",
-                    index_service.search_assets(
-                        query, project_ids, limit=limit, offset=offset
-                    ),
-                )
+            results["assets"] = self.scope_to_vendor(
+                "Asset",
+                index_service.search_assets(
+                    query, project_ids, limit=limit, offset=offset
+                ),
+            )
         if "shots" in index_names:
-            if (
-                len(project_ids) == 0
-                and not permissions.has_admin_permissions()
-            ):
-                results["shots"] = []
-            else:
-                results["shots"] = self.scope_to_vendor(
-                    "Shot",
-                    index_service.search_shots(
-                        query, project_ids, limit=limit, offset=offset
-                    ),
-                )
+            results["shots"] = self.scope_to_vendor(
+                "Shot",
+                index_service.search_shots(
+                    query, project_ids, limit=limit, offset=offset
+                ),
+            )
 
         return results

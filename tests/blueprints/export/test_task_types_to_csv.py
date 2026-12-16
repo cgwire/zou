@@ -1,4 +1,5 @@
 from tests.base import ApiDBTestCase
+from zou.app.models.task_type import TaskType
 
 
 class TasksCsvExportTestCase(ApiDBTestCase):
@@ -15,8 +16,14 @@ Animation;Layout\r
 Modeling;Concept\r
 Modeling;Modeling\r
 Modeling;Shaders\r
+;Edit\r
 """
         self.assertEqual(csv_task_types, expected_result)
+
+    def test_a_task_type_without_department_is_exported(self):
+        TaskType.create(name="Grooming", color="#FFFFFF")
+        csv_task_types = self.get_raw("export/csv/task-types.csv")
+        self.assertEqual(csv_task_types.splitlines()[-1], ";Grooming")
 
     def test_export_file_name(self):
         response = self.app.get(

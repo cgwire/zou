@@ -635,7 +635,7 @@ class LoginLockoutTestCase(AuthTestCase):
 
     def test_an_elapsed_window_closes_the_burst(self):
         """
-        The window has to clear the counter, not merely let one request
+        The window has to clear the burst, not merely let one request
         through. Left at its ceiling, the next wrong password shuts the
         account for another minute, so anyone knowing an address holds it
         closed at one request a minute.
@@ -651,8 +651,45 @@ class LoginLockoutTestCase(AuthTestCase):
 
         self.assertRaises(WrongPasswordException, self.authenticate, "wrong")
 
-        self.assertEqual(self.failed_attemps(), 1)
+        self.assertEqual(
+            self.failed_attemps(), auth_service.LOGIN_LOCKOUT_STEP + 1
+        )
         self.authenticate()
+        self.assertEqual(self.failed_attemps(), 0)
+
+    def test_each_lockout_is_longer_until_a_login(self):
+        """
+        With the same minute each time, a script tried five passwords a
+        minute without end.
+        """
+        self.assertEqual(
+            [
+                auth_service.get_login_lockout_delay(nb_lockouts)
+                for nb_lockouts in range(6)
+            ],
+            [
+                datetime.timedelta(minutes=minutes)
+                for minutes in (1, 2, 4, 8, 15, 15)
+            ],
+        )
+        second_lockout = (
+            auth_service.LOGIN_LOCKOUT_STEP
+            + auth_service.MAX_LOGIN_FAILED_ATTEMPS
+        )
+        now = date_helpers.get_utc_now_datetime()
+        auth_service.update_login_failed_attempts(
+            self.person_id,
+            second_lockout,
+            now - datetime.timedelta(seconds=90),
+        )
+        self.assertRaises(TooManyLoginFailedAttempts, self.authenticate)
+        auth_service.update_login_failed_attempts(
+            self.person_id,
+            second_lockout,
+            now - datetime.timedelta(seconds=125),
+        )
+        self.authenticate()
+        self.assertEqual(self.failed_attemps(), 0)
 
     def test_a_ceiling_without_a_date_reopens_the_account(self):
         """
@@ -1013,6 +1050,16 @@ class TwoFactorCheckTestCase(AuthTestCase):
                 Person.get(self.person_id).serialize(), codes[0]
             )
         )
+
+    def test_a_recovery_code_used_by_another_login_is_refused(self):
+        codes = auth_service.generate_recovery_codes()
+        self.person.update(
+            {"otp_recovery_codes": auth_service.hash_recovery_codes(codes)}
+        )
+        # Both logins read the person before one of them uses the code.
+        person = self.person.serialize()
+        self.assertTrue(auth_service.check_recovery_code(person, codes[0]))
+        self.assertFalse(auth_service.check_recovery_code(person, codes[0]))
 
     def test_a_recovery_code_typed_in_lowercase_is_accepted(self):
         # A phone keyboard capitalizes only the first letter typed.

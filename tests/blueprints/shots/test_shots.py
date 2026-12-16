@@ -259,6 +259,11 @@ class ShotTestCase(ApiDBTestCase):
             for version in self._get_versions()
         ]
 
+    def test_a_shot_cannot_take_the_name_of_another_one(self):
+        self.generate_fixture_shot("Taken")
+        self.spare_fixtures_from_rollbacks()
+        self.put(f"data/shots/{self.shot_id}", {"name": "Taken"}, 400)
+
     def test_update_shot_checks_the_typed_columns(self):
         # The body used to reach the model as is: a frame count that is not
         # a number failed on the database, as a 500.

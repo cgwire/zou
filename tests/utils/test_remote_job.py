@@ -1,7 +1,10 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from nomad.api.exceptions import URLNotFoundNomadException
+from nomad.api.exceptions import (
+    BaseNomadException,
+    URLNotFoundNomadException,
+)
 
 from zou.app.utils import remote_job
 
@@ -104,6 +107,24 @@ class RunJobTestCase(unittest.TestCase):
         )
         self.assertRaises(URLNotFoundNomadException, self.run_job, FakeJob())
 
+    def test_a_failed_poll_does_not_fail_the_job(self):
+        error = BaseNomadException("timeout")
+        self.ncli.job.get_summary.side_effect = [
+            error,
+            running_summary(),
+            error,
+            complete_summary(),
+        ]
+        self.assertTrue(self.run_job(FakeJob()))
+
+    def test_nomad_out_of_reach_for_long_fails_the_job(self):
+        self.ncli.job.get_summary.side_effect = BaseNomadException("timeout")
+        with self.assertRaises(BaseNomadException):
+            self.run_job(FakeJob())
+        self.assertEqual(
+            self.ncli.job.get_summary.call_count, remote_job.MAX_POLL_FAILURES
+        )
+
     def test_outside_of_rq_nothing_is_recorded(self):
         self.ncli.job.get_summary.return_value = complete_summary()
         self.assertTrue(self.run_job(None))
@@ -133,3 +154,17 @@ class GetNomadJobLogsTestCase(unittest.TestCase):
 
         self.assertEqual(out, "stdout logs")
         self.assertEqual(err, "stderr logs")
+
+    def test_a_job_that_never_got_a_task_has_no_logs(self):
+        for allocations in [
+            [],
+            [{"CreateIndex": 1, "ID": "alloc-1", "TaskStates": None}],
+            [{"CreateIndex": 1, "ID": "alloc-1", "TaskStates": {}}],
+        ]:
+            with self.subTest(allocations=allocations):
+                ncli = MagicMock()
+                ncli.job.get_allocations.return_value = allocations
+                self.assertEqual(
+                    remote_job.get_nomad_job_logs(ncli, "job-1", "zou-tile"),
+                    ("", ""),
+                )

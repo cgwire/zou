@@ -17,7 +17,7 @@ from zou.app.services import (
     shots_service,
     user_service,
 )
-from zou.app.utils import events, fields, permissions
+from zou.app.utils import fields, permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/project.yml")
@@ -92,8 +92,14 @@ class ProjectsResource(BaseModelsResource):
                 raise WrongParameterException("Invalid production_style")
         if "resolution" in data:
             projects_service.validate_resolution(data["resolution"])
-        projects_service.validate_fps(data.get("fps"))
+        projects_service.normalize_fps(data)
         projects_service.validate_movie_bitrates(data)
+        # The template applies after the creation: an unknown one must be
+        # refused before the project exists.
+        if data.get("project_template_id"):
+            project_templates_service.get_project_template(
+                data["project_template_id"]
+            )
         return True
 
     def update_data(self, data):
@@ -108,7 +114,7 @@ class ProjectsResource(BaseModelsResource):
                 key: value for key, value in data.items() if value is not None
             }
 
-        if "project_status_id" not in data:
+        if data.get("project_status_id") is None:
             data["project_status_id"] = (
                 projects_service.get_or_create_open_status()["id"]
             )
@@ -219,9 +225,11 @@ class ProjectResource(BaseModelResource, ArgsMixin):
         return permissions_service.check_manager_project_access(project["id"])
 
     def pre_update(self, project_dict, data):
+        if "project_status_id" in data and data["project_status_id"] is None:
+            raise WrongParameterException("A project must have a status.")
         if "resolution" in data:
             projects_service.validate_resolution(data["resolution"])
-        projects_service.validate_fps(data.get("fps"))
+        projects_service.normalize_fps(data)
         projects_service.validate_movie_bitrates(data, current=project_dict)
 
         if "preview_background_files" in data:
@@ -269,7 +277,7 @@ class ProjectResource(BaseModelResource, ArgsMixin):
             project_dict["first_episode_id"] = fields.serialize_value(
                 episode["id"]
             )
-        projects_service.remove_unlisted_task_type_task_statuses(self.instance)
+        projects_service.remove_unlisted_setting_links(self.instance)
         projects_service.clear_project_cache(project_dict["id"])
         return project_dict
 
@@ -329,9 +337,7 @@ class ProjectResource(BaseModelResource, ArgsMixin):
             if force:
                 cascade_deletion_service.remove_project(instance_id)
             else:
-                cascade_deletion_service.remove_preview_account(instance_id)
-                project.delete()
-                events.emit("project:delete", {"project_id": project.id})
+                cascade_deletion_service.remove_empty_project(instance_id)
             self.post_delete(project_dict)
             return "", 204
 

@@ -368,6 +368,10 @@ class PluginSkeletonTestCase(unittest.TestCase):
         self.assertEqual(manifest.name, "Test Plugin")
         self.assertEqual(manifest.version, "0.2.0")
         self.assertEqual(manifest.license, "MIT")
+        # The migrations see only the tables that start with the plugin ID.
+        self.assertIn(
+            '"plugin_test_plugin_count"', (result / "models.py").read_text()
+        )
 
     def test_create_plugin_skeleton_file_exists(self):
         output_dir = Path(self.temp_dir) / "output"

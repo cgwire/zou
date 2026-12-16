@@ -113,6 +113,20 @@ def get_year_interval(year):
     return start, end
 
 
+def get_iso_year_interval(year):
+    """
+    Return a tuple with the start date and the end date of the given ISO
+    year. It starts on the Monday of its week 1, thus it can start in
+    December and end in January.
+    """
+    try:
+        start = datetime.date.fromisocalendar(int(year), 1, 1)
+        end = datetime.date.fromisocalendar(int(year) + 1, 1, 1)
+    except (ValueError, OverflowError):
+        raise WrongDateFormatException
+    return start, end
+
+
 def get_month_interval(year, month):
     """
     Return a tuple with the start date and the end date of the given year

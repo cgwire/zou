@@ -676,6 +676,7 @@ def remove_asset_type_setting(project_id, asset_type_id):
     project, with its project workflow.
     """
     _check_setting_id(asset_type_id)
+    get_project_raw(project_id)
     ProjectAssetTypeTaskTypeLink.query.filter_by(
         project_id=project_id, asset_type_id=asset_type_id
     ).delete()
@@ -725,14 +726,17 @@ def set_asset_type_workflow(project_id, asset_type_id, task_type_ids):
     again.
     """
     project = get_project_raw(project_id)
-    if asset_type_id not in {str(at.id) for at in project.asset_types}:
+    # A project that lists no asset type accepts all of them.
+    if project.asset_types and asset_type_id not in {
+        str(at.id) for at in project.asset_types
+    }:
         raise WrongParameterException(
             f"Asset type {asset_type_id} is not in project {project_id}."
         )
     asset_task_type_ids = {
         str(task_type.id)
         for task_type in project.task_types
-        if task_type.for_entity == "Asset"
+        if (task_type.for_entity or "Asset") == "Asset"
     }
     wanted_ids = set(task_type_ids)
     invalid_ids = wanted_ids - asset_task_type_ids
@@ -884,6 +888,7 @@ def remove_task_type_setting(project_id, task_type_id):
     its asset type then uses the studio workflow again.
     """
     _check_setting_id(task_type_id)
+    get_project_raw(project_id)
     ProjectAssetTypeTaskTypeLink.query.filter_by(
         project_id=project_id, task_type_id=task_type_id
     ).delete()
@@ -912,6 +917,7 @@ def remove_task_status_setting(project_id, task_status_id):
     available for it again.
     """
     _check_setting_id(task_status_id)
+    get_project_raw(project_id)
     ProjectTaskTypeTaskStatusLink.query.filter_by(
         project_id=project_id, task_status_id=task_status_id
     ).delete()
@@ -1113,13 +1119,26 @@ def _remove_from_list_attr(project_id, model_class, model_id, list_attr):
         return get_project_raw(project_id).serialize()
 
 
-def remove_unlisted_task_type_task_statuses(project):
+def remove_unlisted_setting_links(project):
     """
-    Delete the task statuses of task types that the settings of the project
-    do not list anymore. A project that lists no task status uses all the
-    studio ones, so a status there stays valid until the project lists its
-    own statuses.
+    Delete the workflows and the task statuses of task types that the settings
+    of the project do not list anymore. A project that lists no task status
+    (or no asset type) uses all the studio ones, so a status (or an asset
+    type) there stays valid until the project lists its own.
     """
+    stale_workflow = ProjectAssetTypeTaskTypeLink.task_type_id.notin_(
+        [task_type.id for task_type in project.task_types]
+    )
+    if project.asset_types:
+        stale_workflow = db.or_(
+            stale_workflow,
+            ProjectAssetTypeTaskTypeLink.asset_type_id.notin_(
+                [asset_type.id for asset_type in project.asset_types]
+            ),
+        )
+    ProjectAssetTypeTaskTypeLink.query.filter(
+        ProjectAssetTypeTaskTypeLink.project_id == project.id, stale_workflow
+    ).delete(synchronize_session=False)
     query = ProjectTaskTypeTaskStatusLink.query.filter(
         ProjectTaskTypeTaskStatusLink.project_id == project.id
     )
@@ -1142,7 +1161,7 @@ def _save_project(project):
     Save the project, drop its cache and notify the clients.
     """
     project.save()
-    remove_unlisted_task_type_task_statuses(project)
+    remove_unlisted_setting_links(project)
     clear_project_cache(str(project.id))
     events.emit("project:update", {}, project_id=str(project.id))
     return project.serialize()
@@ -1397,11 +1416,10 @@ def get_project_preview_background_files(project_id):
 
 def get_project_fps(project_id):
     """
-    Return the fps set on the project. If it is not set, return the
-    default fps.
+    Return the fps set on the project. If it is not set or not valid, return
+    the default fps.
     """
-    project = get_project(project_id)
-    return float(project["fps"] or "25.00")
+    return parse_fps(get_project(project_id)["fps"]) or 25.0
 
 
 def get_task_type_priority_map(project_id, for_entity="Asset"):
@@ -1555,22 +1573,34 @@ def validate_resolution(resolution):
         )
 
 
-def validate_fps(fps):
+def parse_fps(fps):
     """
-    If the fps is set but is not a finite number above 0 of at most 10
-    characters (the size of the column), raise WrongParameterException.
-    Empty values (None or "") are accepted: the runtime then uses 25.
+    Return the given fps as a number. The decimal separator can be a comma:
+    "23,976". If the value is not a finite number above 0, return None.
     """
+    try:
+        number = float(str(fps).replace(",", "."))
+    except ValueError:
+        return None
+    return number if 0 < number < float("inf") else None
+
+
+def normalize_fps(data):
+    """
+    If the data contain an fps, write it with a point as the decimal
+    separator: the clients cannot read a comma. If it is not a finite number
+    above 0 of at most 10 characters (the size of the column), raise
+    WrongParameterException. Empty values (None or "") are accepted: the
+    runtime then uses 25.
+    """
+    fps = data.get("fps")
     if fps in (None, ""):
         return
-    try:
-        is_valid = 0 < float(fps) < float("inf") and len(str(fps)) <= 10
-    except (TypeError, ValueError):
-        is_valid = False
-    if not is_valid:
+    if parse_fps(fps) is None or len(str(fps)) > 10:
         raise WrongParameterException(
             f"Invalid fps {fps}. Expected a number above 0."
         )
+    data["fps"] = str(fps).replace(",", ".")
 
 
 def validate_movie_bitrate(bitrate):

@@ -229,8 +229,12 @@ class BaseMixin(object):
         Delete the rows that match the given filters, then commit. Return the
         number of deleted rows.
         """
-        result = cls.query.filter(*criterions).filter_by(**kw).delete()
-        db.session.commit()
+        try:
+            result = cls.query.filter(*criterions).filter_by(**kw).delete()
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
         return result
 
     @classmethod
@@ -318,7 +322,7 @@ class BaseMixin(object):
             if link is None:
                 link = LinkTable(**{field_left: self.id, field_right: id})
                 db.session.add(link)
-        db.session.commit()
+        self.commit()
 
     # ------------------------------------------------------------------
     # Import from another Zou instance

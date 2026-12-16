@@ -7,13 +7,13 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
 
+from zou.app import db
 from zou.app.exceptions import (
     TaskNotFoundException,
     TimeSpentNotFoundException,
     WrongDateFormatException,
 )
 from zou.app.models.day_off import DayOff
-from zou.app.models.department import Department
 from zou.app.models.entity import Entity
 from zou.app.models.entity_type import EntityType
 from zou.app.models.person import Person
@@ -262,6 +262,7 @@ def get_yearly_table(
         department_ids=department_ids,
         scope=scope,
         studio_id=studio_id,
+        is_iso_year=detail_level == "week",
     )
     return get_table_from_time_spents(time_spents, detail_level)
 
@@ -273,10 +274,12 @@ def get_time_spents_for_year(
     department_ids=None,
     scope=None,
     studio_id=None,
+    is_iso_year=False,
 ):
     """
     Return all time spents for the given year, or for all years if year is
-    None. If the year is not valid, raise WrongDateFormatException.
+    None. An ISO year contains only full weeks. If the year is not valid,
+    raise WrongDateFormatException.
     """
     query = TimeSpent.query
 
@@ -284,7 +287,10 @@ def get_time_spents_for_year(
         query = query.filter(TimeSpent.person_id == person_id)
 
     if year is not None:
-        start, end = date_helpers.get_year_interval(year)
+        if is_iso_year:
+            start, end = date_helpers.get_iso_year_interval(year)
+        else:
+            start, end = date_helpers.get_year_interval(year)
         query = query.filter(TimeSpent.date >= start, TimeSpent.date < end)
 
     query = _apply_time_spent_filters(
@@ -715,11 +721,29 @@ def remove_time_spents_covered_by_day_off(day_off):
     Python fall back to the reflected operator and silently inverts the
     interval, which then matches nothing beyond a one day long day off.
     """
-    TimeSpent.delete_all_by(
+    remove_time_spents(
         TimeSpent.date >= day_off.date,
         TimeSpent.date <= day_off.end_date,
         person_id=day_off.person_id,
     )
+
+
+def remove_time_spents(*criterions, **kw):
+    """
+    Delete the time spents that match the given filters. Then compute the
+    duration of their tasks again.
+    """
+    task_ids = [
+        str(task_id)
+        for (task_id,) in TimeSpent.query.filter(*criterions)
+        .filter_by(**kw)
+        .with_entities(TimeSpent.task_id)
+        .distinct()
+        if task_id is not None
+    ]
+    TimeSpent.delete_all_by(*criterions, **kw)
+    for task_id in task_ids:
+        update_task_duration(task_id)
 
 
 def get_timezoned_interval(start, end):
@@ -733,15 +757,16 @@ def get_timezoned_interval(start, end):
 def get_project_month_time_spents(project_id):
     """
     Return the time spents aggregated by department, by person and by month
-    for the given project.
+    for the given project. The time spent on the task types without a
+    department is under the None key.
     """
     data = {}
     query = (
-        TimeSpent.query.join(Task)
+        db.session.query(TimeSpent, TaskType.department_id)
+        .select_from(TimeSpent)
+        .join(Task, Task.id == TimeSpent.task_id)
         .join(TaskType, TaskType.id == Task.task_type_id)
-        .join(Department, Department.id == TaskType.department_id)
         .filter(Task.project_id == project_id)
-        .add_columns(Department.id)
         .order_by(TimeSpent.date)
     )
 

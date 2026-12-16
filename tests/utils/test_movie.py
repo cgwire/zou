@@ -98,8 +98,38 @@ class MovieTestCase(unittest.TestCase):
         with open(self.video_only_path, "rb") as source:
             uploaded = FileStorage(source, filename="clip.webm")
             saved_path = movie.save_file(self.tmpdir, "abc", uploaded)
-        self.assertEqual(os.path.basename(saved_path), "abc.webm.tmp")
+            other_path = movie.save_file(self.tmpdir, "abc", uploaded)
+        self.assertRegex(
+            os.path.basename(saved_path), r"^abc_[0-9a-f]{32}\.webm\.tmp$"
+        )
         self.assertTrue(os.path.exists(saved_path))
+        self.assertNotEqual(saved_path, other_path)
+
+    def test_a_blocked_process_is_killed(self):
+        process = subprocess.Popen(
+            ["sleep", "60"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        with self.assertRaises(ffmpeg.Error) as raised:
+            movie.wait_for_process(process, timeout=0.1)
+        self.assertIn(b"stopped after", raised.exception.stderr)
+        self.assertIsNotNone(process.returncode)
+
+    def test_a_failed_encoding_leaves_no_movie(self):
+        def fail_on_low_def(movie_path, task, target_path, *args, **kwargs):
+            Path(target_path).write_bytes(b"partial")
+            if "low def" in task:
+                raise RuntimeError("killed")
+
+        with patch.object(movie, "has_soundtrack", return_value=True):
+            with patch.object(
+                movie, "normalize_encoding", side_effect=fail_on_low_def
+            ) as encode:
+                with self.assertRaises(RuntimeError):
+                    movie.normalize_movie(self.video_only_path, 25, 320, 240)
+        targets = [call.args[2] for call in encode.call_args_list]
+        self.assertEqual(len(targets), 2)
+        for target in targets:
+            self.assertFalse(os.path.exists(target))
 
     def test_empty_soundtrack_path_keeps_the_container(self):
         # A four letter extension used to be read as "tmp" then as the
@@ -166,7 +196,7 @@ class MovieTestCase(unittest.TestCase):
                 return popen(args, **kwargs)
             Path(args[-1]).write_bytes(b"partial")
             return SimpleNamespace(
-                returncode=1, communicate=lambda: (b"", b"failure")
+                returncode=1, communicate=lambda timeout: (b"", b"failure")
             )
 
         with patch.object(
@@ -223,7 +253,10 @@ class MovieTestCase(unittest.TestCase):
         def fake_output(*args, **kwargs):
             calls.append(kwargs)
             return SimpleNamespace(
-                get_args=lambda: [], run=lambda **kwargs: None
+                get_args=lambda: [],
+                run_async=lambda **kwargs: SimpleNamespace(
+                    returncode=0, communicate=lambda timeout: (None, None)
+                ),
             )
 
         with patch.object(movie.ffmpeg, "output", fake_output):
@@ -332,7 +365,7 @@ class MovieTestCase(unittest.TestCase):
             if "anullsrc" not in args:
                 return popen(args, **kwargs)
             return SimpleNamespace(
-                returncode=1, communicate=lambda: (b"", b"failure")
+                returncode=1, communicate=lambda timeout: (b"", b"failure")
             )
 
         with patch.object(

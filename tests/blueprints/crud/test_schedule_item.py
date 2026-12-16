@@ -7,9 +7,10 @@ class ScheduleItemTestCase(ApiDBTestCase):
     def setUp(self):
         super().setUp()
         self.generate_base_context()
-        self.generate_fixture_schedule_item(self.task_type)
-        self.generate_fixture_schedule_item(self.task_type_animation)
-        self.generate_fixture_schedule_item(self.task_type_layout)
+        self.generate_fixture_schedule_item(self.task_type_animation.id)
+        self.generate_fixture_schedule_item(self.task_type_layout.id)
+        self.generate_fixture_schedule_item(self.task_type.id)
+        self.dates = {"start_date": "2026-03-02", "end_date": "2026-04-10"}
 
     def test_get_schedule_items(self):
         schedule_items = self.get("data/schedule-items")
@@ -31,13 +32,29 @@ class ScheduleItemTestCase(ApiDBTestCase):
             "project_id": project_id,
             "task_type_id": task_type_id,
             "object_id": self.sequence.id,
+            **self.dates,
         }
         self.schedule_items = self.post("data/schedule-items", data)
         self.assertIsNotNone(self.schedule_items["id"])
         schedule_items = self.get("data/schedule-items")
         self.assertEqual(len(schedule_items), 4)
-        data = {"project_id": project_id, "task_type_id": task_type_id}
+        data = {
+            "project_id": project_id,
+            "task_type_id": task_type_id,
+            **self.dates,
+        }
         self.schedule_items = self.post("data/schedule-items", data, 400)
+
+    def test_a_schedule_item_always_has_its_dates(self):
+        """
+        One bar without a date broke the whole schedule of the production.
+        """
+        data = self._entity_bar_data()
+        path = f"data/schedule-items/{self.schedule_item.id}"
+        for field in self.dates:
+            with self.subTest(field=field):
+                self.post("data/schedule-items", {**data, field: None}, 400)
+                self.put(path, {field: None}, 400)
 
     def test_update_schedule_items(self):
         schedule_items = self.get_first("data/schedule-items")
@@ -63,6 +80,7 @@ class ScheduleItemTestCase(ApiDBTestCase):
             "project_id": str(self.project.id),
             "task_type_id": str(self.task_type.id),
             "object_id": str(self.asset_type.id),
+            **self.dates,
         }
 
     def test_project_manager_can_add_and_remove_a_bar(self):
