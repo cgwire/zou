@@ -186,6 +186,11 @@ class WorkingFilesTestCase(ApiDBTestCase):
             "shaders\\blender\\cosmos_landromat_props_tree_shaders_main_v001",
         )
 
+    def test_new_working_file_refuses_another_separator(self):
+        path = f"/data/tasks/{self.task_id}/working-files/new"
+        for sep in ["", "/../", "x"]:
+            self.post(path, {"name": "main", "sep": sep}, 400)
+
     def test_create_same_working_file(self):
         path = f"/data/tasks/{self.task_id}/working-files/new"
         self.post(

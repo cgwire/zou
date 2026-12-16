@@ -2,11 +2,14 @@
 Pydantic schemas for request body validation in the files blueprint.
 """
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import Field
 
 from zou.app.utils.validation import BaseSchema
+
+# The separator goes into the stored paths: no other text can enter them.
+PathSeparator = Literal["/", "\\"]
 
 
 class WorkingFilePathSchema(BaseSchema):
@@ -19,7 +22,7 @@ class WorkingFilePathSchema(BaseSchema):
     software_id: Optional[str] = None
     comment: str = ""
     revision: int = 0
-    sep: str = "/"
+    sep: PathSeparator = "/"
 
 
 class OutputFilePathSchema(BaseSchema):
@@ -34,7 +37,7 @@ class OutputFilePathSchema(BaseSchema):
     revision: int = 0
     extension: str = ""
     representation: str = ""
-    separator: str = "/"
+    separator: PathSeparator = "/"
 
 
 class NewWorkingFileSchema(BaseSchema):
@@ -49,7 +52,7 @@ class NewWorkingFileSchema(BaseSchema):
     person_id: Optional[str] = None
     software_id: Optional[str] = None
     revision: int = 0
-    sep: str = "/"
+    sep: PathSeparator = "/"
 
 
 class WorkingFileCommentSchema(BaseSchema):
@@ -78,7 +81,7 @@ class NewOutputFileSchema(BaseSchema):
     extension: str = ""
     representation: str = ""
     nb_elements: int = 1
-    sep: str = "/"
+    sep: PathSeparator = "/"
     file_status_id: Optional[str] = None
 
 
@@ -99,4 +102,4 @@ class GuessFilePathSchema(BaseSchema):
 
     project_id: str = Field(..., min_length=1)
     file_path: str = Field(..., min_length=1)
-    sep: str = "/"
+    sep: PathSeparator = "/"
