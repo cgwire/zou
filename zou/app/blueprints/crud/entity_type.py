@@ -65,6 +65,7 @@ class EntityTypesResource(BaseModelsResource):
 class EntityTypeResource(BaseModelResource):
     def __init__(self):
         BaseModelResource.__init__(self, EntityType)
+        self.is_renamed = False
 
     def check_read_permissions(self, instance):
         return True
@@ -92,6 +93,30 @@ class EntityTypeResource(BaseModelResource):
         Delete entity type
         """
         return super().delete(instance_id)
+
+    def pre_update(self, instance_dict, data):
+        self.is_renamed = data.get("name", instance_dict["name"]) != (
+            instance_dict["name"]
+        )
+        if self.is_renamed:
+            self.check_is_not_temporal_type(instance_dict)
+        return data
+
+    def pre_delete(self, instance_dict):
+        self.check_is_not_temporal_type(instance_dict)
+        return instance_dict
+
+    def check_is_not_temporal_type(self, instance_dict):
+        """
+        Refuse to rename or delete the type of the shots, sequences, etc. Zou
+        would create an empty type with this name, and all the entities of
+        the former type would disappear from the lists.
+        """
+        if instance_dict["name"] in entity_types_service.TEMPORAL_TYPE_NAMES:
+            raise WrongParameterException(
+                f"The entity type {instance_dict['name']} is built-in: it "
+                "cannot be renamed or deleted."
+            )
 
     def emit_update_event(self, instance_dict):
         events.emit(

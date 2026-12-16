@@ -12,6 +12,17 @@ from zou.app.models.entity_type import EntityType
 from zou.app.services import base_service
 from zou.app.utils import cache, events, query as query_utils
 
+# Zou finds these types by name, and creates the ones that it does not find.
+TEMPORAL_TYPE_NAMES = (
+    "Concept",
+    "ConceptFolder",
+    "Edit",
+    "Episode",
+    "Scene",
+    "Sequence",
+    "Shot",
+)
+
 
 @cache.memoize_function(1200)
 def get_episode_type():
