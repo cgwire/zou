@@ -46,6 +46,10 @@ class TimeSpentsResource(BaseModelsResource):
             query, start_date, end_date
         )
 
+    def check_creation_integrity(self, data):
+        if data.get("task_id") is None:
+            raise WrongParameterException("A task_id is required.")
+
     def post_creation(self, instance):
         time_spents_service.update_task_duration(str(instance.task_id))
         return instance.serialize(relations=True)

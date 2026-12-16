@@ -51,6 +51,11 @@ class TimeSpentTestCase(ApiDBTestCase):
         time_spents = self.get(f"data/time-spents?person_id={self.person.id}")
         self.assertEqual(len(time_spents), 4)
 
+    def test_create_time_spent_needs_a_task(self):
+        data = {"person_id": self.person.id, "date": "2017-09-23"}
+        self.post("data/time-spents", data, 400)
+        self.assertEqual(len(self.get("data/time-spents")), 3)
+
     def test_update_time_spent(self):
         time_spent = self.get_first("data/time-spents")
         data = {"duration": 7200}
