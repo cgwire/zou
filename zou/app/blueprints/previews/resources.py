@@ -41,7 +41,6 @@ from zou.app.services import (
     deletion_service,
     entities_service,
     files_service,
-    news_service,
     organisation_service,
     permissions_service,
     persons_service,
@@ -712,43 +711,6 @@ class BaseNewPreviewFilePicture:
                 os.remove(file_path)
         return file_path
 
-    def emit_app_preview_event(self, preview_file_id):
-        """
-        If the preview is attached to a comment, clear the news cache of
-        that comment and emit comment:update and preview-file:add-file.
-        """
-        preview_file = files_service.get_preview_file(preview_file_id)
-        comment = tasks_service.get_comment_by_preview_file_id(preview_file_id)
-        task = tasks_service.get_task(preview_file["task_id"])
-        comment_id = None
-        if comment is not None:
-            comment_id = comment["id"]
-            news_service.clear_comment_news_cache(
-                comment_id, task["project_id"]
-            )
-            events.emit(
-                "comment:update",
-                {
-                    "comment_id": comment_id,
-                    "task_id": comment["object_id"],
-                    "person_id": comment["person_id"],
-                    "for_client": comment["for_client"],
-                },
-                project_id=task["project_id"],
-            )
-            events.emit(
-                "preview-file:add-file",
-                {
-                    "comment_id": comment_id,
-                    "task_id": preview_file["task_id"],
-                    "preview_file_id": preview_file["id"],
-                    "revision": preview_file["revision"],
-                    "extension": preview_file["extension"],
-                    "status": preview_file["status"],
-                },
-                project_id=task["project_id"],
-            )
-
     def process_uploaded_file(
         self, instance_id, uploaded_file, abort_on_failed=False
     ):
@@ -848,7 +810,9 @@ class BaseNewPreviewFilePicture:
                     f"Wrong file format, extension: {extension}"
                 )
         else:
-            self.emit_app_preview_event(instance_id)
+            preview_files_service.announce_preview_file_added(
+                files_service.get_preview_file(instance_id)
+            )
         return preview_file
 
 

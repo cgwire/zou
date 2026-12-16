@@ -1,6 +1,4 @@
 import json
-import os
-import tempfile
 from unittest import mock
 from unittest.mock import patch
 
@@ -12,7 +10,6 @@ from tests.blueprints.comments.base import (
 )
 from tests.services.cases import (
     CommentsTestCase,
-    PreviewFileTestCase,
     TaskTestCase,
 )
 from zou.app import db
@@ -29,15 +26,11 @@ from zou.app.services import (
     concepts_service,
     entities_service,
     exception,
-    files_service,
-    news_service,
     persons_service,
-    preview_file_states_service as states_service,
-    preview_files_service,
     projects_service,
     tasks_service,
 )
-from zou.app.stores import file_store, redis_lock
+from zou.app.stores import redis_lock
 from zou.app.utils import date_helpers, fields
 
 
@@ -1173,212 +1166,6 @@ class MoveCommentTestCase(CommentsTestCase):
         self.assertEqual(moved["object_id"], str(target_task.id))
         self.assertEqual(
             News.query.filter_by(comment_id=comment["id"]).count(), 0
-        )
-
-
-class PreviewFileServiceTestCase(PreviewFileTestCase):
-    def _write_temp_movie(self, size=1024):
-        """
-        Create a non-empty temp file standing in for a movie.
-        """
-        tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
-        tmp.write(b"\x00" * size)
-        tmp.close()
-        self.addCleanup(
-            lambda: os.path.exists(tmp.name) and os.remove(tmp.name)
-        )
-        return tmp.name
-
-    def test_copying_a_movie_preview_carries_the_source_along(self):
-        """
-        A preview file whose normalization was skipped only holds a source
-        movie: leaving that prefix out would copy a preview with no movie.
-        """
-        original = self.generate_fixture_preview_file(name="original")
-        target = self.generate_fixture_preview_file(name="target")
-        original_id = str(original.id)
-        target_id = str(target.id)
-        source_path = file_store.get_local_movie_path("source", original_id)
-        os.makedirs(os.path.dirname(source_path), exist_ok=True)
-        with open(source_path, "wb") as movie_file:
-            movie_file.write(b"\x00" * 512)
-
-        comments_service.copy_preview_file_in_another_one(
-            original_id, target_id
-        )
-
-        self.assertTrue(
-            os.path.exists(
-                file_store.get_local_movie_path("source", target_id)
-            )
-        )
-
-    def test_copying_into_a_preview_reaches_the_memoized_news(self):
-        """
-        A copy ends like an upload: the feeds load the news of the comment
-        again, which the cache must not answer with the preview as it was.
-        """
-        original = self.generate_fixture_preview_file(name="original")
-        source_path = file_store.get_local_movie_path(
-            "source", str(original.id)
-        )
-        os.makedirs(os.path.dirname(source_path), exist_ok=True)
-        with open(source_path, "wb") as movie_file:
-            movie_file.write(b"\x00" * 512)
-        comment = comments_service.new_comment(
-            self.task.id, self.task.task_status_id, self.user_id, "c"
-        )
-        news = news_service.create_news_for_task_and_comment(
-            self.task.serialize(), comment
-        )
-        target = comments_service.add_preview_file_to_comment(
-            comment["id"], self.user_id, str(self.task.id)
-        )
-        news_service.get_news(self.project_id, news["id"])
-
-        comments_service.copy_preview_file_in_another_one(
-            str(original.id), target["id"]
-        )
-
-        single_news = news_service.get_news(self.project_id, news["id"])
-        self.assertEqual(
-            [
-                entry["status"]
-                for entry in single_news["data"][0]["preview_files"]
-            ],
-            ["ready"],
-        )
-
-    def store(self, get_local_path, prefix, preview_file_id):
-        file_path = get_local_path(prefix, preview_file_id)
-        os.makedirs(os.path.dirname(file_path), exist_ok=True)
-        with open(file_path, "wb") as stored_file:
-            stored_file.write(b"\x00" * 512)
-
-    def an_original_and_a_target(self, extension):
-        original = self.generate_fixture_preview_file(name="original")
-        original.update({"extension": extension})
-        target = self.generate_fixture_preview_file(name="target")
-        return str(original.id), str(target.id)
-
-    def test_copying_a_picture_preview_copies_its_pictures_only(self):
-        """
-        A picture has no movie and no tiles: what the storage holds under
-        these prefixes for the same id stays behind.
-        """
-        original_id, target_id = self.an_original_and_a_target("png")
-        self.store(file_store.get_local_picture_path, "original", original_id)
-        self.store(file_store.get_local_picture_path, "tiles", original_id)
-        self.store(file_store.get_local_movie_path, "source", original_id)
-
-        comments_service.copy_preview_file_in_another_one(
-            original_id, target_id
-        )
-
-        self.assertEqual(
-            list(states_service.get_file_states(target_id)),
-            ["pictures/original"],
-        )
-        self.assertNotIn(
-            files_service.MOVIE_PREFIXES_KEY,
-            PreviewFile.get(target_id).data or {},
-        )
-
-    def test_copying_a_document_preview_copies_its_file(self):
-        original_id, target_id = self.an_original_and_a_target("pdf")
-        self.store(file_store.get_local_file_path, "previews", original_id)
-
-        comments_service.copy_preview_file_in_another_one(
-            original_id, target_id
-        )
-
-        self.assertTrue(
-            os.path.exists(
-                file_store.get_local_file_path("previews", target_id)
-            )
-        )
-        self.assertEqual(
-            list(states_service.get_file_states(target_id)),
-            ["files/previews"],
-        )
-
-
-class PreviewFileWritesRecordStatesTestCase(PreviewFileTestCase):
-    def setUp(self):
-        super().setUp()
-        self.preview_file = self.generate_fixture_preview_file()
-        self.preview_file_id = str(self.preview_file.id)
-
-    def states(self):
-        return {
-            key: value["state"]
-            for key, value in states_service.get_file_states(
-                self.preview_file_id
-            ).items()
-        }
-
-    def test_copy_records_the_copied_files(self):
-        target = self.generate_fixture_preview_file(revision=2)
-        with patch.object(
-            preview_files_service,
-            "copy_preview_file_on_storage",
-            side_effect=lambda _b, _p, _e, _c, prefix, *_: prefix != "source",
-        ):
-            comments_service.copy_preview_file_in_another_one(
-                self.preview_file_id, str(target.id)
-            )
-        states = states_service.get_file_states(target.id)
-        self.assertEqual(states["movies/lowdef"]["state"], "ok")
-        self.assertEqual(states["pictures/tiles"]["state"], "ok")
-        self.assertNotIn("movies/source", states)
-
-    def test_a_copy_names_the_task_of_its_comment(self):
-        # Kitsu reloads an updated comment from the comments of its task:
-        # without the task, only a side panel showing the comment can.
-        target = self.generate_fixture_preview_file(revision=2)
-        comment = Comment.get(self.generate_fixture_comment()["id"])
-        comment.previews = [target]
-        comment.save()
-        updates = self.capture_events("comment:update")
-
-        with patch.object(
-            preview_files_service,
-            "copy_preview_file_on_storage",
-            side_effect=lambda _b, _p, _e, _c, prefix, *_: prefix != "source",
-        ):
-            comments_service.copy_preview_file_in_another_one(
-                self.preview_file_id, str(target.id)
-            )
-
-        self.assertEqual(
-            [update["task_id"] for update in updates], [str(self.task.id)]
-        )
-
-    def test_a_copy_names_its_comment_author_and_client_flag(self):
-        # A client may read only some comments: from the author and the
-        # client flag, Kitsu skips reloading the others. Someone other
-        # than the author made the previews.
-        target = self.generate_fixture_preview_file(revision=2)
-        comment = Comment.get(
-            self.generate_fixture_comment(person=self.user)["id"]
-        )
-        comment.previews = [target]
-        comment.for_client = True
-        comment.save()
-        updates = self.capture_events("comment:update")
-
-        with patch.object(
-            preview_files_service,
-            "copy_preview_file_on_storage",
-            side_effect=lambda _b, _p, _e, _c, prefix, *_: prefix != "source",
-        ):
-            comments_service.copy_preview_file_in_another_one(
-                self.preview_file_id, str(target.id)
-            )
-
-        self.assertEqual(
-            [(event["person_id"], event["for_client"]) for event in updates],
-            [(self.user_id, True)],
         )
 
 

@@ -1479,7 +1479,7 @@ class StatusAutomationRunnerTestCase(ApiDBTestCase):
             fx_id: [{"id": "fx-1", "task_status_id": ""}],
         }
         fx_task = {"id": "fx-1", "task_type_id": fx_id}
-        get_source = comments_service._get_revision_source_task_id
+        get_source = status_automations_service.get_revision_source_task_id
 
         self.assertEqual(
             get_source(
@@ -1672,7 +1672,7 @@ class StatusAutomationRunnerTestCase(ApiDBTestCase):
 
         self.spare_fixtures_from_rollbacks()
         with mock.patch.object(
-            comments_service,
+            status_automations_service,
             "_get_condition_tasks",
             side_effect=fail_in_the_database,
         ), self.assertLogs(current_app.logger, level="ERROR") as logs:
