@@ -288,6 +288,13 @@ def connected(auth):
     """
     try:
         trusted = is_trusted_origin(request.headers)
+        if not trusted:
+            app.logger.warning(
+                f"The page {request.headers.get('Origin')} opens a socket on "
+                f"{request.headers.get('Host')}: its cookie is ignored. If "
+                "this page is Kitsu, check DOMAIN_NAME and the Host header "
+                "that the proxy sends."
+            )
         try:
             verify_jwt_in_request(locations=None if trusted else ["headers"])
         except Exception as request_error:
