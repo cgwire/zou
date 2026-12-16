@@ -32,6 +32,12 @@ class ClientStudioRoutesTestCase(ApiDBTestCase):
             f"data/projects/{self.project_id}/time-spents",
             f"data/projects/{self.project_id}/milestones",
             f"data/projects/{self.project_id}/schedule-items",
+            f"data/projects/{self.project_id}/schedule-items/task-types",
+            *[
+                f"data/projects/{self.project_id}/schedule-items"
+                f"/{self.task_type.id}/{kind}"
+                for kind in ["asset-types", "episodes", "sequences", "edits"]
+            ],
             f"data/projects/{self.project_id}/news",
             f"data/projects/{self.project_id}/quotas/{self.task_type.id}",
             f"data/projects/{self.project_id}/quotas/persons/{self.person.id}",
