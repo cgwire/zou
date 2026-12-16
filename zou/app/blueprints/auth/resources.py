@@ -1231,11 +1231,16 @@ def get_saml_request_ids(assertion):
 def check_saml_request(request_ids):
     """
     If the request IDs are not the ID of one login request that this instance
-    sent, raise ValueError. Each request accepts one answer.
+    sent to this browser, raise ValueError. Each request accepts one answer.
     """
-    if len(request_ids) != 1 or not auth_tokens_store.delete(
-        f"saml-request-{request_ids.pop()}"
-    ):
+    if len(request_ids) != 1:
+        raise ValueError("This assertion answers no known login request.")
+    key = f"saml-request-{request_ids.pop()}"
+    # Without this check, an attacker can start a login and make a victim
+    # post the answer: the victim gets the session of the attacker.
+    if config.DOMAIN_PROTOCOL == "https" and key not in request.cookies:
+        raise ValueError("Another browser started this login.")
+    if not auth_tokens_store.delete(key):
         raise ValueError("This assertion answers no known login request.")
 
 
@@ -1420,9 +1425,8 @@ class SAMLLoginResource(MethodView):
                 "saml_client"
             ].prepare_for_authenticate(relay_state=SAML_RELAY_STATE)
 
-        auth_tokens_store.add(
-            f"saml-request-{request_id}", "true", ttl=SAML_REQUEST_TTL
-        )
+        key = f"saml-request-{request_id}"
+        auth_tokens_store.add(key, "true", ttl=SAML_REQUEST_TTL)
 
         redirect_url = None
 
@@ -1431,7 +1435,20 @@ class SAMLLoginResource(MethodView):
             if key == "Location":
                 redirect_url = value
 
-        return redirect(redirect_url, code=302)
+        response = make_response(redirect(redirect_url, code=302))
+        if config.DOMAIN_PROTOCOL == "https":
+            # The page of the provider posts the answer: the browser sends
+            # only a SameSite=None cookie with it, and such a cookie needs
+            # HTTPS. One cookie for each request: two tabs can log in.
+            response.set_cookie(
+                key,
+                "true",
+                max_age=SAML_REQUEST_TTL,
+                secure=True,
+                httponly=True,
+                samesite="None",
+            )
+        return response
 
 
 class OIDCLoginResource(MethodView):

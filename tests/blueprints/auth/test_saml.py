@@ -59,6 +59,7 @@ class SamlRoutesTestCase(ApiDBTestCase):
 
     def _post_sso(self, email, ava, issuer=IDP):
         auth_tokens_store.add("saml-request-a-request", "true", ttl=60)
+        self.app.set_cookie("saml-request-a-request", "true")
         self.flask_app.extensions[
             "saml_client"
         ].parse_authn_request_response.return_value = _fake_authn_response(
@@ -125,10 +126,19 @@ class SamlRoutesTestCase(ApiDBTestCase):
         )
         self.assertNotIn("Set-Cookie", response.headers)
 
-        self.app.get("auth/saml/login")
+        response = self.app.get("auth/saml/login")
+        cookie = response.headers["Set-Cookie"]
+        for attribute in ("Secure", "HttpOnly", "SameSite=None"):
+            self.assertIn(attribute, cookie)
         relay_state = client.prepare_for_authenticate.call_args.kwargs[
             "relay_state"
         ]
+        # The browser of a victim gets the answer to the login of an attacker.
+        name = f"saml-request-{request_id}"
+        self.app.delete_cookie(name)
+        response = post_sso(request_id, RelayState=relay_state)
+        self.assertEqual(response.status_code, 400)
+        self.app.set_cookie(name, "true")
         response = post_sso(request_id, RelayState=relay_state)
         self.assertEqual(response.status_code, 302)
         self.assertIn("access_token_cookie", response.headers["Set-Cookie"])
