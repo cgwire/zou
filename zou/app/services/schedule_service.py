@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 from sqlalchemy import Text, and_, cast, delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from zou.app import db
@@ -68,6 +69,36 @@ def find_schedule_item_raw(project_id, task_type_id, object_id):
     )
 
 
+def _create_schedule_item(
+    project_id, task_type_id, start_date, end_date, object_id=None
+):
+    """
+    Create a schedule item and notify the clients. If a parallel request
+    created the same item, return that one.
+    """
+    try:
+        schedule_item = ScheduleItem.create(
+            project_id=project_id,
+            task_type_id=task_type_id,
+            object_id=object_id,
+            start_date=start_date,
+            end_date=end_date,
+        )
+    except IntegrityError:
+        schedule_item = find_schedule_item_raw(
+            project_id, task_type_id, object_id
+        )
+        if schedule_item is None:
+            raise
+        return schedule_item
+    events.emit(
+        "schedule-item:new",
+        {"schedule_item_id": str(schedule_item.id)},
+        project_id=project_id,
+    )
+    return schedule_item
+
+
 def get_task_types_schedule_items(project_id):
     """
     Return the schedule items of the task types that have tasks in the
@@ -115,17 +146,13 @@ def get_task_types_schedule_items(project_id):
 
     for task_type in task_types:
         if task_type["id"] not in schedule_item_map:
-            new_schedule_item = ScheduleItem.create(
-                project_id=project_id,
-                start_date=date.today(),
-                end_date=date.today() + timedelta(days=1),
-                task_type_id=task_type["id"],
-            )
-            new_schedule_items.add(new_schedule_item)
-            events.emit(
-                "schedule-item:new",
-                {"schedule_item_id": str(new_schedule_item.id)},
-                project_id=project_id,
+            new_schedule_items.add(
+                _create_schedule_item(
+                    project_id,
+                    task_type["id"],
+                    start_date=date.today(),
+                    end_date=date.today() + timedelta(days=1),
+                )
             )
 
     schedule_items = (
@@ -133,7 +160,8 @@ def get_task_types_schedule_items(project_id):
     )
     return sorted(
         [schedule_item.present() for schedule_item in schedule_items],
-        key=lambda x: x["start_date"],
+        # A bar older than the check on the dates can have none.
+        key=lambda x: x["start_date"] or "",
     )
 
 
@@ -310,7 +338,12 @@ def get_entity_schedule_items(
     task_type_schedule_item = ScheduleItem.get_by(
         project_id=project_id, task_type_id=task_type_id, object_id=None
     )
-    if task_type_schedule_item is not None:
+    has_task_type_dates = (
+        task_type_schedule_item is not None
+        and task_type_schedule_item.start_date is not None
+        and task_type_schedule_item.end_date is not None
+    )
+    if has_task_type_dates:
         start_date = task_type_schedule_item.start_date
         end_date = task_type_schedule_item.end_date
     else:
@@ -327,19 +360,15 @@ def get_entity_schedule_items(
 
     for entity in to_create:
         if entity["id"] not in schedule_item_map:
-            new_schedule_item = ScheduleItem.create(
-                project_id=project_id,
-                start_date=start_date,
-                end_date=end_date,
-                object_id=entity["id"],
-                task_type_id=task_type_id,
+            new_schedule_items.add(
+                _create_schedule_item(
+                    project_id,
+                    task_type_id,
+                    start_date=start_date,
+                    end_date=end_date,
+                    object_id=entity["id"],
+                )
             )
-            events.emit(
-                "schedule-item:new",
-                {"schedule_item_id": str(new_schedule_item.id)},
-                project_id=project_id,
-            )
-            new_schedule_items.add(new_schedule_item)
 
     schedule_items = (
         existing_schedule_items.union(new_schedule_items)
@@ -350,9 +379,7 @@ def get_entity_schedule_items(
     for schedule_item in schedule_items:
         result = schedule_item.present()
         result["name"] = to_create_map[result["object_id"]]["name"]
-        if task_type_schedule_item is not None and _is_untouched(
-            schedule_item
-        ):
+        if has_task_type_dates and _is_untouched(schedule_item):
             result["start_date"] = start_date.isoformat()
             result["end_date"] = end_date.isoformat()
         results.append(result)

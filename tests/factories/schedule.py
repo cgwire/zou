@@ -82,11 +82,9 @@ class ScheduleFactories:
     def generate_fixture_schedule_item(
         self, task_type_id=None, object_id=None
     ):
-        if task_type_id is None:
-            task_type_id = self.task_type.id
         self.schedule_item = ScheduleItem.create(
             project_id=self.project.id,
-            task_type_id=self.task_type.id,
+            task_type_id=task_type_id or self.task_type.id,
             object_id=object_id,
         )
         return self.schedule_item.serialize()
