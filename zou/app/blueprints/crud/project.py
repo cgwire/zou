@@ -275,7 +275,7 @@ class ProjectResource(BaseModelResource, ArgsMixin):
             project_dict["first_episode_id"] = fields.serialize_value(
                 episode["id"]
             )
-        projects_service.remove_unlisted_task_type_task_statuses(self.instance)
+        projects_service.remove_unlisted_setting_links(self.instance)
         projects_service.clear_project_cache(project_dict["id"])
         return project_dict
 

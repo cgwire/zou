@@ -1141,7 +1141,7 @@ def apply_template_to_project(project_id, template_id, override_settings=None):
     for descriptor in descriptors_snapshot:
         _create_descriptor_from_snapshot(project.id, descriptor)
 
-    projects_service.remove_unlisted_task_type_task_statuses(project)
+    projects_service.remove_unlisted_setting_links(project)
     projects_service.clear_project_cache(str(project.id))
     events.emit("project:update", {}, project_id=str(project.id))
     return project.serialize()

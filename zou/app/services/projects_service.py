@@ -1119,13 +1119,26 @@ def _remove_from_list_attr(project_id, model_class, model_id, list_attr):
         return get_project_raw(project_id).serialize()
 
 
-def remove_unlisted_task_type_task_statuses(project):
+def remove_unlisted_setting_links(project):
     """
-    Delete the task statuses of task types that the settings of the project
-    do not list anymore. A project that lists no task status uses all the
-    studio ones, so a status there stays valid until the project lists its
-    own statuses.
+    Delete the workflows and the task statuses of task types that the settings
+    of the project do not list anymore. A project that lists no task status
+    (or no asset type) uses all the studio ones, so a status (or an asset
+    type) there stays valid until the project lists its own.
     """
+    stale_workflow = ProjectAssetTypeTaskTypeLink.task_type_id.notin_(
+        [task_type.id for task_type in project.task_types]
+    )
+    if project.asset_types:
+        stale_workflow = db.or_(
+            stale_workflow,
+            ProjectAssetTypeTaskTypeLink.asset_type_id.notin_(
+                [asset_type.id for asset_type in project.asset_types]
+            ),
+        )
+    ProjectAssetTypeTaskTypeLink.query.filter(
+        ProjectAssetTypeTaskTypeLink.project_id == project.id, stale_workflow
+    ).delete(synchronize_session=False)
     query = ProjectTaskTypeTaskStatusLink.query.filter(
         ProjectTaskTypeTaskStatusLink.project_id == project.id
     )
@@ -1148,7 +1161,7 @@ def _save_project(project):
     Save the project, drop its cache and notify the clients.
     """
     project.save()
-    remove_unlisted_task_type_task_statuses(project)
+    remove_unlisted_setting_links(project)
     clear_project_cache(str(project.id))
     events.emit("project:update", {}, project_id=str(project.id))
     return project.serialize()

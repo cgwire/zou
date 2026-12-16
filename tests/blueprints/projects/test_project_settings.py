@@ -1097,6 +1097,15 @@ class ProjectAssetTypeWorkflowTestCase(ApiDBTestCase):
             self.workflows(), {self.asset_type_id: [self.shaders_id]}
         )
 
+    def test_a_project_update_drops_the_workflows_it_does_not_list(self):
+        self.put(self.route, {"task_type_ids": [self.shaders_id]})
+        self.put(
+            f"/data/projects/{self.project_id}",
+            {"task_types": [self.concept_id]},
+        )
+        self.assertEqual(self.workflows(), {})
+        self.assertEqual(self.created_task_type_ids(), {self.concept_id})
+
     def test_settings_of_an_unknown_project_are_not_found(self):
         for path in [
             f"asset-types/{self.asset_type_id}",
