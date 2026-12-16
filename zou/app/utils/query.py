@@ -82,7 +82,12 @@ def apply_criterions_to_db_query(model, db_query, criterions):
                 many_join_filter.append((key, value))
 
             elif value_is_list:
-                value_array = json.loads(value)
+                try:
+                    value_array = json.loads(value)
+                except ValueError:
+                    raise WrongParameterException(
+                        f"Malformed list filter for field {key}."
+                    )
                 in_filter.append(
                     field_key.in_(
                         [cast_value(value, field_key) for value in value_array]

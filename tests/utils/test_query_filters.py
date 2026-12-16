@@ -6,6 +6,7 @@ class QueryFiltersValidationTestCase(ApiDBTestCase):
     def test_malformed_filters_return_400(self):
         self.get('data/projects?id=["broken', 400)
         self.get("data/projects?is_clients_isolated=notabool", 400)
+        self.get("data/assets?parent_id=[x", 400)
 
     def test_a_date_the_driver_refuses_returns_400(self):
         """
