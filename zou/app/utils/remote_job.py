@@ -158,15 +158,20 @@ def run_job(app, config, nomad_job_name, params):
 def get_nomad_job_logs(ncli, nomad_jobid, nomad_job_name):
     """
     Return the stdout and stderr of the last allocation of the given Nomad
-    job. If a task never started, stdout contains its event messages.
+    job. If a task never started, stdout contains its event messages. If Nomad
+    gave no allocation or no task to the job, both are empty.
     """
     allocations = ncli.job.get_allocations(nomad_jobid)
+    if not allocations:
+        return "", ""
     last = max(
         [(alloc["CreateIndex"], idx) for idx, alloc in enumerate(allocations)]
     )[1]
     alloc_id = allocations[last]["ID"]
     # If the task did not start, the logs are not available.
-    task = allocations[last]["TaskStates"][nomad_job_name]
+    task = (allocations[last]["TaskStates"] or {}).get(nomad_job_name)
+    if task is None:
+        return "", ""
     if not task["StartedAt"]:
         out = "\n".join([x["DisplayMessage"] for x in task["Events"]])
         err = ""

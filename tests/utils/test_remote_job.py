@@ -154,3 +154,17 @@ class GetNomadJobLogsTestCase(unittest.TestCase):
 
         self.assertEqual(out, "stdout logs")
         self.assertEqual(err, "stderr logs")
+
+    def test_a_job_that_never_got_a_task_has_no_logs(self):
+        for allocations in [
+            [],
+            [{"CreateIndex": 1, "ID": "alloc-1", "TaskStates": None}],
+            [{"CreateIndex": 1, "ID": "alloc-1", "TaskStates": {}}],
+        ]:
+            with self.subTest(allocations=allocations):
+                ncli = MagicMock()
+                ncli.job.get_allocations.return_value = allocations
+                self.assertEqual(
+                    remote_job.get_nomad_job_logs(ncli, "job-1", "zou-tile"),
+                    ("", ""),
+                )
