@@ -156,6 +156,7 @@ def normalize_trigger(data, instance=None):
         _is_field_changed(data, stored, "entity_type", _to_entity_type)
         or _is_field_changed(data, stored, "out_field_type", _to_text)
         or _is_field_changed(data, stored, "out_task_type_id", _to_id)
+        or _is_field_changed(data, stored, "out_task_status_id", _to_id)
         or set(guard) != set(stored_guard)
     )
     if instance is None or is_group_changed or is_output_changed:
@@ -167,6 +168,7 @@ def normalize_trigger(data, instance=None):
             data.get("out_field_type", stored.get("out_field_type"))
             or "status",
             data.get("out_task_type_id", stored.get("out_task_type_id")),
+            data.get("out_task_status_id", stored.get("out_task_status_id")),
             guard,
         )
 
@@ -472,7 +474,12 @@ def _to_entity_type(value):
 
 
 def _validate_automation(
-    group, entity_type, out_field_type, out_task_type_id, guard
+    group,
+    entity_type,
+    out_field_type,
+    out_task_type_id,
+    out_task_status_id,
+    guard,
 ):
     for_entity = _get_for_entity(entity_type)
     if out_field_type == "ready_for" and for_entity != "Asset":
@@ -487,8 +494,53 @@ def _validate_automation(
         _validate_conditions(
             group, for_entity, out_field_type, out_task_type_id
         )
+    _validate_output(
+        for_entity, out_field_type, out_task_type_id, out_task_status_id
+    )
     for task_status_id in guard:
         _check_task_status_exists(task_status_id)
+
+
+def _validate_output(
+    for_entity, out_field_type, out_task_type_id, out_task_status_id
+):
+    """
+    Make sure that the output can apply. An automation with a wrong output
+    was stored, then failed or did nothing at each status change.
+    """
+    if not out_task_type_id:
+        raise WrongParameterException("The applied task type is required.")
+    task_type_id = _normalize_id(out_task_type_id, "Task type")
+    if out_field_type == "ready_for":
+        if TaskType.get(task_type_id) is None:
+            raise WrongParameterException(
+                f"Task type {task_type_id} does not exist."
+            )
+        return
+    _get_task_type_of_entity(task_type_id, for_entity)
+    if not out_task_status_id:
+        raise WrongParameterException("The applied task status is required.")
+    _check_task_status_exists(_normalize_id(out_task_status_id, "Task status"))
+
+
+def _get_task_type_of_entity(task_type_id, for_entity):
+    """
+    Return the given task type. If it does not exist or is not a task type of
+    the given kind of entity, raise WrongParameterException.
+    """
+    task_type = TaskType.get(task_type_id)
+    if task_type is None:
+        raise WrongParameterException(
+            f"Task type {task_type_id} does not exist."
+        )
+    # A task type older than for_entity has null in this column. Null means
+    # "Asset", as get_project_task_types_raw reads it.
+    if (task_type.for_entity or "Asset") != for_entity:
+        raise WrongParameterException(
+            f"Task type {task_type.name} is not a task type of "
+            f"{for_entity.lower()}s."
+        )
+    return task_type
 
 
 def _get_for_entity(entity_type):
@@ -515,18 +567,7 @@ def _validate_conditions(group, for_entity, out_field_type, out_task_type_id):
     task_type_ids = set()
     for condition in group["conditions"]:
         task_type_id = condition["task_type_id"]
-        task_type = TaskType.get(task_type_id)
-        if task_type is None:
-            raise WrongParameterException(
-                f"Task type {task_type_id} does not exist."
-            )
-        # A task type older than for_entity has null in this column. Null means
-        # "Asset", as get_project_task_types_raw reads it.
-        if (task_type.for_entity or "Asset") != for_entity:
-            raise WrongParameterException(
-                f"Task type {task_type.name} is not a task type of "
-                f"{for_entity.lower()}s."
-            )
+        task_type = _get_task_type_of_entity(task_type_id, for_entity)
         if task_type_id in task_type_ids:
             raise WrongParameterException(
                 f"Task type {task_type.name} appears in two conditions: "

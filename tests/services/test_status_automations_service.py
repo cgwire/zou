@@ -29,6 +29,8 @@ from zou.app.services import (
 )
 from zou.app.utils import fields
 
+UNKNOWN = "00000000-0000-0000-0000-000000000000"
+
 
 class StatusAutomationsServiceTestCase(ApiDBTestCase):
     def setUp(self):
@@ -805,6 +807,47 @@ class StatusAutomationTriggerTestCase(ApiDBTestCase):
         self.assertEqual(
             str(context.exception), "A trigger needs at least one condition."
         )
+
+    def test_the_output_must_be_able_to_apply(self):
+        """
+        An automation without a status to apply was stored, then failed at
+        each status change.
+        """
+        trigger = {
+            "operator": "and",
+            "conditions": [self.condition(self.concept_id, self.done_id)],
+        }
+        stored = self.stored(in_conditions=trigger)
+        animation_id = str(self.task_type_animation.id)
+        for wrong, message in [
+            ({"out_task_type_id": None}, "The applied task type is required."),
+            (
+                {"out_task_status_id": None},
+                "The applied task status is required.",
+            ),
+            (
+                {"out_task_status_id": UNKNOWN},
+                f"Task status {UNKNOWN} does not exist.",
+            ),
+            (
+                {"out_task_type_id": UNKNOWN},
+                f"Task type {UNKNOWN} does not exist.",
+            ),
+            (
+                {"out_task_type_id": animation_id},
+                "Task type Animation is not a task type of assets.",
+            ),
+        ]:
+            for data, instance in [
+                (self.payload(in_conditions=trigger, **wrong), None),
+                (dict(wrong), stored),
+            ]:
+                with self.subTest(wrong=wrong, update=instance is not None):
+                    with self.assertRaises(WrongParameterException) as context:
+                        status_automations_service.normalize_trigger(
+                            data, instance
+                        )
+                    self.assertEqual(str(context.exception), message)
 
     def test_ids_compare_in_any_case(self):
         """
