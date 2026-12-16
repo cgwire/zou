@@ -1099,11 +1099,14 @@ class RecoveryCodesResource(MethodView):
 def get_or_create_sso_person(email, create_info):
     """
     Return the person with the given email. If there is none, create it with a
-    random password.
+    random password. If the user limit is reached, raise
+    IsUserLimitReachedException, as the LDAP login does.
     """
     try:
         return persons_service.get_person_by_email(email)
     except PersonNotFoundException:
+        if persons_service.is_user_limit_reached():
+            raise IsUserLimitReachedException()
         random_password = auth.encrypt_password(secrets.token_urlsafe(48))
         try:
             return persons_service.create_person(
@@ -1235,6 +1238,12 @@ class SAMLSSOResource(MethodView):
             current_app.logger.warning(
                 "SAML sign-in refused: the account is not bound to this "
                 "identity.",
+                extra={"email": email},
+            )
+            return SSO_REFUSED, 400
+        except IsUserLimitReachedException:
+            current_app.logger.warning(
+                "SAML sign-in refused: user limit reached.",
                 extra={"email": email},
             )
             return SSO_REFUSED, 400
@@ -1434,6 +1443,12 @@ class OIDCCallbackResource(MethodView):
                 current_app.logger.warning(
                     "OIDC sign-in refused: the account is not bound to "
                     "this identity.",
+                    extra={"email": email, "issuer": issuer},
+                )
+                return SSO_REFUSED, 400
+            except IsUserLimitReachedException:
+                current_app.logger.warning(
+                    "OIDC sign-in refused: user limit reached.",
                     extra={"email": email, "issuer": issuer},
                 )
                 return SSO_REFUSED, 400
