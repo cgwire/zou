@@ -105,7 +105,7 @@ def check_comment(
     author = _get_comment_author(person_id)
     task = tasks_service.get_task(task_id, relations=True)
     task_status = task_types_service.get_task_status(task_status_id)
-    _check_retake_capping(task_status, task, created_at)
+    check_retake_capping(task_status, task, created_at)
     # The manager sets up the automations, so they can use any status.
     if not is_automation:
         projects_service.check_task_status_allowed_for_task_type(
@@ -236,7 +236,7 @@ def _handle_hashtags(person, task_type, task, text, posted_comments=None):
     return hashtags
 
 
-def _check_retake_capping(task_status, task, created_at=None):
+def check_retake_capping(task_status, task, created_at=None):
     """
     Raise an exception if a retake goes above the cap. If the entity sets a
     cap, read the cap on the entity. Otherwise, read it on the project. A cap

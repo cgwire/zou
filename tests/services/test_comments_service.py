@@ -305,22 +305,22 @@ class StatusChangeTestCase(CommentsTestCase):
         retake_status = self.generate_fixture_task_status_retake().serialize()
         task = self.task.serialize()
 
-        comments_service._check_retake_capping(retake_status, task)
+        comments_service.check_retake_capping(retake_status, task)
         # The cap is a ceiling the count reaches, not one it passes.
         self.task.update({"retake_count": 2})
         with self.assertRaises(exception.WrongParameterException):
-            comments_service._check_retake_capping(
+            comments_service.check_retake_capping(
                 retake_status, self.task.serialize()
             )
 
         self.shot.update({"data": {"max_retakes": 4}})
         entities_service.clear_entity_cache(task["entity_id"])
-        comments_service._check_retake_capping(
+        comments_service.check_retake_capping(
             retake_status, self.task.serialize()
         )
         self.task.update({"retake_count": 5})
         with self.assertRaises(exception.WrongParameterException):
-            comments_service._check_retake_capping(
+            comments_service.check_retake_capping(
                 retake_status, self.task.serialize()
             )
 
@@ -328,14 +328,14 @@ class StatusChangeTestCase(CommentsTestCase):
         self.project.update({"max_retakes": 0})
         retake_status = self.generate_fixture_task_status_retake().serialize()
         self.task.update({"retake_count": 99})
-        comments_service._check_retake_capping(
+        comments_service.check_retake_capping(
             retake_status, self.task.serialize()
         )
 
     def test_a_status_that_is_not_a_retake_is_never_capped(self):
         self.project.update({"max_retakes": 1})
         self.task.update({"retake_count": 99})
-        comments_service._check_retake_capping(
+        comments_service.check_retake_capping(
             self.task_status.serialize(), self.task.serialize()
         )
 
@@ -350,7 +350,7 @@ class StatusChangeTestCase(CommentsTestCase):
             {"retake_count": 1, "task_status_id": retake_status["id"]}
         )
 
-        comments_service._check_retake_capping(
+        comments_service.check_retake_capping(
             retake_status, self.task.serialize()
         )
 

@@ -136,9 +136,14 @@ class CommentResource(BaseModelResource):
         ] != data.get("task_status_id", None):
             self.task_status_change = True
             # Here and not in the permission check: it applies to all roles.
+            task = tasks_service.get_task(instance_dict["object_id"])
             projects_service.check_task_status_allowed_for_task_type(
-                tasks_service.get_task(instance_dict["object_id"]),
-                new_task_status_id,
+                task, new_task_status_id
+            )
+            comments_service.check_retake_capping(
+                task_types_service.get_task_status(new_task_status_id),
+                task,
+                instance_dict["created_at"],
             )
         # Compare by value: the edit form of Kitsu always sends the text again.
         self.text_changed = (

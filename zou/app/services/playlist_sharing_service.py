@@ -356,6 +356,9 @@ def update_guest_comment(comment_id, guest_id, data, token):
         projects_service.check_task_status_allowed_for_task_type(
             task, new_status_id
         )
+        comments_service.check_retake_capping(
+            new_status, task, instance["created_at"]
+        )
     # Use the value, as the comment route does: the guest panel of Kitsu
     # sends the text again with each tick of the checklist.
     text_changed = "text" in data and (data["text"] or "") != instance["text"]

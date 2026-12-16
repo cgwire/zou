@@ -88,6 +88,23 @@ class RouteTaskChangeTestCase(ApiDBTestCase):
             400,
         )
 
+    def test_retake_cap_applies_to_the_edit_of_a_status(self):
+        task_id = str(self.task.id)
+        self.project.update({"max_retakes": 1})
+        path = f"/actions/tasks/{task_id}/comment"
+        self.post(
+            path,
+            {"task_status_id": self.retake_status_id, "comment": "retake 1"},
+        )
+        comment = self.post(
+            path, {"task_status_id": self.wip_status_id, "comment": "wip"}
+        )
+        self.put(
+            f"/data/comments/{comment['id']}",
+            {"task_status_id": self.retake_status_id},
+            400,
+        )
+
     def test_the_edit_of_an_old_status_announces_no_change(self):
         task_id = str(self.task.id)
         path = f"/actions/tasks/{task_id}/comment"
