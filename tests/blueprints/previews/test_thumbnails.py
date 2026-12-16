@@ -192,6 +192,37 @@ class RouteThumbnailTestCase(ApiDBTestCase):
             self.get_fixture_file_path(os.path.join("thumbnails", "th01.png")),
         )
 
+    def _upload_wide_picture(self, path):
+        fs.mkdir_p(TEST_FOLDER)
+        picture_path = self.get_file_path("wide.png")
+        Image.new("RGB", (600, 300), (30, 120, 200)).save(picture_path)
+        self.upload_file(path, picture_path)
+        result_file_path = self.get_file_path("wide-th.png")
+        self.download_file(f"{path}.png", result_file_path)
+        return Image.open(result_file_path).convert("RGBA")
+
+    def test_person_and_project_thumbnails_are_cropped_square(self):
+        """
+        Avatars and project pictures show over a colour background: a
+        non-square upload is cropped to fill the square, so that no
+        transparent band lets that colour show around it.
+        """
+        for path in [
+            f"/pictures/thumbnails/persons/{self.person_id}",
+            f"/pictures/thumbnails/projects/{self.project.id}",
+        ]:
+            result = self._upload_wide_picture(path)
+            self.assertEqual(result.size, thumbnail.BIG_SQUARE_SIZE)
+            self.assertEqual(result.getchannel("A").getextrema(), (255, 255))
+
+    def test_organisation_thumbnail_is_not_cropped(self):
+        organisation_id = organisation_service.get_organisation()["id"]
+        result = self._upload_wide_picture(
+            f"/pictures/thumbnails/organisations/{organisation_id}"
+        )
+        self.assertEqual(result.getpixel((5, 5))[3], 0)
+        self.assertEqual(result.getpixel((200, 200))[3], 255)
+
     def test_add_project_thumbnail(self):
         path = f"/pictures/thumbnails/projects/{self.project.id}"
         self._upload_thumbnail(path)

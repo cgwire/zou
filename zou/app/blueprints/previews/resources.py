@@ -1443,12 +1443,14 @@ class BaseThumbnailResource(MethodView):
         get_model_func,
         update_model_func,
         size=thumbnail_utils.RECTANGLE_SIZE,
+        crop=False,
     ):
         MethodView.__init__(self)
         self.data_type = data_type
         self.get_model_func = get_model_func
         self.update_model_func = update_model_func
         self.size = size
+        self.crop = crop
         self.model = None
         self.last_modified = None
 
@@ -1490,7 +1492,7 @@ class BaseThumbnailResource(MethodView):
             tmp_folder, instance_id, uploaded_file
         )
         preview_files_service.store_thumbnail(
-            instance_id, thumbnail_path, self.size
+            instance_id, thumbnail_path, self.size, crop=self.crop
         )
 
         # Mark the avatar as present only after the storage of the thumbnail.
@@ -1544,6 +1546,8 @@ class PersonThumbnailResource(BaseThumbnailResource):
             persons_service.get_person,
             persons_service.update_person,
             thumbnail_utils.BIG_SQUARE_SIZE,
+            # Shown over a colour background: padding would show it.
+            crop=True,
         )
 
     def check_allowed_to_post(self, instance_id):
@@ -1578,6 +1582,8 @@ class ProjectThumbnailResource(BaseThumbnailResource):
             projects_service.get_project,
             projects_service.update_project,
             thumbnail_utils.BIG_SQUARE_SIZE,
+            # Shown over a colour background: padding would show it.
+            crop=True,
         )
 
     def check_allowed_to_get(self, instance_id):
