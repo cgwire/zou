@@ -4,6 +4,7 @@ from zou.app.services import (
     entities_service,
     projects_service,
     scenes_service,
+    tasks_service,
 )
 
 
@@ -169,3 +170,21 @@ class SceneTestCase(ApiDBTestCase):
         scenes = self.get(
             f"data/scenes/all?project_id={self.project_id}&name=SC01", 403
         )
+
+    def test_a_vendor_lists_only_their_shots_of_a_scene(self):
+        path = f"data/scenes/{self.scene_id}/shots"
+        self.post(path, {"shot_id": self.serialized_shot["id"]})
+        vendor_id = self.generate_fixture_user_vendor()["id"]
+        projects_service.add_team_member(self.project_id, vendor_id)
+        scene_task = self.generate_fixture_scene_task()
+        scene_task.update({"entity_id": self.scene_id})
+        tasks_service.assign_task(scene_task.id, vendor_id)
+        self.assertEqual(len(self.get(path)), 1)
+
+        self.log_in_vendor()
+        self.assertEqual(self.get(path), [])
+        shot_task = self.generate_fixture_shot_task(
+            shot_id=self.serialized_shot["id"]
+        )
+        tasks_service.assign_task(shot_task.id, vendor_id)
+        self.assertEqual(len(self.get(path)), 1)

@@ -887,7 +887,12 @@ class SceneShotsResource(MethodView, ArgsMixin):
         scene = shots_service.get_scene(scene_id)
         permissions_service.check_project_access(scene["project_id"])
         permissions_service.check_entity_access(scene["id"])
-        return scenes_service.get_shots_by_scene(scene_id)
+        return permissions_service.mask_metadata_for_vendor(
+            "Shot",
+            permissions_service.keep_entities_a_vendor_reaches(
+                scenes_service.get_shots_by_scene(scene_id)
+            ),
+        )
 
     @jwt_required()
     @swag_from(SPECS["SceneShotsResource_post"])
