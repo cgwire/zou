@@ -1297,6 +1297,16 @@ class ProjectTaskTypeTaskStatusesTestCase(ApiDBTestCase):
         )
         self.put(f"data/tasks/{self.task.id}", {"task_status_id": self.wip_id})
 
+    def test_task_creation_follows_the_task_statuses_of_the_task_type(self):
+        self.put(self.route, {"task_status_ids": [self.wip_id]})
+        task = {
+            "name": "second",
+            "task_type_id": self.task_type_id,
+            "entity_id": str(self.task.entity_id),
+        }
+        self.post("data/tasks", {**task, "task_status_id": self.done_id}, 400)
+        self.post("data/tasks", {**task, "task_status_id": self.wip_id})
+
     def test_removing_a_task_status_removes_it_from_the_task_types(self):
         self.put(self.route, {"task_status_ids": [self.wip_id, self.done_id]})
         self.delete(

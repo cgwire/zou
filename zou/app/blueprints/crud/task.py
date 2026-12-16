@@ -165,6 +165,17 @@ class TasksResource(BaseModelsResource, ArgsMixin):
                     "Task type of the task does not match entity type."
                 )
 
+            if data.get("task_status_id") is not None:
+                # No current status: the task does not exist yet.
+                projects_service.check_task_status_allowed_for_task_type(
+                    {
+                        "project_id": entity["project_id"],
+                        "task_type_id": task_type["id"],
+                        "task_status_id": None,
+                    },
+                    data["task_status_id"],
+                )
+
             if is_assignees:
                 assignees = data["assignees"]
                 tasks_service.check_no_preview_assignee(assignees)
