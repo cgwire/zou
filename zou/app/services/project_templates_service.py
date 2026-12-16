@@ -8,6 +8,7 @@ from zou.app.exceptions import (
     ProjectTemplateNotFoundException,
     WrongParameterException,
 )
+from zou.app.models.department import Department
 from zou.app.models.entity_type import EntityType
 from zou.app.models.metadata_descriptor import MetadataDescriptor
 from zou.app.models.preview_background_file import PreviewBackgroundFile
@@ -123,6 +124,10 @@ def create_project_template(name=None, description=None, **settings):
             "metadata_descriptors",
         ):
             data[key] = value
+    if "metadata_descriptors" in data:
+        data["metadata_descriptors"] = _clean_descriptors(
+            data["metadata_descriptors"]
+        )
     try:
         template = ProjectTemplate.create(**data)
     except IntegrityError:
@@ -158,6 +163,10 @@ def update_project_template(template_id, changes):
             "status_automations",
         )
     }
+    if "metadata_descriptors" in safe_changes:
+        safe_changes["metadata_descriptors"] = _clean_descriptors(
+            safe_changes["metadata_descriptors"]
+        )
     try:
         template.update(safe_changes)
     except IntegrityError:
@@ -718,8 +727,18 @@ def set_template_metadata_descriptors(template_id, descriptors):
     Replace the JSONB snapshot of the metadata descriptors on the template.
     """
     template = _ensure_template_exists(template_id)
+    template.update({"metadata_descriptors": _clean_descriptors(descriptors)})
+    _notify_template_change(template.id)
+    return template.serialize()
+
+
+def _clean_descriptors(descriptors):
+    """
+    Check and normalize the metadata descriptors that a caller sends for a
+    template. If one is malformed, raise WrongParameterException.
+    """
     if descriptors is None:
-        descriptors = []
+        return []
     if not isinstance(descriptors, list):
         raise WrongParameterException("metadata_descriptors must be a list")
     cleaned = []
@@ -728,10 +747,14 @@ def set_template_metadata_descriptors(template_id, descriptors):
             raise WrongParameterException(
                 "Each metadata descriptor must be an object"
             )
-        cleaned.append(_clean_descriptor_dict(entry))
-    template.update({"metadata_descriptors": cleaned})
-    _notify_template_change(template.id)
-    return template.serialize()
+        descriptor = _clean_descriptor_dict(entry)
+        for department_id in descriptor["departments"]:
+            if not fields.is_valid_id(department_id):
+                raise WrongParameterException(
+                    f"{department_id} is not a valid department id."
+                )
+        cleaned.append(descriptor)
+    return cleaned
 
 
 def _clean_descriptor_dict(descriptor):
@@ -1145,6 +1168,19 @@ def _create_descriptor_from_snapshot(project_id, descriptor):
     if existing is not None:
         return existing
 
+    # A department can be deleted after the snapshot.
+    department_ids = [
+        str(department_id)
+        for (department_id,) in db.session.query(Department.id).filter(
+            Department.id.in_(
+                [
+                    department_id
+                    for department_id in descriptor.get("departments") or []
+                    if fields.is_valid_id(department_id)
+                ]
+            )
+        )
+    ]
     try:
         return metadata_descriptors_service.add_metadata_descriptor(
             project_id=project_id,
@@ -1153,7 +1189,7 @@ def _create_descriptor_from_snapshot(project_id, descriptor):
             data_type=descriptor.get("data_type"),
             choices=descriptor.get("choices") or [],
             for_client=bool(descriptor.get("for_client", False)),
-            departments=descriptor.get("departments") or [],
+            departments=department_ids,
             task_type_id=task_type_id,
         )
     except WrongParameterException:

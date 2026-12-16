@@ -1,3 +1,5 @@
+import uuid
+
 from tests.base import ApiDBTestCase
 from zou.app.exceptions import (
     ProjectNotFoundException,
@@ -1262,3 +1264,47 @@ class ProjectTemplateServiceTestCase(ApiDBTestCase):
             [str(self.task_status.id)],
         )
         self.assertEqual(ProjectTaskTypeTaskStatusLink.query.count(), 1)
+
+    def test_descriptors_check_their_departments(self):
+        descriptors = [
+            {
+                "name": "Difficulty",
+                "entity_type": "Asset",
+                "data_type": "string",
+                "departments": ["not-an-id"],
+            }
+        ]
+        template = project_templates_service.create_project_template(
+            name="Departments"
+        )
+        for write in [
+            lambda: project_templates_service.create_project_template(
+                name="Other", metadata_descriptors=descriptors
+            ),
+            lambda: project_templates_service.update_project_template(
+                template["id"], {"metadata_descriptors": descriptors}
+            ),
+            lambda: project_templates_service.set_template_metadata_descriptors(
+                template["id"], descriptors
+            ),
+        ]:
+            self.assertRaises(WrongParameterException, write)
+
+    def test_a_deleted_department_does_not_stop_the_application(self):
+        template = project_templates_service.create_project_template(
+            name="Departments",
+            metadata_descriptors=[
+                {
+                    "name": "Difficulty",
+                    "entity_type": "Asset",
+                    "data_type": "string",
+                    "departments": [str(uuid.uuid4())],
+                }
+            ],
+        )
+        project_templates_service.apply_template_to_project(
+            self.project.id, template["id"]
+        )
+        descriptor = MetadataDescriptor.get_by(project_id=self.project.id)
+        self.assertEqual(descriptor.name, "Difficulty")
+        self.assertEqual(descriptor.departments, [])
