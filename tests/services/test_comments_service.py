@@ -16,6 +16,7 @@ from tests.services.cases import (
     TaskTestCase,
 )
 from zou.app import db
+from zou.app.exceptions import PreviewRevisionLockTimeoutException
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.comment import Comment
 from zou.app.models.news import News
@@ -1533,6 +1534,19 @@ class CommentReaderTestCase(TaskTestCase):
         with_lock.assert_called_once_with(
             f"preview_revision_lock:{self.task_id}"
         )
+
+    def test_a_preview_is_refused_without_the_task_lock(self):
+        comment_id = self.generate_fixture_comment()["id"]
+        with mock.patch.object(redis_lock, "with_lock") as with_lock:
+            with_lock.return_value.__enter__.return_value = False
+            self.assertRaises(
+                PreviewRevisionLockTimeoutException,
+                comments_service.add_preview_file_to_comment,
+                comment_id,
+                self.person_id,
+                self.task_id,
+            )
+        self.assertEqual(Comment.get(comment_id).previews, [])
 
     def test_a_preview_added_to_a_comment_drops_its_cache(self):
         # The comment is read through a memoized serialization, and the

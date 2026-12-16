@@ -160,6 +160,10 @@ class AnnotationLockTimeoutException(ServiceUnavailable):
     pass
 
 
+class PreviewRevisionLockTimeoutException(ServiceUnavailable):
+    pass
+
+
 class AnnotationNotFoundException(BadRequest):
     pass
 

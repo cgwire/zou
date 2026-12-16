@@ -12,6 +12,7 @@ from zou.app.exceptions import (
     AssetNotFoundException,
     CommentNotFoundException,
     PreviewFileNotFoundException,
+    PreviewRevisionLockTimeoutException,
     ReplyNotFoundException,
     TaskStatusNotFoundException,
     TaskTypeNotFoundException,
@@ -1735,7 +1736,11 @@ def add_preview_file_to_comment(comment_id, person_id, task_id, revision=None):
     # The next revision and position are read, then written. Two uploads on the
     # same task at the same time can get the same values, and the schema does
     # not refuse that. The lock serializes them per task.
-    with redis_lock.with_lock(f"preview_revision_lock:{task_id}"):
+    with redis_lock.with_lock(f"preview_revision_lock:{task_id}") as acquired:
+        if not acquired:
+            raise PreviewRevisionLockTimeoutException(
+                "Could not acquire the preview revision lock for the task"
+            )
         position = 1
         if revision is None and len(comment.previews) == 0:
             revision = tasks_service.get_next_preview_revision(task_id)
