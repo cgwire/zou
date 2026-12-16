@@ -1335,6 +1335,10 @@ def guess_from_path(project_id, file_path, sep="/"):
     matching_templates = []
     project = projects_service.get_project(project_id)
     tree = get_tree_from_project(project)
+    if tree is None:
+        raise MalformedFileTreeException(
+            "No tree can be found for given project."
+        )
 
     for mode in tree.keys():
         # Apply the style of the mode to the file path.

@@ -18,6 +18,7 @@ from werkzeug.exceptions import HTTPException
 from zou.app import config, swagger as swagger_module
 from zou.app.exceptions import (
     InactiveUserException,
+    MalformedFileTreeException,
     ModelWithRelationsDeletionException,
     PersonNotFoundException,
     PreviewProcessingFailedException,
@@ -124,6 +125,10 @@ def wrong_parameter(error):
     return jsonify(error=True, message=str(error), data=error.dict), 400
 
 
+def malformed_file_tree(error):
+    return jsonify(error=True, message=str(error)), 400
+
+
 def preview_processing_failed(error):
     return jsonify(error=True, message=str(error), data=error.dict), 500
 
@@ -197,6 +202,7 @@ def register_error_handlers(app):
         WrongIdFormatException, id_parameter_format_error
     )
     app.register_error_handler(WrongParameterException, wrong_parameter)
+    app.register_error_handler(MalformedFileTreeException, malformed_file_tree)
     app.register_error_handler(
         PreviewProcessingFailedException, preview_processing_failed
     )

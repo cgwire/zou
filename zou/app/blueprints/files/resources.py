@@ -449,9 +449,6 @@ class NewWorkingFileResource(MethodView, ArgsMixin):
                     "Blender", "blender", ".blend"
                 )["id"]
             software = files_service.get_software(software_id)
-            tasks_service.assign_task(
-                task_id, persons_service.get_current_user()["id"]
-            )
 
             if revision == 0:
                 revision = files_service.get_next_working_revision(
@@ -460,6 +457,9 @@ class NewWorkingFileResource(MethodView, ArgsMixin):
 
             path = self.build_path(task, name, revision, software, sep, mode)
 
+            tasks_service.assign_task(
+                task_id, persons_service.get_current_user()["id"]
+            )
             working_file = files_service.create_new_working_revision(
                 task_id,
                 person_id,
@@ -585,6 +585,15 @@ class NewEntityOutputFileResource(MethodView, ArgsMixin):
             else:
                 person = persons_service.get_person(args["person_id"])
 
+            path_args = {
+                "task_type": task_type,
+                "name": args["name"],
+                "representation": args["representation"],
+                "separator": args["sep"],
+                "nb_elements": int(args["nb_elements"]),
+            }
+            # Refuse a missing or wrong file tree before the file exists.
+            self.get_path_info(1, "output", entity, output_type, **path_args)
             output_file = files_service.create_new_output_revision(
                 entity_id,
                 working_file_id,
@@ -605,12 +614,8 @@ class NewEntityOutputFileResource(MethodView, ArgsMixin):
                 "output",
                 entity,
                 output_type,
-                task_type=task_type,
-                name=args["name"],
                 extension=args["extension"],
-                representation=args["representation"],
-                separator=args["sep"],
-                nb_elements=int(args["nb_elements"]),
+                **path_args,
             )
         except OutputTypeNotFoundException:
             return {"error": "Cannot find given output type."}, 400
@@ -627,15 +632,14 @@ class NewEntityOutputFileResource(MethodView, ArgsMixin):
         body = validation.validate_request_body(NewOutputFileSchema)
         return body.model_dump()
 
-    def add_path_info(
+    def get_path_info(
         self,
-        output_file,
+        revision,
         mode,
         entity,
         output_type,
         task_type=None,
         name="main",
-        extension="",
         representation="",
         nb_elements=1,
         separator="/",
@@ -645,7 +649,7 @@ class NewEntityOutputFileResource(MethodView, ArgsMixin):
             mode=mode,
             output_type=output_type,
             task_type=task_type,
-            revision=output_file["revision"],
+            revision=revision,
             representation=representation,
             name=name,
             sep=separator,
@@ -653,11 +657,31 @@ class NewEntityOutputFileResource(MethodView, ArgsMixin):
         file_name = file_tree_service.get_output_file_name(
             entity,
             mode=mode,
-            revision=output_file["revision"],
+            revision=revision,
             output_type=output_type,
             task_type=task_type,
             name=name,
             nb_elements=nb_elements,
+        )
+        return folder_path, file_name
+
+    def add_path_info(
+        self,
+        output_file,
+        mode,
+        entity,
+        output_type,
+        extension="",
+        separator="/",
+        **path_args,
+    ):
+        folder_path, file_name = self.get_path_info(
+            output_file["revision"],
+            mode,
+            entity,
+            output_type,
+            separator=separator,
+            **path_args,
         )
 
         output_file = files_service.update_output_file(
@@ -729,6 +753,21 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
             else:
                 person = persons_service.get_person(args["person_id"])
 
+            path_args = {
+                "task_type": task_type,
+                "name": args["name"],
+                "representation": args["representation"],
+                "separator": args["sep"],
+            }
+            # Refuse a missing or wrong file tree before the file exists.
+            self.get_path_info(
+                1,
+                "output",
+                asset_instance,
+                temporal_entity,
+                output_type,
+                **path_args,
+            )
             output_file = files_service.create_new_output_revision(
                 asset_instance["asset_id"],
                 working_file_id,
@@ -752,12 +791,8 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
                 asset_instance,
                 temporal_entity,
                 output_type,
-                task_type=task_type,
-                name=args["name"],
                 extension=args["extension"],
-                representation=args["representation"],
-                nb_elements=int(args["nb_elements"]),
-                separator=args["sep"],
+                **path_args,
             )
         except OutputTypeNotFoundException:
             return {"message": "Cannot find given output type."}, 400
@@ -772,18 +807,16 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
         body = validation.validate_request_body(NewOutputFileSchema)
         return body.model_dump()
 
-    def add_path_info(
+    def get_path_info(
         self,
-        output_file,
+        revision,
         mode,
         asset_instance,
         temporal_entity,
         output_type,
         task_type=None,
         name="main",
-        extension="",
         representation="",
-        nb_elements=1,
         separator="/",
     ):
         folder_path = file_tree_service.get_instance_folder_path(
@@ -791,7 +824,7 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
             temporal_entity,
             mode=mode,
             output_type=output_type,
-            revision=output_file["revision"],
+            revision=revision,
             task_type=task_type,
             representation=representation,
             name=name,
@@ -801,10 +834,32 @@ class NewInstanceOutputFileResource(MethodView, ArgsMixin):
             asset_instance,
             temporal_entity,
             mode=mode,
-            revision=output_file["revision"],
+            revision=revision,
             output_type=output_type,
             task_type=task_type,
             name=name,
+        )
+        return folder_path, file_name
+
+    def add_path_info(
+        self,
+        output_file,
+        mode,
+        asset_instance,
+        temporal_entity,
+        output_type,
+        extension="",
+        separator="/",
+        **path_args,
+    ):
+        folder_path, file_name = self.get_path_info(
+            output_file["revision"],
+            mode,
+            asset_instance,
+            temporal_entity,
+            output_type,
+            separator=separator,
+            **path_args,
         )
 
         output_file = files_service.update_output_file(

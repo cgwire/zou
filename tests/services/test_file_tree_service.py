@@ -1233,6 +1233,11 @@ class GuessFromPathTestCase(FileTreeTestCase):
             },
         )
 
+    def test_a_project_without_a_tree_is_refused(self):
+        self.project.update({"file_tree": None})
+        with self.assertRaises(MalformedFileTreeException):
+            self.guess("/simple")
+
     def test_the_style_key_of_a_tree_is_not_a_template(self):
         """
         The style sits among the templates of folder_path: a path element
