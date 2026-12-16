@@ -267,27 +267,21 @@ def migrate_plugin_db(plugin_path, message):
             del sys.modules[module_name]
 
 
-def run_plugin_migrations(plugin_path, plugin):
+def run_plugin_migrations(plugin_path):
     """
     Run the plugin migrations up to head with the shared Alembic
-    template. Then store the head revision on `plugin` (a DB write).
-    Return the head revision.
+    template. Return the head revision.
     """
     alembic_cfg = _build_plugin_alembic_config(plugin_path)
     command.upgrade(alembic_cfg, "head")
 
     script = command.ScriptDirectory.from_config(alembic_cfg)
-    head_revision = script.get_current_head()
-
-    plugin.update({"revision": head_revision})
-
-    return head_revision
+    return script.get_current_head()
 
 
 def downgrade_plugin_migrations(plugin_path):
     """
-    Downgrade the plugin migrations to base. If the downgrade fails, log
-    the error and do not raise it.
+    Downgrade the plugin migrations to base.
     """
     plugin_path = Path(plugin_path)
     manifest = PluginManifest.from_plugin_path(plugin_path)

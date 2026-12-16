@@ -99,20 +99,51 @@ class PluginsServiceTestCase(ApiDBTestCase):
         plugin = Plugin.query.filter_by(plugin_id="test_plugin").first()
         self.assertEqual(plugin.version, "0.2.0")
 
-    def test_installing_an_older_version_warns_and_still_installs(self):
-        """
-        Without force, a version that is not newer only draws a warning: the
-        install goes through and the row takes the older version. Worth
-        stating plainly, the message reads like a refusal.
-        """
+    def test_an_older_version_needs_force(self):
         self.a_plugin_row("test_plugin", "0.2.0")
         plugin_path = self._create_test_plugin("test_plugin", "0.1.0")
 
-        result = plugins_service.install_plugin(str(plugin_path))
+        with self.assertRaises(ValueError):
+            plugins_service.install_plugin(str(plugin_path))
+        plugin = Plugin.query.filter_by(plugin_id="test_plugin").first()
+        self.assertEqual(plugin.version, "0.2.0")
+        self.assertFalse((self.plugin_folder / "test_plugin").exists())
 
+        result = plugins_service.install_plugin(str(plugin_path), force=True)
         self.assertEqual(result["version"], "0.1.0")
+
+    def test_a_failed_migration_keeps_the_installed_version(self):
+        plugin_path = self._create_test_plugin("test_plugin", "0.1.0")
+        plugins_service.install_plugin(str(plugin_path))
+        shutil.rmtree(plugin_path)
+        plugin_path = self._create_test_plugin("test_plugin", "0.2.0")
+
+        with patch.object(
+            plugins_service,
+            "run_plugin_migrations",
+            side_effect=RuntimeError("broken migration"),
+        ):
+            with self.assertRaises(RuntimeError):
+                plugins_service.install_plugin(str(plugin_path))
+
         plugin = Plugin.query.filter_by(plugin_id="test_plugin").first()
         self.assertEqual(plugin.version, "0.1.0")
+        manifest = PluginManifest.from_plugin_path(
+            self.plugin_folder / "test_plugin"
+        )
+        self.assertEqual(manifest.version, "0.1.0")
+
+    def test_an_upgrade_removes_the_files_of_the_former_version(self):
+        plugin_path = self._create_test_plugin("test_plugin", "0.1.0")
+        (plugin_path / "former.py").touch()
+        plugins_service.install_plugin(str(plugin_path))
+        (plugin_path / "former.py").unlink()
+
+        plugins_service.install_plugin(str(plugin_path))
+
+        installed_path = self.plugin_folder / "test_plugin"
+        self.assertTrue((installed_path / "manifest.toml").exists())
+        self.assertFalse((installed_path / "former.py").exists())
 
     @patch("zou.app.services.plugins_service.download_zip_url")
     def test_install_plugin_from_zip_url(self, mock_download):
@@ -136,7 +167,7 @@ class PluginsServiceTestCase(ApiDBTestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result["plugin_id"], "test_plugin")
         self.assertEqual(result["version"], "0.1.0")
-        mock_download.assert_called_once_with(url)
+        self.assertEqual(mock_download.call_args.args[0], url)
 
         installed_path = self.plugin_folder / "test_plugin"
         self.assertTrue(installed_path.exists())
@@ -155,10 +186,10 @@ class PluginsServiceTestCase(ApiDBTestCase):
         result = plugins_service.install_plugin(url)
 
         self.assertEqual(result["plugin_id"], "test_plugin")
-        mock_clone.assert_called_once_with(url)
+        self.assertEqual(mock_clone.call_args.args[0], url)
         self.assertTrue((self.plugin_folder / "test_plugin").exists())
         # What was cloned is a working copy: it goes when the install ends.
-        self.assertFalse(clone_root.exists())
+        self.assertFalse(Path(mock_clone.call_args.args[1]).exists())
 
     def test_install_plugin_nonexistent_path(self):
         with self.assertRaises(FileNotFoundError):

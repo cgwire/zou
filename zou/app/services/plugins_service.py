@@ -1,7 +1,7 @@
 import importlib
 import logging
-import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import semver
@@ -26,9 +26,11 @@ def install_plugin(path, force=False):
     Install a plugin. The source can be a local path, a zip file or a git
     repository URL. The steps are:
     - Call the pre_install hook.
-    - Create the plugin folder and copy the files into it.
     - Run the migrations.
+    - Replace the plugin folder and write the database entry.
     - Call the post_install hook.
+    If the version is older than the installed one, raise ValueError, unless
+    force is set.
     """
     is_zip_url = path.startswith(("http://", "https://")) and path.endswith(
         ".zip"
@@ -37,74 +39,73 @@ def install_plugin(path, force=False):
         ("http://", "https://", "git://", "ssh://", "git@")
     )
 
-    temp_dir = None
     try:
-        if is_zip_url:
-            zip_path = download_zip_url(path)
-            temp_dir = zip_path.parent
-            path = zip_path
-        elif is_git_url:
-            cloned_path = clone_git_repo(path)
-            temp_dir = cloned_path.parent
-            path = cloned_path
-        else:
-            path = Path(path)
-            if not path.exists():
-                raise FileNotFoundError(
-                    f"Plugin path '{path}' does not exist."
-                )
-
-        manifest = PluginManifest.from_plugin_path(path)
-        plugin = Plugin.get_by(plugin_id=manifest.id)
-
-        _run_plugin_hook(manifest.id, path, "pre_install", manifest)
-
-        if plugin is not None:
-            current = semver.Version.parse(plugin.version)
-            new = semver.Version.parse(str(manifest.version))
-            logger.info(
-                f"[Plugins] Upgrading {manifest.id}"
-                f" from {current} to {new}..."
-            )
-            if not force and new <= current:
-                logger.warning(
-                    f"⚠️  [Plugins] Version {new} is not newer"
-                    f" than {current}."
-                )
-            plugin.update(manifest.to_model_dict())
-            logger.info(f"[Plugins] Plugin {manifest.id} upgraded.")
-        else:
-            logger.info(f"[Plugins] Installing plugin {manifest.id}...")
-            plugin = Plugin.create(**manifest.to_model_dict())
-            logger.info(f"[Plugins] Plugin {manifest.id} installed.")
-
-        logger.info(
-            f"[Plugins] Running database migrations for {manifest.id}..."
-        )
-        plugin_path = install_plugin_files(
-            path, Path(config.PLUGIN_FOLDER) / manifest.id
-        )
-        run_plugin_migrations(plugin_path, plugin)
-        logger.info(
-            f"[Plugins] Database migrations for {manifest.id} applied."
-        )
-
-        # Get the plugin instance again after the migrations. The Alembic
-        # operations can detach it from the session.
-        plugin = Plugin.get_by(plugin_id=manifest.id)
-
-        _run_plugin_hook(manifest.id, plugin_path, "post_install", manifest)
-
-        print_added_routes(plugin.plugin_id, plugin_path)
-        return plugin.serialize()
+        with tempfile.TemporaryDirectory(prefix="zou_plugin_") as temp_dir:
+            if is_zip_url:
+                path = download_zip_url(path, temp_dir)
+            elif is_git_url:
+                path = clone_git_repo(path, temp_dir)
+            else:
+                path = Path(path)
+                if not path.exists():
+                    raise FileNotFoundError(
+                        f"Plugin path '{path}' does not exist."
+                    )
+            return _install_plugin_from_path(path, Path(temp_dir), force)
     except Exception:
         logger.warning(
             "❌ [Plugins] An error occurred while installing/updating plugin"
         )
         raise
-    finally:
-        if temp_dir and Path(temp_dir).exists():
-            shutil.rmtree(temp_dir)
+
+
+def _install_plugin_from_path(path, temp_dir, force):
+    manifest = PluginManifest.from_plugin_path(path)
+    plugin = Plugin.get_by(plugin_id=manifest.id)
+    if plugin is not None:
+        current = semver.Version.parse(plugin.version)
+        new = semver.Version.parse(str(manifest.version))
+        if not force and new < current:
+            raise ValueError(
+                f"Version {new} of plugin '{manifest.id}' is older than the "
+                f"installed one ({current}). Use --force to install it."
+            )
+        logger.info(
+            f"[Plugins] Upgrading {manifest.id} from {current} to {new}..."
+        )
+    else:
+        logger.info(f"[Plugins] Installing plugin {manifest.id}...")
+
+    # The hooks import the plugin by its ID, so the folder has this name.
+    staged_path = install_plugin_files(
+        path, temp_dir / "staged_plugin" / manifest.id
+    )
+    _run_plugin_hook(manifest.id, staged_path, "pre_install", manifest)
+
+    # The files and the database entry come after the migrations: if a
+    # migration fails, the installed version stays as it was.
+    logger.info(f"[Plugins] Running database migrations for {manifest.id}...")
+    revision = run_plugin_migrations(staged_path)
+    logger.info(f"[Plugins] Database migrations for {manifest.id} applied.")
+
+    plugin_path = Path(config.PLUGIN_FOLDER) / manifest.id
+    uninstall_plugin_files(plugin_path)
+    install_plugin_files(staged_path, plugin_path)
+
+    plugin_data = {**manifest.to_model_dict(), "revision": revision}
+    # Get the plugin instance again after the migrations. The Alembic
+    # operations can detach it from the session.
+    plugin = Plugin.get_by(plugin_id=manifest.id)
+    if plugin is None:
+        plugin = Plugin.create(**plugin_data)
+    else:
+        plugin.update(plugin_data)
+    logger.info(f"[Plugins] Plugin {manifest.id} installed.")
+
+    _run_plugin_hook(manifest.id, plugin_path, "post_install", manifest)
+
+    print_added_routes(plugin.plugin_id, plugin_path)
+    return plugin.serialize()
 
 
 def uninstall_plugin(plugin_id):
@@ -179,6 +180,9 @@ def _import_plugin_module(plugin_id, plugin_path):
         # The import can fail on a reinstall (for example, the SQLAlchemy
         # table is already defined). If the partially loaded module exists,
         # return it.
+        logger.warning(
+            f"⚠️  [Plugins] Import of {plugin_id} failed.", exc_info=True
+        )
         if plugin_id in sys.modules:
             return sys.modules[plugin_id]
         return None
