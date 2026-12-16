@@ -1,5 +1,7 @@
 import copy
+import itertools
 import os
+import re
 import tempfile
 
 from tests.base import ApiDBTestCase
@@ -12,6 +14,12 @@ from zou.app.exceptions import (
 from zou.app.models.entity import Entity
 from zou.app.models.task_type import TaskType
 from zou.app.services import file_tree_service, files_service
+
+KNOWN_TOKENS = {"OutputFile", "WorkingFile", "Revision"} | {
+    value
+    for name, value in vars(file_tree_service.PathTokens).items()
+    if name.isupper()
+}
 
 
 class FileTreeTestCase(ApiDBTestCase):
@@ -100,6 +108,17 @@ class TreeLookupTestCase(FileTreeTestCase):
             self.asset.serialize()
         )
         self.assertEqual(project["name"], self.project.name)
+
+    def test_the_supplied_trees_use_known_tokens(self):
+        for tree_name in ["default", "simple"]:
+            tree = file_tree_service.get_tree_from_file(tree_name)
+            for mode, part in itertools.product(
+                tree, ["folder_path", "file_name"]
+            ):
+                for template in tree[mode].get(part, {}).values():
+                    for token in re.findall("<([^>]*)>", template):
+                        with self.subTest(tree=tree_name, token=token):
+                            self.assertIn(token.split(".")[0], KNOWN_TOKENS)
 
     def test_the_root_path_is_the_mountpoint_and_the_root(self):
         tree = file_tree_service.get_tree_from_file("simple")
