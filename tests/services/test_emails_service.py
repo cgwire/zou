@@ -216,11 +216,25 @@ class EmailsServiceTestCase(ApiDBTestCase):
 
     def test_build_messages_carries_the_production_name(self):
         messages = emails_service._build_messages(
-            "email", "slack", "discord", self.project.serialize()
+            "email",
+            lambda link: f"See {link}.",
+            "https://kitsu/t",
+            "Task",
+            self.project.serialize(),
         )
 
         self.assertEqual(
             messages["mattermost_message"]["project_name"], self.project.name
+        )
+        self.assertEqual(
+            messages["slack_message"], "See <https://kitsu/t|Task>."
+        )
+        self.assertEqual(
+            messages["mattermost_message"]["message"],
+            messages["slack_message"],
+        )
+        self.assertEqual(
+            messages["discord_message"], "See [Task](https://kitsu/t)."
         )
 
 
