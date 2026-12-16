@@ -9,6 +9,8 @@ verify_jwt_in_request: signature, expiry, token type, blocklist and user
 lookup (account found, active, 2FA configured if it is mandatory).
 """
 
+from urllib.parse import urlsplit
+
 import jwt
 from flask import g
 from flask_jwt_extended import decode_token
@@ -24,6 +26,7 @@ from flask_jwt_extended.internal_utils import (
 from flask_jwt_extended.view_decorators import _load_user
 from werkzeug.exceptions import Unauthorized
 
+from zou.app import config
 from zou.app.exceptions import (
     InactiveUserException,
     TwoFactorAuthenticationRequiredException,
@@ -33,6 +36,28 @@ MISSING_TOKEN_MESSAGE = (
     "Missing access token: send the Kitsu cookie, an Authorization header, "
     'or {"token": "<access token>"} in the socket.io auth payload.'
 )
+
+
+def is_trusted_origin(headers):
+    """
+    Tell if the page that opens the connection is a page of this instance.
+    The browsers send the cookie with the WebSocket handshake of any page of
+    the same site, for example a neighbour subdomain, and CORS does not apply
+    to a WebSocket. A client that is not a browser sends no origin, or the
+    host that it connects to. Compare the host names only: the proxies can
+    remove the port and change the scheme.
+    """
+    origin = headers.get("Origin")
+    if not origin or origin in config.CORS_ALLOWED_ORIGINS:
+        return True
+    hosts = [
+        headers.get("Host"),
+        headers.get("X-Forwarded-Host"),
+        config.DOMAIN_NAME,
+    ]
+    return urlsplit(origin).hostname in [
+        urlsplit(f"//{host}").hostname for host in hosts if host
+    ]
 
 
 def socket_token(auth):

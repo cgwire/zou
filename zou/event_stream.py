@@ -45,6 +45,7 @@ from zou.app import config, create_app
 from zou.app.utils.redis import get_redis_url
 from zou.app.utils.socket_auth import (
     auth_error_message,
+    is_trusted_origin,
     load_socket_token,
     socket_token,
 )
@@ -265,14 +266,16 @@ def authenticated(handler):
 def connected(auth):
     """
     Accept the handshake request (cookie or header), else the access token
-    of the auth payload. A refused connection gets the reason in its
+    of the auth payload. Do not read the cookie if a page of another site
+    opens the connection. A refused connection gets the reason in its
     connect_error. To refuse, raise the ConnectionRefusedError of
     flask_socketio. Flask-SocketIO sends any other exception, the builtin
     one too, to on_error and then accepts the connection.
     """
     try:
+        trusted = is_trusted_origin(request.headers)
         try:
-            verify_jwt_in_request()
+            verify_jwt_in_request(locations=None if trusted else ["headers"])
         except Exception as request_error:
             token = socket_token(auth)
             if token is None:

@@ -1,4 +1,5 @@
 import datetime
+from unittest import mock
 
 from flask_jwt_extended import create_access_token, decode_token
 from flask_jwt_extended.exceptions import (
@@ -11,6 +12,7 @@ from werkzeug.exceptions import Unauthorized
 
 from tests.base import ApiDBTestCase
 
+from zou.app import config
 from zou.app.exceptions import (
     InactiveUserException,
     TwoFactorAuthenticationRequiredException,
@@ -20,6 +22,7 @@ from zou.app.utils import fields
 from zou.app.utils.socket_auth import (
     MISSING_TOKEN_MESSAGE,
     auth_error_message,
+    is_trusted_origin,
     load_socket_token,
     socket_token,
 )
@@ -129,3 +132,21 @@ class SocketAuthTestCase(ApiDBTestCase):
             additional_claims={"identity_type": "person"},
         )
         self.assertRefused(token, Unauthorized, "Unknown account.")
+
+    @mock.patch.object(config, "DOMAIN_NAME", "kitsu.studio.com")
+    @mock.patch.object(config, "CORS_ALLOWED_ORIGINS", ["https://tool.com"])
+    def test_the_origins_that_can_use_the_cookie(self):
+        for origin, is_trusted in [
+            (None, True),
+            ("https://kitsu.studio.com", True),
+            ("http://127.0.0.1:8080", True),
+            ("https://tool.com", True),
+            ("https://blog.studio.com", False),
+            ("https://kitsu.studio.com.evil.com", False),
+            ("null", False),
+        ]:
+            with self.subTest(origin=origin):
+                headers = {"Host": "127.0.0.1:5001"}
+                if origin is not None:
+                    headers["Origin"] = origin
+                self.assertEqual(is_trusted_origin(headers), is_trusted)
