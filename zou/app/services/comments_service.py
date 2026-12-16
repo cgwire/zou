@@ -1433,16 +1433,22 @@ def prepare_query(task_id, is_client, is_manager):
     )
     if not is_manager and not is_client:
         task = tasks_service.get_task(task_id)
-        query = query.outerjoin(
-            ProjectPersonLink,
-            and_(
-                ProjectPersonLink.person_id == Person.id,
-                ProjectPersonLink.project_id == task["project_id"],
-            ),
-        ).filter(
-            func.coalesce(ProjectPersonLink.role, Person.role) != "client"
-        )
+        query = _filter_out_client_authors(query, task["project_id"])
     return query
+
+
+def _filter_out_client_authors(query, project_id):
+    """
+    Remove the comments of the clients of the given project from a comment
+    query that joins the author.
+    """
+    return query.outerjoin(
+        ProjectPersonLink,
+        and_(
+            ProjectPersonLink.person_id == Person.id,
+            ProjectPersonLink.project_id == project_id,
+        ),
+    ).filter(func.coalesce(ProjectPersonLink.role, Person.role) != "client")
 
 
 def remove_client_replies(comments, project_id):
@@ -1698,21 +1704,44 @@ def get_comment_preview_file(task_id, comment_id, preview_file_id):
     return preview_file.serialize()
 
 
-def get_comments_for_project(project_id, page=0, limit=None, cursor_id=None):
+def get_comments_for_project(
+    project_id, page=0, limit=None, cursor_id=None, with_clients=True
+):
     """
     Return all comments of the given project, a page of them, or the comments
-    after a cursor (see query_utils.get_paginated_results).
+    after a cursor (see query_utils.get_paginated_results). If with_clients is
+    False, remove the comments and the replies that the clients write.
     """
     query = (
         Comment.query.join(Task, Task.id == Comment.object_id)
         .filter(Task.project_id == project_id)
         .order_by(Comment.updated_at.desc())
     )
+    if not with_clients:
+        query = _filter_out_client_authors(
+            query.join(Person, Comment.person_id == Person.id), project_id
+        )
     result = query_utils.get_paginated_results(
         query, page, limit, cursor_id=cursor_id
     )
     comments = result["data"] if isinstance(result, dict) else result
     _add_relation_ids_to_comments(comments)
+    if not with_clients:
+        attachment_file_map = (
+            attachment_files_service.build_attachment_map_for_comments(
+                [comment["id"] for comment in comments]
+            )
+        )
+        for comment in comments:
+            comment["attachment_files"] = attachment_file_map.get(
+                comment["id"], []
+            )
+        remove_client_replies(comments, project_id)
+        for comment in comments:
+            comment["attachment_files"] = [
+                attachment_file["id"]
+                for attachment_file in comment["attachment_files"]
+            ]
     return result
 
 

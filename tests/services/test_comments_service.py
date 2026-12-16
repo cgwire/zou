@@ -1548,6 +1548,37 @@ class CommentReaderTestCase(TaskTestCase):
         for attr in ("previews", "mentions", "attachment_files"):
             self.assertEqual(len(listed[attr]), 1)
 
+    def test_project_comments_without_the_ones_of_the_clients(self):
+        client = self.generate_fixture_user_client()
+        projects_service.add_team_member(self.project_id, client["id"])
+        self.generate_fixture_comment(person=client)
+        comment_id = self.generate_fixture_comment()["id"]
+        comments_service.reply_comment(comment_id, "Studio", self.person_id)
+        reply = comments_service.reply_comment(
+            comment_id, "Client", client["id"]
+        )
+        kept = AttachmentFile.create(
+            name="ref", extension="png", comment_id=comment_id
+        )
+        AttachmentFile.create(
+            name="client",
+            extension="png",
+            comment_id=comment_id,
+            reply_id=reply["id"],
+        )
+
+        self.assertEqual(
+            len(comments_service.get_comments_for_project(self.project_id)), 2
+        )
+        (listed,) = comments_service.get_comments_for_project(
+            self.project_id, with_clients=False
+        )
+        self.assertEqual(listed["id"], comment_id)
+        self.assertEqual(
+            [reply["text"] for reply in listed["replies"]], ["Studio"]
+        )
+        self.assertEqual(listed["attachment_files"], [str(kept.id)])
+
     def test_a_preview_added_to_a_comment_takes_the_task_lock(self):
         # The next revision and position are read then written: two
         # uploads at once on the same task would pick the same ones.

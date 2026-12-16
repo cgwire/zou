@@ -119,3 +119,23 @@ class DirectRoleReadTestCase(ApiDBTestCase):
         self.make_comment(str(self.person.id))
         comment_map = tasks_service.get_last_comment_map([str(self.task.id)])
         self.assertEqual(comment_map, {})
+
+
+class ProjectCommentsTestCase(ApiDBTestCase):
+    def test_an_artist_lists_no_comment_of_a_client(self):
+        self.generate_fixture_project()
+        self.generate_fixture_task()
+        path = f"data/projects/{self.project.id}/comments"
+        for person in [
+            self.generate_fixture_user_client(),
+            self.generate_fixture_user_cg_artist(),
+        ]:
+            projects_service.add_team_member(self.project.id, person["id"])
+            self.generate_fixture_comment(person=person)
+        self.assertEqual(len(self.get(path)), 2)
+
+        self.log_in_cg_artist()
+        self.assertEqual(
+            [comment["person_id"] for comment in self.get(path)],
+            [self.user_cg_artist["id"]],
+        )
