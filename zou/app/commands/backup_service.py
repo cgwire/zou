@@ -35,29 +35,35 @@ def generate_db_backup(host, port, user, password, database, filename):
     return the file name.
 
     If pg_dump exits with a non-zero code, raise BackupFailedException.
-    The data that pg_dump wrote before the failure is a truncated dump that
-    you cannot restore, so the function does not return its file name.
+    The data that pg_dump wrote before a failure is a truncated dump that
+    you cannot restore, so the function removes the file.
     """
     cmd = ["pg_dump", "-h", host, "-p", port, "-U", user, database]
-    with gzip.open(filename, "wb") as f:
-        popen = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            universal_newlines=True,
-            env={"PGPASSWORD": password},
-        )
+    try:
+        with gzip.open(filename, "wb") as f:
+            popen = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                universal_newlines=True,
+                # Keep PATH, and the PG* variables such as PGSSLMODE.
+                env={**os.environ, "PGPASSWORD": password},
+            )
 
-        for stdout_line in iter(popen.stdout.readline, ""):
-            f.write(stdout_line.encode("utf-8"))
+            for stdout_line in iter(popen.stdout.readline, ""):
+                f.write(stdout_line.encode("utf-8"))
 
-        popen.stdout.close()
-        return_code = popen.wait()
+            popen.stdout.close()
+            return_code = popen.wait()
 
-    if return_code != 0:
-        raise BackupFailedException(
-            f"pg_dump exited with code {return_code} while dumping "
-            f"{database}, {filename} is incomplete."
-        )
+        if return_code != 0:
+            raise BackupFailedException(
+                f"pg_dump exited with code {return_code} while dumping "
+                f"{database}."
+            )
+    except Exception:
+        if os.path.exists(filename):
+            os.remove(filename)
+        raise
     return filename
 
 

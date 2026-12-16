@@ -89,6 +89,14 @@ class GenerateDbBackupTestCase(unittest.TestCase):
         # dump_database would upload it to the store and drop the local copy.
         with self.assertRaises(BackupFailedException):
             self.run_backup(["CREATE TABLE a;\n"], 1)
+        self.assertFalse(os.path.exists(self.filename))
+
+    def test_the_process_keeps_the_environment(self):
+        with mock.patch.dict(os.environ, {"PGSSLMODE": "require"}):
+            _, popen = self.run_backup(["x\n"], 0)
+        env = popen.call_args.kwargs["env"]
+        self.assertEqual(env["PGSSLMODE"], "require")
+        self.assertIn("PATH", env)
 
 
 class UploadTestCase(ApiDBTestCase):
