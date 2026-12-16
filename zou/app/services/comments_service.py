@@ -1051,6 +1051,15 @@ def _send_ack_event(project_id, comment, user_id, name="acknowledge"):
     )
 
 
+def _lock_replies(comment):
+    """
+    Read the replies of the comment again and lock its row until the next
+    commit. The replies are one JSON value: without the lock, the second of
+    two replies sent together erases the first one.
+    """
+    db.session.refresh(comment, ["replies"], with_for_update=True)
+
+
 def reply_comment(comment_id, text, person_id=None, files=None):
     """
     Add a reply entry to the JSONB field of the given comment model, with its
@@ -1065,8 +1074,6 @@ def reply_comment(comment_id, text, person_id=None, files=None):
         person = persons_service.get_person(person_id)
     comment = get_comment_raw(comment_id)
     task = tasks_service.get_task(str(comment.object_id), relations=True)
-    if comment.replies is None:
-        comment.replies = []
 
     reply = {
         "id": str(fields.gen_uuid()),
@@ -1077,9 +1084,8 @@ def reply_comment(comment_id, text, person_id=None, files=None):
         "department_mentions": get_comment_department_mention_ids(text),
         "created_at": date_helpers.get_now(),
     }
-    replies = list(comment.replies)
-    replies.append(reply)
-    comment.update({"replies": replies})
+    _lock_replies(comment)
+    comment.update({"replies": [*(comment.replies or []), reply]})
     comment_dict = comment.serialize(relations=True)
     if len(files.keys()) > 0:
         _, new_attachment_files = add_attachments_to_comment(
@@ -1131,10 +1137,9 @@ def delete_reply(comment_id, reply_id):
                 attachment_files_service.remove_attachment_file_by_id(
                     str(attachment_file.id)
                 )
-    if comment.replies is None:
-        comment.replies = []
+    _lock_replies(comment)
     comment.replies = [
-        reply for reply in comment.replies if reply["id"] != reply_id
+        reply for reply in comment.replies or [] if reply["id"] != reply_id
     ]
     comment.save()
     clear_comment_cache(comment_id)

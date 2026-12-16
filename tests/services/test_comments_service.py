@@ -1,7 +1,10 @@
+import json
 import os
 import tempfile
 from unittest import mock
 from unittest.mock import patch
+
+from sqlalchemy import text
 
 from tests.blueprints.comments.base import (
     ClientCommentTestCase,
@@ -12,6 +15,7 @@ from tests.services.cases import (
     PreviewFileTestCase,
     TaskTestCase,
 )
+from zou.app import db
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.comment import Comment
 from zou.app.models.news import News
@@ -737,6 +741,51 @@ class ReplyTestCase(CommentsTestCase):
             reply["department_mentions"],
             [str(self.department_animation.id)],
         )
+
+    def test_a_reply_posted_at_the_same_time_is_kept(self):
+        """
+        Another request writes its reply between the read and the write of
+        this one: the raw SQL update is not seen by the loaded comment.
+        """
+        comment = self.comment()
+        kept = comments_service.reply_comment(
+            comment["id"], "kept", person_id=self.user["id"]
+        )
+        other = {**kept, "id": str(fields.gen_uuid()), "text": "other"}
+        read_comment = comments_service.get_comment_raw
+
+        def read_then_get_overtaken(comment_id):
+            row = read_comment(comment_id)
+            self.assertIsNotNone(row.replies)
+            db.session.execute(
+                text(
+                    "UPDATE comment SET replies = replies || "
+                    "CAST(:reply AS jsonb) WHERE id = :id"
+                ),
+                {"reply": json.dumps([other]), "id": comment_id},
+            )
+            return row
+
+        def ids():
+            return [
+                reply["id"] for reply in read_comment(comment["id"]).replies
+            ]
+
+        with patch.object(
+            comments_service, "get_comment_raw", read_then_get_overtaken
+        ):
+            mine = comments_service.reply_comment(
+                comment["id"], "mine", person_id=self.user["id"]
+            )
+        self.assertEqual(ids(), [kept["id"], other["id"], mine["id"]])
+
+        other["id"] = str(fields.gen_uuid())
+        with patch.object(
+            comments_service, "get_comment_raw", read_then_get_overtaken
+        ):
+            comments_service.delete_reply(comment["id"], kept["id"])
+        self.assertIn(other["id"], ids())
+        self.assertNotIn(kept["id"], ids())
 
     def test_a_reply_is_announced(self):
         comment = self.comment()
