@@ -167,6 +167,8 @@ def get_paginated_results(
         return serialize(apply_cursor(query, cursor_id, limit).all())
     else:
         limit = limit or config.NB_RECORDS_PER_PAGE
+        if limit < 0:
+            raise WrongParameterException("limit must be a positive integer.")
         total = query.count()
         offset = (page - 1) * limit
 
