@@ -105,6 +105,20 @@ class ImportShotgunShotTestCase(ShotgunTestCase):
         self.assertEqual(shot["data"]["fps"], "25")
         self.assertEqual(shot["data"]["sg_custom_field"], "test")
 
+    def test_a_refused_shot_does_not_stop_the_import(self):
+        self.load_fixture("projects")
+        self.spare_fixtures_from_rollbacks()
+        too_long = {**self.sg_shot, "id": 2, "code": "S" * 500}
+        not_formatted = {**self.sg_shot, "id": 3, "project": None}
+
+        shots = self.post(
+            "/import/shotgun/shots",
+            [too_long, not_formatted, self.sg_shot],
+            200,
+        )
+
+        self.assertEqual([shot["name"] for shot in shots], ["SH03"])
+
     def test_remove_shots(self):
         self.load_fixture("projects")
         self.load_fixture("sequences")

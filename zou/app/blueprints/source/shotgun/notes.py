@@ -7,6 +7,9 @@ from zou.app.blueprints.source.shotgun.base import (
     BaseImportShotgunResource,
     ImportRemoveShotgunBaseResource,
 )
+from zou.app.blueprints.source.shotgun.exception import (
+    ShotgunEntryImportFailed,
+)
 from zou.app.models.comment import Comment
 from zou.app.models.person import Person
 from zou.app.models.task import Task
@@ -40,6 +43,10 @@ class ImportShotgunNotesResource(BaseImportShotgunResource):
     def extract_data(self, sg_note):
         task = Task.get_by(shotgun_id=sg_note["tasks"][0]["id"])
         person_id = self.person_ids.get(sg_note["user"]["id"], None)
+        if person_id is None:
+            raise ShotgunEntryImportFailed(
+                f"Note {sg_note['id']}: its author is not imported."
+            )
         date = datetime.datetime.strptime(
             sg_note["created_at"][:19], "%Y-%m-%dT%H:%M:%S"
         )

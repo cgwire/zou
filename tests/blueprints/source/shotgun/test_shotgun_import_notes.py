@@ -74,3 +74,16 @@ class ImportShotgunTaskTestCase(ShotgunTestCase):
         self.assertEqual(response["removed_instance_id"], note["id"])
         self.notes = self.get(f"data/comments?shotgun_id={self.sg_note['id']}")
         self.assertEqual(self.notes, [])
+
+    def test_a_note_of_an_unknown_author_is_skipped(self):
+        self.load_note()
+        sg_note = {
+            **self.sg_note,
+            "id": 2,
+            "user": {"type": "HumanUser", "id": 999, "name": "Unknown"},
+        }
+
+        notes = self.post("/import/shotgun/notes", [sg_note], 200)
+
+        self.assertEqual(notes, [])
+        self.assertEqual(len(self.get("data/comments")), 1)
