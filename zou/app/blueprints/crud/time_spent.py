@@ -88,8 +88,13 @@ class TimeSpentResource(BaseModelResource):
         """
         return super().delete(instance_id)
 
+    def pre_update(self, instance_dict, data):
+        self.previous_task_id = instance_dict["task_id"]
+        return data
+
     def post_update(self, instance_dict, data):
-        time_spents_service.update_task_duration(instance_dict["task_id"])
+        for task_id in {self.previous_task_id, instance_dict["task_id"]}:
+            time_spents_service.update_task_duration(task_id)
         return instance_dict
 
     def post_delete(self, instance_dict):

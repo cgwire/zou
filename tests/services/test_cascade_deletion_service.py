@@ -55,6 +55,7 @@ from zou.app.services import (
     edits_service,
     entity_types_service,
     shots_service,
+    time_spents_service,
 )
 
 UNKNOWN = "00000000-0000-0000-0000-000000000000"
@@ -444,6 +445,19 @@ class RemovePersonTestCase(DeletionTestCase):
             cascade_deletion_service.remove_person(person_id)
 
         self.assertIsNone(Person.get(person_id))
+
+    def test_the_tasks_lose_the_time_of_a_removed_person(self):
+        task_id = str(self.task.id)
+        person = Person.create(first_name="Jane", last_name="Doe")
+        for person_id, duration in [(person.id, 100), (self.person.id, 40)]:
+            time_spents_service.create_or_update_time_spent(
+                task_id, str(person_id), "2024-01-03", duration
+            )
+        self.assertEqual(Task.get(task_id).duration, 140)
+
+        cascade_deletion_service.remove_person(str(person.id))
+
+        self.assertEqual(Task.get(task_id).duration, 40)
 
     def test_remove_person_with_a_grouped_search_filter(self):
         """

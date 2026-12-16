@@ -2,6 +2,7 @@ import datetime
 import random
 
 from tests.base import ApiDBTestCase
+from zou.app.models.task import Task
 from zou.app.models.time_spent import TimeSpent
 from zou.app.utils import fields
 
@@ -63,6 +64,25 @@ class TimeSpentTestCase(ApiDBTestCase):
         time_spent_again = self.get(f"data/time-spents/{time_spent['id']}")
         self.assertEqual(data["duration"], time_spent_again["duration"])
         self.put_404(f"data/time-spents/{fields.gen_uuid()}", data)
+
+    def test_a_time_spent_moved_to_another_task_leaves_the_first_one(self):
+        first_task_id = str(self.task.id)
+        moved = self.get_first("data/time-spents")
+        left = (
+            sum(
+                time_spent.duration
+                for time_spent in TimeSpent.get_all_by(task_id=first_task_id)
+            )
+            - moved["duration"]
+        )
+        other_task_id = str(self.generate_fixture_task(name="Other").id)
+
+        self.put(f"data/time-spents/{moved['id']}", {"task_id": other_task_id})
+
+        self.assertAlmostEqual(Task.get(first_task_id).duration, left, 3)
+        self.assertAlmostEqual(
+            Task.get(other_task_id).duration, moved["duration"], 3
+        )
 
     def test_delete_time_spent(self):
         time_spents = self.get("data/time-spents")

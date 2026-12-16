@@ -41,7 +41,6 @@ from zou.app.models.project import Project
 from zou.app.models.schedule_item import ScheduleItem
 from zou.app.models.subscription import Subscription
 from zou.app.models.task import Task
-from zou.app.models.time_spent import TimeSpent
 from zou.app.models.working_file import WorkingFile
 from zou.app.services import (
     assets_service,
@@ -59,6 +58,7 @@ from zou.app.services import (
     playlists_service,
     search_filters_service,
     shots_service,
+    time_spents_service,
 )
 from zou.app.utils import events
 
@@ -410,7 +410,7 @@ def remove_person(person_id, force=True):
         DesktopLoginLog.delete_all_by(person_id=person_id)
         LoginLog.delete_all_by(person_id=person_id)
         Subscription.delete_all_by(person_id=person_id)
-        TimeSpent.delete_all_by(person_id=person_id)
+        time_spents_service.remove_time_spents(person_id=person_id)
         for project in Project.query.options(
             selectinload(Project.team)
         ).filter(Project.team.contains(person)):

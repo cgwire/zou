@@ -721,11 +721,29 @@ def remove_time_spents_covered_by_day_off(day_off):
     Python fall back to the reflected operator and silently inverts the
     interval, which then matches nothing beyond a one day long day off.
     """
-    TimeSpent.delete_all_by(
+    remove_time_spents(
         TimeSpent.date >= day_off.date,
         TimeSpent.date <= day_off.end_date,
         person_id=day_off.person_id,
     )
+
+
+def remove_time_spents(*criterions, **kw):
+    """
+    Delete the time spents that match the given filters. Then compute the
+    duration of their tasks again.
+    """
+    task_ids = [
+        str(task_id)
+        for (task_id,) in TimeSpent.query.filter(*criterions)
+        .filter_by(**kw)
+        .with_entities(TimeSpent.task_id)
+        .distinct()
+        if task_id is not None
+    ]
+    TimeSpent.delete_all_by(*criterions, **kw)
+    for task_id in task_ids:
+        update_task_duration(task_id)
 
 
 def get_timezoned_interval(start, end):
