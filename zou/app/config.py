@@ -266,7 +266,7 @@ LOG_FILE_NOT_FOUND = envtobool("LOG_FILE_NOT_FOUND", False)
 
 SENTRY_ENABLED = envtobool("SENTRY_ENABLED", False)
 SENTRY_DSN = os.getenv("SENTRY_DSN", "")
-SENTRY_SR = float(os.getenv("SENTRY_SR", 1.0))
+SENTRY_SR = float(os.getenv("SENTRY_SR", 0.1))
 SENTRY_DEBUG_URL = os.getenv("SENTRY_DEBUG_URL")
 
 SENTRY_KITSU_ENABLED = envtobool("SENTRY_KITSU_ENABLED", False)
