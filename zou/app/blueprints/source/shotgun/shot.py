@@ -60,6 +60,8 @@ class ImportShotgunShotsResource(BaseImportShotgunResource):
         data_field_content = {"frame_in": frame_in, "frame_out": frame_out}
         custom_fields.update(data_field_content)
         data["data"] = custom_fields
+        if sg_shot["sg_cut_duration"] is not None:
+            data["nb_frames"] = sg_shot["sg_cut_duration"]
         return data
 
     def get_project(self, sg_shot, project_map):
@@ -82,10 +84,14 @@ class ImportShotgunShotsResource(BaseImportShotgunResource):
 
     def extract_frame_range(self, sg_shot):
         frame_in = sg_shot["sg_cut_in"]
-        frame_out = frame_in
-        if frame_in is not None and sg_shot["sg_cut_duration"] is not None:
-            frame_out = sg_shot["sg_cut_in"] + sg_shot["sg_cut_duration"]
-        return (frame_in, frame_out)
+        frame_out = sg_shot.get("sg_cut_out")
+        duration = sg_shot["sg_cut_duration"]
+        if frame_out is None:
+            frame_out = frame_in
+            if frame_in is not None and duration:
+                # The out frame is the last frame of the shot.
+                frame_out = frame_in + duration - 1
+        return frame_in, frame_out
 
     def extract_assets(self, sg_shot):
         assets = []
