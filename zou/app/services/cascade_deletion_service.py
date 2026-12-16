@@ -172,12 +172,22 @@ def remove_episode(episode_id, force=False):
 
     episode = shots_service.get_episode_raw(episode_id)
     if force:
-        for sequence in Entity.get_all_by(parent_id=episode_id):
+        # Edits are also children of an episode.
+        for sequence in Entity.get_all_by(
+            parent_id=episode_id,
+            entity_type_id=entity_types_service.get_sequence_type()["id"],
+        ):
             remove_sequence(sequence.id, force=True)
+        for edit in Entity.get_all_by(
+            parent_id=episode_id,
+            entity_type_id=entity_types_service.get_edit_type()["id"],
+        ):
+            remove_edit(edit.id, force=True)
         for asset in Entity.get_all_by(source_id=episode_id):
             remove_asset(asset.id, force=True)
-        Playlist.delete_all_by(episode_id=episode_id)
         _remove_entity_dependents(episode_id)
+        for playlist in Playlist.get_all_by(episode_id=episode_id):
+            remove_playlist(playlist.id)
         ScheduleItem.delete_all_by(object_id=episode_id)
     try:
         episode.delete()

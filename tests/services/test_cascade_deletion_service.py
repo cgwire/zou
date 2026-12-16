@@ -25,6 +25,8 @@ from zou.app.models.comment import Comment
 from zou.app.models.entity import Entity, EntityLink
 from zou.app.models.output_file import OutputFile
 from zou.app.models.person import Person
+from zou.app.models.playlist import Playlist
+from zou.app.models.playlist_share_link import PlaylistShareLink
 from zou.app.models.preview_file import PreviewFile
 from zou.app.models.production_schedule_version import (
     ProductionScheduleVersion,
@@ -192,6 +194,22 @@ class RemoveEpisodeTestCase(DeletionTestCase):
     def test_remove_episode_not_found(self):
         with self.assertRaises(EpisodeNotFoundException):
             cascade_deletion_service.remove_episode(UNKNOWN)
+
+    def test_remove_episode_takes_its_edits_and_playlists(self):
+        edit_id = str(self.generate_fixture_edit(parent_id=self.episode.id).id)
+        playlist = self.generate_fixture_playlist(
+            "Dailies", episode_id=self.episode.id
+        )
+        playlist_id = playlist["id"]
+        PlaylistShareLink.create(
+            token="token", playlist_id=playlist_id, created_by=self.person.id
+        )
+
+        cascade_deletion_service.remove_episode(self.episode_id, force=True)
+
+        self.assertIsNone(Entity.get(self.episode_id))
+        self.assertIsNone(Entity.get(edit_id))
+        self.assertIsNone(Playlist.get(playlist_id))
 
     def test_removing_an_episode_leaves_the_other_one_alone(self):
         here = self.episode_id
