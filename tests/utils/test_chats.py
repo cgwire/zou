@@ -114,6 +114,18 @@ class SendToMattermostTestCase(unittest.TestCase):
         self.assertIn("ConnectionError", output)
         self.assertNotIn("abcdef123", output)
 
+    def test_a_redirect_is_an_error(self):
+        with mock.patch("requests.post") as post:
+            post.return_value.is_redirect = True
+            with self.assertLogs(chats.logger, "ERROR") as logs:
+                chats.send_to_mattermost(
+                    "https://mattermost.example.com/hooks/abcdef123",
+                    "john.doe",
+                    {"message": "m", "project_name": "p"},
+                )
+        self.assertFalse(post.call_args.kwargs["allow_redirects"])
+        self.assertIn("redirect", logs.output[0])
+
     def test_missing_webhook_or_userid_does_not_post(self):
         with mock.patch("requests.post") as post:
             chats.send_to_mattermost(None, "john.doe", {})

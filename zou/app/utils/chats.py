@@ -93,8 +93,13 @@ def send_to_mattermost(webhook, userid, message):
                         "/img/kitsu.b07d6464.png"
                     ),
                 }
-                response = requests.post(webhook, json=payload, timeout=30)
+                # A redirect could lead to a service of the internal network.
+                response = requests.post(
+                    webhook, json=payload, timeout=30, allow_redirects=False
+                )
                 response.raise_for_status()
+                if response.is_redirect:
+                    raise ValueError("the webhook answers with a redirect")
             except Exception as exception:
                 # The requests errors include the webhook URL, and its path
                 # is the secret: log a redacted message, not the traceback.
