@@ -869,6 +869,8 @@ def get_comment_mentions(project_id, text):
     Find the people mentions (@full name) in the text and return the matching
     person active records.
     """
+    if "@" not in text:
+        return []
     project = Project.get(project_id)
     return [
         person
@@ -893,6 +895,8 @@ def get_comment_department_mentions(text):
     department active records. All departments of the studio can be mentioned,
     whatever the production.
     """
+    if "@" not in text:
+        return []
     return [
         department
         for department in Department.query.all()
