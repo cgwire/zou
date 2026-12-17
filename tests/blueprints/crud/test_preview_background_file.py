@@ -461,3 +461,28 @@ class PreviewBackgroundFileTestCase(ApiDBTestCase):
         )
 
         self.assertTrue(self.is_default(background))
+
+    def test_a_refused_file_clears_the_cached_copies_of_a_new_background(
+        self,
+    ):
+        background = self.post(
+            "data/preview-background-files", {"name": "other"}
+        )
+        files_service.get_preview_background_file(background["id"])
+        files_service.get_preview_background_files()
+
+        self.upload_background(background, "th01.png", 400)
+
+        self.assertNotIn(
+            background["id"],
+            [
+                preview_background_file["id"]
+                for preview_background_file in (
+                    files_service.get_preview_background_files()
+                )
+            ],
+        )
+        self.upload_background(background, "sample.hdr", 404)
+        self.assertFalse(
+            file_store.exists_picture("preview-backgrounds", background["id"])
+        )

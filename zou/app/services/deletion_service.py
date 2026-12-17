@@ -475,8 +475,8 @@ def _restore_entity_main_preview(entity):
 def remove_empty_preview_background_file(preview_background_file_id):
     """
     Remove the preview background file that has the given ID if it never got a
-    file. After a refused upload, a background that already has a valid file
-    keeps it.
+    file, and its cached copies. After a refused upload, a background that
+    already has a valid file keeps it.
     """
     preview_background_file = PreviewBackgroundFile.get(
         preview_background_file_id
@@ -486,6 +486,9 @@ def remove_empty_preview_background_file(preview_background_file_id):
         and not preview_background_file.extension
     ):
         remove_preview_background_file(preview_background_file, force=True)
+        files_service.clear_preview_background_file_cache(
+            preview_background_file_id
+        )
 
 
 def remove_preview_background_file(preview_background_file, force=False):
