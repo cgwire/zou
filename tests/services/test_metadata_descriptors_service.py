@@ -1,4 +1,7 @@
+from unittest import mock
+
 from tests.base import ApiDBTestCase
+from zou.app import db
 from zou.app.exceptions import (
     DepartmentNotFoundException,
     MetadataDescriptorNotFoundException,
@@ -702,6 +705,27 @@ class ProjectMetadataDescriptorTestCase(ApiDBTestCase):
 
         self.assertEqual(Entity.get(filled.id).data, {})
         self.assertEqual(Entity.get(empty.id).updated_at, updated_at)
+
+    def test_remove_metadata_descriptor_commits_the_values_with_the_column(
+        self,
+    ):
+        self.spare_fixtures_from_rollbacks()
+        shots = [self.generate_fixture_shot(name) for name in ("P01", "P02")]
+        descriptor = self.add("Difficulty", "Shot")
+        for shot in shots:
+            shot.update({"data": {"difficulty": "hard"}})
+
+        with mock.patch.object(
+            MetadataDescriptor, "delete", side_effect=RuntimeError
+        ):
+            with self.assertRaises(RuntimeError):
+                metadata_descriptors_service.remove_metadata_descriptor(
+                    descriptor["id"]
+                )
+        db.session.rollback()
+
+        for shot in shots:
+            self.assertEqual(Entity.get(shot.id).data, {"difficulty": "hard"})
 
     def test_remove_task_metadata_descriptor_leaves_the_tasks_without_value(
         self,
