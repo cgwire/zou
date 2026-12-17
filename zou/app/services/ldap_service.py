@@ -11,6 +11,7 @@ import ldap3
 from flask import current_app
 from ldap3.utils.conv import escape_filter_chars
 from ldap3.utils.dn import to_dn
+from sqlalchemy.sql.expression import not_
 
 from zou.app import config
 from zou.app.exceptions import (
@@ -25,6 +26,7 @@ from zou.app.exceptions import (
     PersonNotFoundException,
     WrongPasswordException,
 )
+from zou.app.models.person import Person
 from zou.app.services import persons_service
 
 # Patched to ldap3.MOCK_SYNC in tests.
@@ -1147,21 +1149,7 @@ def find_ldap_person(user):
     login, then each email) or None. Refuse local accounts and protected
     accounts.
     """
-    person = None
-    try:
-        person = persons_service.get_person_by_ldap_uid(user["ldap_uid"])
-    except PersonNotFoundException:
-        try:
-            person = persons_service.get_person_by_desktop_login(
-                user["desktop_login"]
-            )
-        except PersonNotFoundException:
-            for mail in user["emails"]:
-                try:
-                    person = persons_service.get_person_by_email(mail)
-                    break
-                except PersonNotFoundException:
-                    pass
+    person = find_person(user)
     if person is not None and (
         not person["is_generated_from_ldap"]
         or person["email"] in config.PROTECTED_ACCOUNTS
@@ -1213,6 +1201,189 @@ def get_sync_conflict(person):
     return None
 
 
+def find_person(user):
+    """
+    Return the person of the given directory user, found by LDAP uid, then
+    by desktop login, then by email. Return None if no person matches.
+    """
+    try:
+        return persons_service.get_person_by_ldap_uid(user["ldap_uid"])
+    except PersonNotFoundException:
+        pass
+    try:
+        return persons_service.get_person_by_desktop_login(
+            user["desktop_login"]
+        )
+    except PersonNotFoundException:
+        pass
+    for mail in user["emails"]:
+        try:
+            return persons_service.get_person_by_email(mail)
+        except PersonNotFoundException:
+            pass
+    return None
+
+
+def get_sync_fields(user, person):
+    """
+    Fields the sync gives the person of a directory user. The role is in
+    them only when the directory manages it.
+    """
+    fields = {
+        "email": user["email"],
+        "first_name": user["first_name"],
+        "last_name": user["last_name"],
+        "active": user["active"],
+        "is_generated_from_ldap": True,
+        "desktop_login": user["desktop_login"],
+        "ldap_uid": user["ldap_uid"],
+    }
+    if is_role_managed(user, person):
+        fields["role"] = user["role"]
+    return fields
+
+
+def plan_sync(users, skipped_entries):
+    """
+    Decide what the sync does with the persons, without any change: the
+    command applies this plan, and a dry run can print it. Return a dict:
+
+    - left: the messages about the persons left untouched, the protected
+      and local accounts and the persons whose directory entry is skipped,
+    - disable: the active LDAP persons whose user is not in the directory,
+    - update: the person, user and fields of each person found, fields
+      being the values the sync gives it (unchanged ones included),
+    - create: the active users that have no person,
+    - ignored: the inactive users that have no person.
+    """
+    plan = {
+        "left": [],
+        "disable": [],
+        "update": [],
+        "create": [],
+        "ignored": [],
+    }
+    found_ids = []
+    for user in sorted(users, key=lambda k: k["active"]):
+        person = find_person(user)
+        if person is None:
+            if user["active"]:
+                plan["create"].append(user)
+            else:
+                plan["ignored"].append(user)
+            continue
+        found_ids.append(person["id"])
+        conflict = get_sync_conflict(person)
+        if conflict is None:
+            plan["update"].append(
+                {
+                    "person": person,
+                    "user": user,
+                    "fields": get_sync_fields(user, person),
+                }
+            )
+        else:
+            plan["left"].append(
+                f"User {user['desktop_login']} left untouched: {conflict}."
+            )
+
+    for person in (
+        Person.query.filter_by(is_generated_from_ldap=True, active=True)
+        .filter(not_(Person.id.in_(found_ids)))
+        .all()
+    ):
+        person = person.serialize()
+        conflict = get_sync_conflict(person)
+        if conflict is not None:
+            plan["left"].append(
+                f"User {person['desktop_login']} not found in LDAP, left "
+                f"untouched: {conflict}."
+            )
+            continue
+        skipped_entry = find_skipped_entry(person, skipped_entries)
+        if skipped_entry is not None:
+            plan["left"].append(
+                f"User {person['desktop_login']} left untouched: the entry "
+                f"{skipped_entry['dn']} has no "
+                f"{skipped_entry['missing_attribute']} attribute."
+            )
+            continue
+        plan["disable"].append(person)
+    return plan
+
+
+def describe_sync_error(settings, exception):
+    """
+    Why the directory cannot be read for a sync, and the settings to check.
+    """
+    server = f"{settings['LDAP_HOST']}:{settings['LDAP_PORT']}"
+    errors = ldap3.core.exceptions
+    if isinstance(exception, LdapConfigurationException):
+        return f"{exception}."
+    if isinstance(exception, LdapAmbiguousGroupException):
+        return f"{exception}"
+    if isinstance(exception, LdapUnreadableGroupException):
+        return (
+            f"{exception}: let LDAP_USER read this attribute, or add a "
+            "member to the group."
+        )
+    if isinstance(exception, LdapGroupNotFoundException):
+        return (
+            f"{exception}. Check LDAP_GROUP, the LDAP_*_GROUP settings and "
+            "LDAP_BASE_DN."
+        )
+    if isinstance(exception, errors.LDAPSocketReceiveError):
+        return (
+            f"{server} did not answer within LDAP_TIMEOUT "
+            f"({settings['LDAP_TIMEOUT']} s)."
+        )
+    if isinstance(
+        exception,
+        (
+            errors.LDAPSizeLimitExceededResult,
+            errors.LDAPTimeLimitExceededResult,
+        ),
+    ):
+        return (
+            f"{server} cut a search short ({exception.description}): raise "
+            "its size and time limits for LDAP_USER."
+        )
+    if isinstance(exception, errors.LDAPReferralResult):
+        return (
+            f"{server} refers the search to another server that cannot be "
+            "followed: check LDAP_BASE_DN, LDAP_FOLLOW_REFERRALS and "
+            "LDAP_ALLOWED_REFERRAL_HOSTS."
+        )
+    if isinstance(exception, errors.LDAPStartTLSError):
+        return (
+            f"StartTLS failed on {server}: check LDAP_START_TLS, "
+            f"LDAP_VERIFY_CERTIFICATES and LDAP_CA_FILE ({exception})."
+        )
+    if isinstance(exception, errors.LDAPSSLConfigurationError):
+        return f"TLS configuration error: {exception}."
+    if isinstance(exception, errors.LDAPSocketOpenError):
+        return (
+            f"cannot connect to {server} within LDAP_CONNECT_TIMEOUT "
+            f"({settings['LDAP_CONNECT_TIMEOUT']} s), or TLS failed: "
+            f"{exception}."
+        )
+    if isinstance(
+        exception, (errors.LDAPBindError, errors.LDAPInvalidCredentialsResult)
+    ):
+        return (
+            "the service account bind failed: check LDAP_USER and "
+            "LDAP_PASSWORD."
+        )
+    if isinstance(
+        exception, (errors.LDAPAttributeError, errors.LDAPInvalidFilterError)
+    ):
+        return (
+            "check LDAP_USER_FILTER and the LDAP_*_ATTRIBUTE settings "
+            f"({exception})."
+        )
+    return f"{type(exception).__name__}: {exception}."
+
+
 def provision_person(user, person=None):
     """
     Create the person of a directory user, or update the existing one.
@@ -1259,17 +1430,7 @@ def provision_person(user, person=None):
             f"ldap_uid of person {person['id']} changed from "
             f"{person['ldap_uid']} to {user['ldap_uid']}."
         )
-    fields = {
-        "email": user["email"],
-        "first_name": user["first_name"],
-        "last_name": user["last_name"],
-        "active": user["active"],
-        "is_generated_from_ldap": True,
-        "desktop_login": user["desktop_login"],
-        "ldap_uid": user["ldap_uid"],
-    }
-    if is_role_managed(user, person):
-        fields["role"] = user["role"]
+    fields = get_sync_fields(user, person)
     if any(person[key] != value for key, value in fields.items()):
         persons_service.update_person(
             person["id"], fields, bypass_protected_accounts=False
