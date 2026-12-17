@@ -242,7 +242,7 @@ def preview_processing_response(preview_file_id):
     return response
 
 
-def _processing_answer(preview_file_id):
+def _processing_answer(preview_file):
     """
     Return the response for a preview file in processing, or None if the
     preview file is not in processing. A JSON client gets a request to come
@@ -256,9 +256,9 @@ def _processing_answer(preview_file_id):
     (through PreviewFileNotFoundException). A browser can cache that 404
     heuristically and continue to show it after the preview is ready.
     """
-    preview_file = files_service.get_preview_file_for_access(preview_file_id)
     # .get: if a version before "status" memoized an entry, that entry
     # stays in the cache after a deploy, for the cache TTL.
+    preview_file_id = preview_file["id"]
     if preview_file.get("status") == "processing":
         # The memoized status can stay after the job that made the preview
         # ready. The causes are a cache local to this process, or a read that
@@ -306,7 +306,7 @@ def send_movie_file(
         preview_file = files_service.get_preview_file_for_access(
             preview_file_id
         )
-    processing = _processing_answer(preview_file_id)
+    processing = _processing_answer(preview_file)
     if processing is not None:
         return processing
     # .get: if the previous release memoized a dict, it has no such key.
@@ -405,7 +405,9 @@ def send_picture_file(
     )
 
 
-def send_preview_picture_file(prefix, preview_file_id, **kwargs):
+def send_preview_picture_file(
+    prefix, preview_file_id, preview_file=None, **kwargs
+):
     """
     Call send_picture_file for a picture of a preview file, and keep its
     storage state up to date. If the file is known as missing, answer 404
@@ -417,6 +419,7 @@ def send_preview_picture_file(prefix, preview_file_id, **kwargs):
         prefix,
         preview_file_id,
         lambda: send_picture_file(prefix, preview_file_id, **kwargs),
+        preview_file,
     )
 
 
@@ -434,8 +437,14 @@ def send_preview_standard_file(preview_file_id, extension, **kwargs):
     )
 
 
-def _send_preview_variant(bucket, prefix, preview_file_id, send):
-    processing = _processing_answer(preview_file_id)
+def _send_preview_variant(
+    bucket, prefix, preview_file_id, send, preview_file=None
+):
+    if preview_file is None:
+        preview_file = files_service.get_preview_file_for_access(
+            preview_file_id
+        )
+    processing = _processing_answer(preview_file)
     if processing is not None:
         return processing
     states = preview_file_states_service.get_file_states(preview_file_id)
@@ -446,9 +455,12 @@ def _send_preview_variant(bucket, prefix, preview_file_id, send):
     except fs.ConfirmedFileNotFound:
         _record_confirmed_missing(states, bucket, prefix, preview_file_id)
         raise
-    preview_file_states_service.record_file_state(
-        preview_file_id, bucket, prefix, preview_file_states_service.OK
-    )
+    # The record reads the known states again: call it only for a change.
+    current = preview_file_states_service.get_state(states, bucket, prefix)
+    if current != preview_file_states_service.OK:
+        preview_file_states_service.record_file_state(
+            preview_file_id, bucket, prefix, preview_file_states_service.OK
+        )
     return response
 
 
@@ -1357,6 +1369,7 @@ class BasePreviewPictureResource(BasePreviewFileResource):
             return send_preview_picture_file(
                 self.picture_type,
                 instance_id,
+                preview_file=self.preview_file,
                 last_modified=self.last_modified,
             )
         except FileNotFound:
@@ -1378,10 +1391,14 @@ class BasePreviewFileThumbnailResource(BasePreviewPictureResource):
         )
         task = tasks_service.get_task(self.preview_file["task_id"])
         entity = entities_service.get_entity(task["entity_id"])
-        permissions_service.resolve_project_role(task["project_id"])
+        is_shared_preview = (
+            entity["is_shared"]
+            and entity["preview_file_id"] == preview_file_id
+        )
+        if is_shared_preview:
+            permissions_service.resolve_project_role(task["project_id"])
         if (
-            entity["preview_file_id"] != preview_file_id
-            or not entity["is_shared"]
+            not is_shared_preview
             or permissions.has_vendor_permissions()
             or (
                 self.picture_type == "original"
