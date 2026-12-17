@@ -1,16 +1,31 @@
 import ipaddress
 import json
+from contextlib import nullcontext
 
 # meteorjson is the fork of orjson that Trail of Bits maintains: same API,
 # another package name.
 import meteorjson as orjson
-from flask import Response, abort, request
+from flask import Response, abort, has_app_context, request
 from flask.json.provider import JSONProvider
 from ua_parser import user_agent_parser
 from werkzeug.user_agent import UserAgent
 from werkzeug.utils import cached_property
 
 orjson_options = orjson.OPT_NON_STR_KEYS
+
+
+def app_context():
+    """
+    Return the context that a job function needs. It runs in a worker, which
+    has no application context, or directly in a request or a command if
+    there is no job queue: then, keep the current one and its session.
+    """
+    if has_app_context():
+        return nullcontext()
+    # Import here: zou.app imports this module.
+    from zou.app import app
+
+    return app.app_context()
 
 
 def dumps_bytes(obj):

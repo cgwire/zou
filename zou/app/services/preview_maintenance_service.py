@@ -30,7 +30,13 @@ from zou.app.services import (
     stored_files_service,
 )
 from zou.app.stores import config_store, file_store, queue_store, redis_client
-from zou.app.utils import fields, fs, remote_job, thumbnail as thumbnail_utils
+from zou.app.utils import (
+    fields,
+    flask_utils,
+    fs,
+    remote_job,
+    thumbnail as thumbnail_utils,
+)
 from zou.app.utils.progress import NullProgress
 from zou.utils import movie
 
@@ -474,9 +480,7 @@ def generate_missing_tile(preview_file_id):
     a tile job is configured, use Nomad. If not, build it locally. This
     function is a job, thus it runs in its own app context.
     """
-    from zou.app import app
-
-    with app.app_context():
+    with flask_utils.app_context():
         preview_file = files_service.get_preview_file(preview_file_id)
         if (
             preview_file["extension"] != "mp4"
@@ -485,11 +489,11 @@ def generate_missing_tile(preview_file_id):
             return False
         preview_file_raw = files_service.get_preview_file_raw(preview_file_id)
         if is_remote_tile_enabled():
-            return _run_remote_tile_job(app, preview_file_raw)
+            return _run_remote_tile_job(preview_file_raw)
         return _generate_missing_tile_locally(preview_file_raw)
 
 
-def _run_remote_tile_job(app, preview_file):
+def _run_remote_tile_job(preview_file):
     """
     Give the tile build to the Nomad runner and wait for it. The runner
     tries the recorded prefixes first, then the others. Record the tile
@@ -511,7 +515,7 @@ def _run_remote_tile_job(app, preview_file):
         [(*preview_file_states_service.TILE, str(preview_file.id))]
     )
     result = remote_job.run_job(
-        app, config, config_store.get_nomad_tile_job(), params
+        config, config_store.get_nomad_tile_job(), params
     )
     probed = preview_file_states_service.probe_file_states(
         preview_file.id, "mp4", files=[preview_file_states_service.TILE]

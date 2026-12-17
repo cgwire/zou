@@ -428,7 +428,7 @@ def create_app(config_object=config, with_plugins=True):
 
     app.secret_key = app.config["SECRET_KEY"]
     jwt.init_app(app)
-    cache.cache.init_app(app)
+    cache.init_app(app)
     mail.init_app(app)
     swagger = Swagger(
         app,

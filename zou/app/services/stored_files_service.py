@@ -15,21 +15,13 @@ from sqlalchemy.orm import Session
 from zou.app import config, db
 from zou.app.models.stored_file import StoredFile
 from zou.app.utils import date_helpers, fields
+from zou.app.utils.fs import make_key
 
 logger = logging.getLogger(__name__)
 
 # Maximum number of entries in the journal of an object. The row of an
 # avatar that is written again each day must not grow without limit.
 JOURNAL_MAX_LENGTH = 50
-
-
-def make_key(prefix, file_id):
-    """
-    Return the key of an object, with the same layout as
-    file_store.make_key. This module cannot import file_store, because the
-    file store calls this service.
-    """
-    return f"{prefix}-{file_id}"
 
 
 def _session():

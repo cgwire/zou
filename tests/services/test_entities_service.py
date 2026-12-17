@@ -175,7 +175,9 @@ class EntitiesAndTasksTestCase(ApiDBTestCase):
         def get_listed_episode():
             return next(
                 entity["episode_id"]
-                for entity in entities_service.get_entities_and_tasks()
+                for entity in entities_service.get_entities_and_tasks(
+                    for_client=False
+                )
                 if entity["id"] == entity_id
             )
 
@@ -186,7 +188,7 @@ class EntitiesAndTasksTestCase(ApiDBTestCase):
     def test_get_entities_and_tasks(self):
         self.generate_fixture_sequence_task()
 
-        sequences = entities_service.get_entities_and_tasks()
+        sequences = entities_service.get_entities_and_tasks(for_client=False)
 
         # Every entity carrying a task, of whatever kind, each with its
         # own tasks and no other.

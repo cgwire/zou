@@ -45,6 +45,8 @@ def send_email(
     if app.config["MAIL_DEBUG_BODY"]:
         logger.info(body)
     if app.config["MAIL_ENABLED"]:
+        # Only here: the end of a context removes the session, which the tests
+        # share with the thread of send_email_in_background.
         with app.app_context():
             try:
                 mail_default_sender = app.config["MAIL_DEFAULT_SENDER"]

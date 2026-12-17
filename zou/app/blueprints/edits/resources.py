@@ -155,7 +155,9 @@ class EditsAndTasksResource(MethodView):
             criterions.get("project_id", None)
         )
         permissions_service.scope_criterions_to_role(criterions)
-        return edits_service.get_edits_and_tasks(criterions)
+        return edits_service.get_edits_and_tasks(
+            criterions, for_client=permissions.has_client_permissions()
+        )
 
 
 class ProjectEditsResource(MethodView, ArgsMixin):

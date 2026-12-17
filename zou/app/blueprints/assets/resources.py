@@ -129,7 +129,9 @@ class AssetsAndTasksResource(MethodView):
             return http_cache.not_modified(etag)
         if not stream and not compact:
             body = assets_service.get_assets_and_tasks(
-                criterions, only_user_projects=only_user_projects
+                criterions,
+                only_user_projects=only_user_projects,
+                for_client=permissions.has_client_permissions(),
             )
             if etag is None:
                 return body
@@ -139,6 +141,7 @@ class AssetsAndTasksResource(MethodView):
             criterions,
             compact=compact,
             only_user_projects=only_user_projects,
+            for_client=permissions.has_client_permissions(),
         )
         header = {"compact": compact}
         if compact:

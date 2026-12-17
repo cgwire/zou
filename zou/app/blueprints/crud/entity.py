@@ -8,7 +8,6 @@ from sqlalchemy.exc import StatementError
 from zou.app.blueprints.crud.base import (
     BaseModelResource,
     BaseModelsResource,
-    build_db_error_message,
     get_json_object,
 )
 from zou.app.exceptions import WrongParameterException
@@ -27,6 +26,7 @@ from zou.app.services import (
     user_service,
 )
 from zou.app.utils import date_helpers, events, fields, permissions
+from zou.app.utils.dbhelpers import build_db_error_message
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/entity.yml")

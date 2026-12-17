@@ -40,34 +40,10 @@ from zou.app.exceptions import (
 )
 from zou.app.mixin import ArgsMixin
 from zou.app.utils import events, fields, permissions, query
+from zou.app.utils.dbhelpers import build_db_error_message
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/base.yml")
-
-UNIQUE_VIOLATION_MESSAGE = (
-    "A record with the same unique values already exists."
-)
-
-
-def build_db_error_message(exception):
-    """
-    Return a message about the database error that is safe for the client.
-    The raw text of the exception contains SQL statements and bound
-    parameter values. These must stay in the server logs and never reach
-    the client.
-    """
-    if isinstance(exception, IntegrityError):
-        origin = str(getattr(exception, "orig", exception)).lower()
-        if "duplicate key" in origin or "unique constraint" in origin:
-            return UNIQUE_VIOLATION_MESSAGE
-        if "foreign key" in origin:
-            return "The change conflicts with records referencing this one."
-        if "not-null" in origin or "null value" in origin:
-            return "A required field is missing."
-        return "The data conflicts with database integrity rules."
-    if isinstance(exception, StatementError):
-        return "One of the provided values has an invalid format."
-    return str(exception)
 
 
 def get_json_object():

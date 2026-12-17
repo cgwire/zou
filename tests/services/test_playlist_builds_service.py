@@ -248,7 +248,7 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             )
 
         retrieve.assert_not_called()
-        self.assertEqual(run_remote.call_args.args[2], previews)
+        self.assertEqual(run_remote.call_args.args[1], previews)
         self.assertEqual(job["status"], "succeeded")
 
     def test_a_remote_build_without_movie_dispatches_nothing(self):
@@ -300,7 +300,7 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             ),
         ):
             playlist_builds_service._run_remote_job_build_playlist(
-                MagicMock(), job, [], params, movie_file_path
+                job, [], params, movie_file_path
             )
 
         self.assertEqual(
@@ -336,7 +336,6 @@ class PlaylistsServiceTestCase(ApiDBTestCase):
             self.assertRaises(
                 ConnectionError,
                 playlist_builds_service._run_remote_job_build_playlist,
-                MagicMock(),
                 job,
                 [],
                 params,

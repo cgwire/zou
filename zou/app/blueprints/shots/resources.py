@@ -3,7 +3,6 @@ from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import IntegrityError
 
-from zou.app.blueprints.crud.base import build_db_error_message
 from zou.app.blueprints.shots.schemas import (
     AddShotToSceneSchema,
     NewEpisodeSchema,
@@ -40,6 +39,7 @@ from zou.app.utils import (
     query,
     validation,
 )
+from zou.app.utils.dbhelpers import build_db_error_message
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
@@ -354,13 +354,17 @@ class ShotsAndTasksResource(MethodView):
         if etag is not None and http_cache.is_fresh(etag):
             return http_cache.not_modified(etag)
         if not stream and not compact:
-            body = shots_service.get_shots_and_tasks(criterions)
+            body = shots_service.get_shots_and_tasks(
+                criterions, for_client=permissions.has_client_permissions()
+            )
             if etag is None:
                 return body
             return http_cache.json_response(body, etag)
 
         rows = shots_service.prepare_shots_and_tasks(
-            criterions, compact=compact
+            criterions,
+            compact=compact,
+            for_client=permissions.has_client_permissions(),
         )
         header = {"compact": compact}
         if compact:
@@ -396,7 +400,9 @@ class SceneAndTasksResource(MethodView):
         criterions["entity_type_id"] = entity_types_service.get_scene_type()[
             "id"
         ]
-        return entities_service.get_entities_and_tasks(criterions)
+        return entities_service.get_entities_and_tasks(
+            criterions, for_client=permissions.has_client_permissions()
+        )
 
 
 class SequenceAndTasksResource(MethodView):
@@ -436,7 +442,9 @@ class SequenceAndTasksResource(MethodView):
             ]
         return permissions_service.mask_metadata(
             "Sequence",
-            entities_service.get_entities_and_tasks(criterions),
+            entities_service.get_entities_and_tasks(
+                criterions, for_client=permissions.has_client_permissions()
+            ),
             criterions.get("project_id"),
         )
 
@@ -471,7 +479,9 @@ class EpisodeAndTasksResource(MethodView):
             ]
         return permissions_service.mask_metadata(
             "Episode",
-            entities_service.get_entities_and_tasks(criterions),
+            entities_service.get_entities_and_tasks(
+                criterions, for_client=permissions.has_client_permissions()
+            ),
             criterions.get("project_id"),
         )
 

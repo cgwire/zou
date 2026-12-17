@@ -3,10 +3,8 @@ from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import IntegrityError, StatementError
 
 from zou.app.blueprints.crud.base import (
-    UNIQUE_VIOLATION_MESSAGE,
     BaseModelResource,
     BaseModelsResource,
-    build_db_error_message,
     check_date_fields,
     get_json_object,
 )
@@ -29,6 +27,10 @@ from zou.app.services import (
     user_service,
 )
 from zou.app.utils import events, fields, permissions
+from zou.app.utils.dbhelpers import (
+    UNIQUE_VIOLATION_MESSAGE,
+    build_db_error_message,
+)
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/task.yml")

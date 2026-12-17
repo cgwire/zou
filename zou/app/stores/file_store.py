@@ -14,6 +14,7 @@ from werkzeug.utils import cached_property
 from zou.app import config
 from zou.app.stores import swift_auth_store
 from zou.app.utils import fs
+from zou.app.utils.fs import make_key
 
 logger = logging.getLogger(__name__)
 
@@ -400,13 +401,6 @@ def clear():
 # ----------------------------------------------------------------------
 
 
-def make_key(prefix, id):
-    """
-    Build a storage key as ``{prefix}-{id}`` (see ``path``).
-    """
-    return f"{prefix}-{id}"
-
-
 def _retry_on_auth_failure(operation):
     """
     If an operation fails on authentication and attempts remain, run it
@@ -431,7 +425,8 @@ def _retry_on_auth_failure(operation):
 
 
 def _registry():
-    # Import here, not at the top: the services import the file store.
+    # Import here, not at the top: zou.app imports this module before it
+    # makes the db object that the service needs.
     from zou.app.services import stored_files_service
 
     return stored_files_service

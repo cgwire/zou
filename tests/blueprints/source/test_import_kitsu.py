@@ -437,6 +437,15 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
         self.assertEqual(Entity.get(new_id).name, "Imported Asset")
         self._post_kitsu("/import/kitsu/entities", payload)
 
+    def test_an_import_removes_the_memoized_rows(self):
+        # Memoize the project under its first name.
+        projects_service.get_project(self.project_id)
+        payload = [{**self.project.serialize(), "name": "Renamed", "team": []}]
+        self._post_kitsu("/import/kitsu/projects?silent=true", payload)
+        self.assertEqual(
+            projects_service.get_project(self.project_id)["name"], "Renamed"
+        )
+
     def test_import_entity_links(self):
         other_asset = self.generate_fixture_asset(
             "Linked Tree", "Another asset"

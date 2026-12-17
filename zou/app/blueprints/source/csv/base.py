@@ -9,7 +9,6 @@ from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import IntegrityError
 
 from zou.app import app
-from zou.app.blueprints.crud.base import build_db_error_message
 from zou.app.exceptions import WrongParameterException
 from zou.app.mixin import ArgsMixin
 from zou.app.services import (
@@ -25,6 +24,7 @@ from zou.app.services import (
     tasks_service,
 )
 from zou.app.utils import csv_utils, permissions, string
+from zou.app.utils.dbhelpers import build_db_error_message
 
 
 class ImportRowException(Exception):

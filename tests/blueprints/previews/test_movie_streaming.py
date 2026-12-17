@@ -2,7 +2,7 @@ import os
 from unittest.mock import MagicMock, patch
 
 from tests.base import ApiDBTestCase
-from zou.app.blueprints.previews import resources as preview_resources
+from zou.app.blueprints import file_responses
 from zou.app.services import files_service, preview_files_service
 from zou.app.stores import file_store, queue_store
 
@@ -36,7 +36,7 @@ class MovieStreamingRoutesTestCase(ApiDBTestCase):
             {},
         )
         with patch.object(
-            preview_resources.config,
+            file_responses.config,
             "PREVIEW_SAVE_SOURCE_FILE",
             save_source_file,
         ):
@@ -311,23 +311,23 @@ class MovieStreamingRoutesTestCase(ApiDBTestCase):
         preview_file_id = self.upload_movie_preview()
         url = f"/movies/originals/preview-files/{preview_file_id}/download"
         with patch.object(
-            preview_resources.preview_files_service,
+            file_responses.preview_files_service,
             "get_preview_file_name",
             return_value="カット 01.mp4",
         ):
             warm = self.app.get(url, headers=self.base_headers)
             with (
                 patch.object(
-                    preview_resources.file_store,
+                    file_responses.file_store,
                     "can_stream_movie_ranges",
                     return_value=True,
                 ),
                 patch.object(
-                    preview_resources.file_store,
+                    file_responses.file_store,
                     "read_movie_range",
                     return_value=(2, "bytes 0-1/2", iter([b"ab"])),
                 ),
-                patch.object(preview_resources.fs, "fill_cache_in_background"),
+                patch.object(file_responses.fs, "fill_cache_in_background"),
             ):
                 cold = self.app.get(
                     url, headers={**self.base_headers, "Range": "bytes=0-1"}
@@ -348,17 +348,17 @@ class MovieStreamingRoutesTestCase(ApiDBTestCase):
             movie_content = movie_file.read()
         with (
             patch.object(
-                preview_resources.file_store,
+                file_responses.file_store,
                 "can_stream_movie_ranges",
                 return_value=True,
             ),
             patch.object(
-                preview_resources.file_store,
+                file_responses.file_store,
                 "read_movie_range",
                 side_effect=AssertionError("streamed"),
             ),
             patch.object(
-                preview_resources.fs,
+                file_responses.fs,
                 "fill_cache_in_background",
                 side_effect=AssertionError("filled in background"),
             ),
@@ -388,17 +388,17 @@ class MovieStreamingRoutesTestCase(ApiDBTestCase):
 
         with (
             patch.object(
-                preview_resources.file_store,
+                file_responses.file_store,
                 "can_stream_movie_ranges",
                 return_value=True,
             ),
             patch.object(
-                preview_resources.file_store,
+                file_responses.file_store,
                 "read_movie_range",
                 side_effect=read_movie_range,
             ),
             patch.object(
-                preview_resources.fs,
+                file_responses.fs,
                 "fill_cache_in_background",
                 side_effect=lambda *args: fills.append(args[2]),
             ),
@@ -417,17 +417,17 @@ class MovieStreamingRoutesTestCase(ApiDBTestCase):
         preview_file_id = self.upload_movie_preview()
         with (
             patch.object(
-                preview_resources.file_store,
+                file_responses.file_store,
                 "can_stream_movie_ranges",
                 return_value=True,
             ),
             patch.object(
-                preview_resources.file_store,
+                file_responses.file_store,
                 "read_movie_range",
                 side_effect=AssertionError("storage stream opened"),
             ),
             patch.object(
-                preview_resources.fs,
+                file_responses.fs,
                 "fill_cache_in_background",
                 side_effect=AssertionError("filled in background"),
             ),
@@ -460,17 +460,17 @@ class MovieStreamingRoutesTestCase(ApiDBTestCase):
 
         with (
             patch.object(
-                preview_resources.file_store,
+                file_responses.file_store,
                 "can_stream_movie_ranges",
                 return_value=True,
             ),
             patch.object(
-                preview_resources.file_store,
+                file_responses.file_store,
                 "read_movie_range",
                 side_effect=read_movie_range,
             ),
             patch.object(
-                preview_resources.fs,
+                file_responses.fs,
                 "fill_cache_in_background",
                 side_effect=lambda *args: fills.append(args),
             ),

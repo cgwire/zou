@@ -1,5 +1,6 @@
 import math
 import os
+import shutil
 import unittest
 from io import BytesIO
 
@@ -21,16 +22,16 @@ class ThumbnailTestCase(unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        fs.mkdir_p(TEST_FOLDER)
+        os.makedirs(TEST_FOLDER, exist_ok=True)
         self.folder_name = os.path.join(TEST_FOLDER, "persons")
 
     def tearDown(self):
         super().tearDown()
-        fs.rm_rf(self.folder_name)
+        shutil.rmtree(self.folder_name, ignore_errors=True)
         # Only remove what these tests create (everything lives in
         # TEST_FOLDER). Never touch PREVIEW_FOLDER: outside CI it can
         # resolve to a live development preview store.
-        fs.rm_rf(TEST_FOLDER)
+        shutil.rmtree(TEST_FOLDER, ignore_errors=True)
 
     def test_turn_into_thumbnail(self):
         file_path_fixture = self.get_fixture_file_path("thumbnails/th01.png")

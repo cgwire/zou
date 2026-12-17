@@ -33,13 +33,12 @@ TRANSIENT_RETRY_DELAY = 0.5
 STALE_PART_AGE = 3600
 
 
-def mkdir_p(path):
-    os.makedirs(path, exist_ok=True)
-
-
-def rm_rf(path):
-    if os.path.exists(path):
-        shutil.rmtree(path)
+def make_key(prefix, id):
+    """
+    Build the storage key of a file as ``{prefix}-{id}`` (see
+    ``file_store.path``).
+    """
+    return f"{prefix}-{id}"
 
 
 def rm_file(path):

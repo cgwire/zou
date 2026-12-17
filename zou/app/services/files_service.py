@@ -44,6 +44,7 @@ from zou.app.utils import (
     date_helpers,
     events,
     fields,
+    flask_utils,
     fs,
     query as query_utils,
 )
@@ -1022,31 +1023,27 @@ def record_movie_prefixes_later(
     preview file. If there is a job queue, do it on the queue. The probe
     costs one round trip for each version, and the first byte of a cold
     movie must not wait for it. If there is no queue, do it inline.
-    A failure of the queue must not fail the request that serves the movie.
+    A failure must not fail the request that serves the movie.
     """
-    if config.ENABLE_JOB_QUEUE:
-        try:
-            # One job for each movie: a player sends many Range requests
-            # before the record is written.
-            queue_store.job_queue.enqueue(
-                probe_and_record_movie_prefixes,
-                args=(preview_file_id, served_prefix, recorded_prefixes),
-                job_timeout=60,
-                unique=True,
-                job_id=f"probe_movie_{preview_file_id}",
-                result_ttl=0,
-                failure_ttl=60,
-            )
-        except DuplicateJobError:
-            pass
-        except Exception:
-            logger.warning(
-                f"Unable to queue the probe of the movie {preview_file_id}.",
-                exc_info=True,
-            )
-    else:
-        probe_and_record_movie_prefixes(
-            preview_file_id, served_prefix, recorded_prefixes
+    try:
+        # One job for each movie: a player sends many Range requests before
+        # the record is written.
+        queue_store.dispatch(
+            probe_and_record_movie_prefixes,
+            preview_file_id,
+            served_prefix,
+            recorded_prefixes,
+            job_timeout=60,
+            unique=True,
+            job_id=f"probe_movie_{preview_file_id}",
+            result_ttl=0,
+            failure_ttl=60,
+        )
+    except DuplicateJobError:
+        pass
+    except Exception:
+        logger.warning(
+            f"Unable to probe the movie {preview_file_id}.", exc_info=True
         )
 
 
@@ -1060,22 +1057,12 @@ def probe_and_record_movie_prefixes(
     failed: do not record it. This function runs from a job or from a
     request. If there is no app context, it makes its own.
     """
-    from flask import has_app_context
-
-    from zou.app import app
-
-    def run():
+    with flask_utils.app_context():
         stored_prefixes = probe_movie_prefixes(preview_file_id)
         if served_prefix in stored_prefixes and set(stored_prefixes) != set(
             recorded_prefixes or []
         ):
             record_movie_prefixes(preview_file_id, stored_prefixes)
-
-    if has_app_context():
-        run()
-    else:
-        with app.app_context():
-            run()
 
 
 def record_movie_prefixes(preview_file_id, prefixes):

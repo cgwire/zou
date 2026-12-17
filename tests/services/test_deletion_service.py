@@ -167,6 +167,23 @@ class RemoveTaskTestCase(DeletionTestCase):
         self.assertEqual(result["id"], task_id)
         self.assertIsNone(Task.get(task_id))
 
+    def test_an_error_on_the_task_keeps_its_time_spents(self):
+        TimeSpent.create(
+            person_id=self.person.id,
+            task_id=self.task.id,
+            date=datetime.date(2026, 12, 1),
+            duration=60,
+        )
+        self.spare_fixtures_from_rollbacks()
+
+        with patch.object(Task, "delete_no_commit", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                deletion_service.remove_task(self.task.id, force=True)
+
+        self.assertEqual(
+            TimeSpent.query.filter_by(task_id=self.task.id).count(), 1
+        )
+
     def test_remove_task_force_when_another_request_deletes_it(self):
         self.generate_fixture_comment()
         task_id = str(self.task.id)

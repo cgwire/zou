@@ -12,7 +12,6 @@ from zou.app.models.entity import (
 )
 from zou.app.models.entity_type import EntityType
 from zou.app.models.project import Project
-from zou.app.models.task import Task
 from zou.app.services import (
     entities_service,
     entity_types_service,
@@ -181,13 +180,7 @@ def _apply_asset_and_tasks_criterions(
             )
 
     if assigned_to:
-        has_assigned_task = (
-            db.session.query(Task.id)
-            .filter(Task.entity_id == Entity.id)
-            .filter(persons_service.build_assignee_filter())
-            .exists()
-        )
-        query = query.filter(has_assigned_task)
+        query = query.filter(entities_service.build_assigned_task_filter())
 
     if only_user_projects:
         query = query.filter(
@@ -204,7 +197,8 @@ def prepare_assets_and_tasks(
     with_episode_ids=False,
     compact=False,
     only_user_projects=False,
-    for_client=None,
+    *,
+    for_client,
 ):
     """
     Run the with-tasks queries. Return a generator that gives one asset at a
@@ -373,7 +367,8 @@ def get_assets_and_tasks(
     criterions=None,
     with_episode_ids=False,
     only_user_projects=False,
-    for_client=None,
+    *,
+    for_client,
 ):
     """
     Return all the assets for the given criterions, with the related tasks

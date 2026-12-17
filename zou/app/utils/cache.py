@@ -23,36 +23,34 @@ import redis
 from flask_caching import Cache
 
 from zou.app import config
+from zou.app.stores import redis_client
 
 logger = logging.getLogger(__name__)
 
-cache = None
+cache = Cache()
 _is_simple_cache = False
 
-if config.CACHE_TYPE is not None:
-    cache = Cache(config={"CACHE_TYPE": config.CACHE_TYPE})
-    _is_simple_cache = config.CACHE_TYPE in ("simple", "SimpleCache")
-else:
+
+def init_app(app):
+    """
+    Attach the cache to the application, in memory or on Redis.
+    """
+    global _is_simple_cache
+
+    cache_config = get_cache_config()
+    _is_simple_cache = cache_config["CACHE_TYPE"] in ("simple", "SimpleCache")
+    cache.init_app(app, config=cache_config)
+
+
+def get_cache_config():
+    """
+    Return the configuration of flask-caching: the CACHE_TYPE that the user
+    sets, else Redis, else the memory if Redis is unreachable.
+    """
+    if config.CACHE_TYPE is not None:
+        return {"CACHE_TYPE": config.CACHE_TYPE}
     try:
-        redis_cache = redis.StrictRedis(
-            host=config.KEY_VALUE_STORE["host"],
-            port=config.KEY_VALUE_STORE["port"],
-            db=config.MEMOIZE_DB_INDEX,
-            password=config.KEY_VALUE_STORE["password"],
-            decode_responses=True,
-            socket_timeout=None,
-        )
-        redis_cache.get("test")
-        cache = Cache(
-            config={
-                "CACHE_TYPE": "redis",
-                "CACHE_REDIS_HOST": config.KEY_VALUE_STORE["host"],
-                "CACHE_REDIS_PORT": config.KEY_VALUE_STORE["port"],
-                "CACHE_REDIS_DB": config.MEMOIZE_DB_INDEX,
-                "CACHE_REDIS_PASSWORD": config.KEY_VALUE_STORE["password"],
-                "CACHE_OPTIONS": {"socket_timeout": None},
-            }
-        )
+        redis_client.get_client(config.MEMOIZE_DB_INDEX).ping()
     except redis.ConnectionError:
         # SimpleCache is per process: with more than one worker, each
         # worker keeps its own copy, and delete_memoized() only invalidates
@@ -64,8 +62,15 @@ else:
             "BROKEN across processes: stale data may be served. Fix the "
             "Redis connection or set CACHE_TYPE explicitly."
         )
-        cache = Cache(config={"CACHE_TYPE": "simple"})
-        _is_simple_cache = True
+        return {"CACHE_TYPE": "simple"}
+    return {
+        "CACHE_TYPE": "redis",
+        "CACHE_REDIS_HOST": config.KEY_VALUE_STORE["host"],
+        "CACHE_REDIS_PORT": config.KEY_VALUE_STORE["port"],
+        "CACHE_REDIS_DB": config.MEMOIZE_DB_INDEX,
+        "CACHE_REDIS_PASSWORD": config.KEY_VALUE_STORE["password"],
+        "CACHE_OPTIONS": {"socket_timeout": None},
+    }
 
 
 def _normalize_cache_arguments(args, kwargs):

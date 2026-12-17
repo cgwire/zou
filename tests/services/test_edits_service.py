@@ -51,7 +51,7 @@ class EditUtilsTestCase(ApiDBTestCase):
         self.generate_fixture_edit_task(name="Secondary")
         self.generate_fixture_edit("P02")
 
-        edits = edits_service.get_edits_and_tasks()
+        edits = edits_service.get_edits_and_tasks(for_client=False)
         edits = sorted(edits, key=lambda s: s["name"])
         self.assertEqual(len(edits), 2)
         self.assertEqual(len(edits[0]["tasks"]), 2)
@@ -75,7 +75,7 @@ class EditUtilsTestCase(ApiDBTestCase):
         self.generate_fixture_edit("Next", parent_id=elsewhere.id)
 
         edits = edits_service.get_edits_and_tasks(
-            {"episode_id": str(first_episode.id)}
+            {"episode_id": str(first_episode.id)}, for_client=False
         )
 
         self.assertEqual([edit["name"] for edit in edits], ["Edit"])
@@ -83,10 +83,14 @@ class EditUtilsTestCase(ApiDBTestCase):
     def test_get_edits_and_tasks_for_main_and_all_episodes(self):
         self.generate_fixture_edit("Orphan", parent_id=None)
 
-        main = edits_service.get_edits_and_tasks({"episode_id": "main"})
+        main = edits_service.get_edits_and_tasks(
+            {"episode_id": "main"}, for_client=False
+        )
         self.assertEqual([edit["name"] for edit in main], ["Orphan"])
 
-        everything = edits_service.get_edits_and_tasks({"episode_id": "all"})
+        everything = edits_service.get_edits_and_tasks(
+            {"episode_id": "all"}, for_client=False
+        )
         self.assertEqual(len(everything), 2)
 
     def test_get_full_edit(self):
