@@ -16,12 +16,10 @@ from zou.app.models.entity import (
 )
 from zou.app.models.preview_file import PreviewFile
 from zou.app.models.project import Project
-from zou.app.models.task import Task
 from zou.app.services import (
     base_service,
     entities_service,
     entity_types_service,
-    persons_service,
     subscriptions_service,
 )
 from zou.app.utils import (
@@ -161,13 +159,7 @@ def get_concepts_and_tasks(criterions=None, for_client=None):
         if "project_id" in criterions:
             query = query.filter(Entity.project_id == criterions["project_id"])
         if assigned_to:
-            has_assigned_task = (
-                db.session.query(Task.id)
-                .filter(Task.entity_id == Entity.id)
-                .filter(persons_service.build_assignee_filter())
-                .exists()
-            )
-            query = query.filter(has_assigned_task)
+            query = query.filter(entities_service.build_assigned_task_filter())
         return query
 
     # A background job builds the variants of an uploaded picture. The status

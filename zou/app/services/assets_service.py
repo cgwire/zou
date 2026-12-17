@@ -12,7 +12,6 @@ from zou.app.models.entity import (
 )
 from zou.app.models.entity_type import EntityType
 from zou.app.models.project import Project
-from zou.app.models.task import Task
 from zou.app.services import (
     entities_service,
     entity_types_service,
@@ -181,13 +180,7 @@ def _apply_asset_and_tasks_criterions(
             )
 
     if assigned_to:
-        has_assigned_task = (
-            db.session.query(Task.id)
-            .filter(Task.entity_id == Entity.id)
-            .filter(persons_service.build_assignee_filter())
-            .exists()
-        )
-        query = query.filter(has_assigned_task)
+        query = query.filter(entities_service.build_assigned_task_filter())
 
     if only_user_projects:
         query = query.filter(

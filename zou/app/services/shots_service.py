@@ -280,7 +280,6 @@ def prepare_shots_and_tasks(criterions=None, compact=False, for_client=None):
     response can use it after the request context ends, and the full
     response is never in memory.
     """
-    from zou.app import db
 
     if criterions is None:
         criterions = {}
@@ -308,13 +307,7 @@ def prepare_shots_and_tasks(criterions=None, compact=False, for_client=None):
         elif episode_id is not None and episode_id != "all":
             query = query.filter(Sequence.parent_id == episode_id)
         if assigned_to:
-            has_assigned_task = (
-                db.session.query(Task.id)
-                .filter(Task.entity_id == Entity.id)
-                .filter(persons_service.build_assignee_filter())
-                .exists()
-            )
-            query = query.filter(has_assigned_task)
+            query = query.filter(entities_service.build_assigned_task_filter())
         return query
 
     shot_rows = (
