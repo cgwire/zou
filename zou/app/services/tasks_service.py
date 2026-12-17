@@ -527,15 +527,12 @@ def get_next_preview_revision(task_id):
     Return the next revision number for the preview files of the given
     task.
     """
-    preview_files = (
-        PreviewFile.query.filter_by(task_id=task_id)
-        .order_by(PreviewFile.revision.desc())
-        .all()
+    last_revision = (
+        db.session.query(func.max(PreviewFile.revision))
+        .filter(PreviewFile.task_id == task_id)
+        .scalar()
     )
-    revision = 1
-    if len(preview_files) > 0:
-        revision = preview_files[0].revision + 1
-    return revision
+    return (last_revision or 0) + 1
 
 
 def get_next_position(task_id, revision):
@@ -543,10 +540,10 @@ def get_next_position(task_id, revision):
     Return the next position for the preview files of the given task and
     revision.
     """
-    preview_files = PreviewFile.query.filter_by(
-        task_id=task_id, revision=revision
-    ).all()
-    return len(preview_files) + 1
+    return (
+        PreviewFile.query.filter_by(task_id=task_id, revision=revision).count()
+        + 1
+    )
 
 
 def get_comment_by_preview_file_id(preview_file_id):
