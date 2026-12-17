@@ -141,6 +141,7 @@ def get_concept_item_type_ids():
     return [get_concept_type()["id"], get_concept_folder_type()["id"]]
 
 
+@cache.memoize_function(1200)
 def get_temporal_type_ids():
     """
     Return the IDs of the entity types that are not asset types. These are
@@ -374,10 +375,12 @@ def clear_entity_type_cache(entity_type_id):
     """
     Remove the memoized serializations of the given entity type. Remove
     all the memoized searches by name, because the name is not known here.
+    Also remove the list of the temporal types: they are found by name.
     """
     cache.cache.delete_memoized(_get_entity_type_cached, str(entity_type_id))
     cache.cache.delete_memoized(get_entity_type_by_name)
     cache.cache.delete_memoized(get_entity_type_by_name_or_not_found)
+    cache.cache.delete_memoized(get_temporal_type_ids)
 
 
 def get_temporal_entity_type_by_name(name):

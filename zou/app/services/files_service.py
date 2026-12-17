@@ -933,6 +933,7 @@ def get_preview_file_for_access(preview_file_id):
                 PreviewFile.updated_at,
                 PreviewFile.extension,
                 PreviewFile.status,
+                PreviewFile.file_size,
                 PreviewFile.data[MOVIE_PREFIXES_KEY].label("movie_prefixes"),
             )
             .filter_by(id=preview_file_id)
@@ -948,6 +949,7 @@ def get_preview_file_for_access(preview_file_id):
         "updated_at": fields.serialize_value(row.updated_at),
         "extension": row.extension,
         "status": getattr(row.status, "code", row.status),
+        "file_size": row.file_size,
         # None for a preview file that is older than the record. If not,
         # a list of prefixes.
         "movie_prefixes": (

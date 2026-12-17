@@ -2,6 +2,7 @@ import ntpath
 import os
 import shutil
 import unittest
+from unittest import mock
 
 import meteorjson as json
 from mixer.backend.flask import mixer
@@ -24,6 +25,7 @@ from tests.factories.productions import ProductionFactories
 from tests.factories.schedule import ScheduleFactories
 from tests.factories.tasks import TaskFactories
 from zou.app import app, config, db
+from zou.app.indexer import indexing
 from zou.app.models.notification import Notification
 from zou.app.services import (
     tasks_service,
@@ -292,6 +294,22 @@ class ApiTestCase(unittest.TestCase):
         events.unregister_all()
         events.register(event, Handler.__name__, Handler())
         return captured
+
+    def wait_for_the_indexer(self):
+        """
+        Make each indexation wait until Meilisearch has done it, so that a
+        search in the test finds the document. The routes do not wait.
+        """
+        index_documents = indexing.index_documents
+        patcher = mock.patch.object(
+            indexing,
+            "index_documents",
+            lambda index, documents, wait=True: index_documents(
+                index, documents
+            ),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def get_404(self, path):
         """

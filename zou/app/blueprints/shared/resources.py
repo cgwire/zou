@@ -130,16 +130,8 @@ class SharedPlaylistCommentsResource(MethodView):
         List shared playlist comments
         """
         share_link = g.playlist_share_link
-        playlist = playlists_service.get_playlist_with_preview_file_revisions(
-            share_link["playlist_id"]
-        )
-        task_ids = {
-            shot.get("preview_file_task_id")
-            for shot in playlist.get("shots", [])
-            if shot.get("preview_file_task_id")
-        }
         comments = []
-        for task_id in task_ids:
+        for task_id in playlist_sharing_service.get_shown_task_ids(share_link):
             comments.extend(
                 playlist_sharing_service.get_shared_task_comments(task_id)
             )
@@ -167,14 +159,16 @@ class SharedPlaylistCommentsResource(MethodView):
         except (PersonNotFoundException, PlaylistShareLinkNotFoundException):
             return {"error": "Guest not part of this shared playlist"}, 403
 
-        playlist = playlist_sharing_service.get_shared_playlist(token)
-        if not _is_task_in_playlist(playlist, task_id):
+        if task_id not in playlist_sharing_service.get_shown_task_ids(
+            share_link
+        ):
             return {"error": "Task not part of this shared playlist"}, 403
 
         try:
             task_status = task_types_service.get_task_status(task_status_id)
         except TaskStatusNotFoundException:
             return {"error": "Task status not found"}, 400
+        playlist = playlists_service.get_playlist(share_link["playlist_id"])
         project_id = playlist["project_id"]
         if not projects_service.is_task_status_client_allowed(
             project_id, task_status
@@ -375,19 +369,6 @@ class SharedPlaylistAnnotationsResource(MethodView):
             deletions=deletions,
             only_own_objects=True,
         )
-
-
-def _is_task_in_playlist(playlist, task_id):
-    """
-    Tell whether the given task ID is the preview task of a shot of the
-    playlist. The guest routes use it to limit the guest changes (comments,
-    status changes) to the playlist of the share token.
-    """
-    tid = str(task_id)
-    for shot in playlist.get("shots", []) or []:
-        if str(shot.get("preview_file_task_id") or "") == tid:
-            return True
-    return False
 
 
 class SharedPlaylistPreviewFileResource(MethodView):

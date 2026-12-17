@@ -30,6 +30,12 @@ class BaseCsvExport(MethodView):
     def prepare_import(self):
         pass
 
+    def build_rows(self, results):
+        """
+        Return the rows of a batch of results.
+        """
+        return [self.build_row(result) for result in results]
+
     @jwt_required()
     @swag_from(SPECS["BaseCsvExport_get"])
     def get(self):
@@ -39,9 +45,10 @@ class BaseCsvExport(MethodView):
         self.prepare_import()
         self.check_permissions()
 
-        rows = (
-            self.build_row(result)
-            for result in self.build_query().yield_per(500)
+        results = iter(self.build_query().yield_per(500))
+        rows = chain.from_iterable(
+            self.build_rows(batch)
+            for batch in iter(lambda: list(islice(results, 500)), [])
         )
         # Run the query and build the first row before the response starts:
         # after the status is sent, an error can only cut the file.

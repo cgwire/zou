@@ -770,9 +770,7 @@ def get_project_board_fingerprint(project_id, user_id):
         )
         .filter(Entity.project_id == project_id)
         .one(),
-        Task.query.with_entities(
-            func.max(Task.updated_at), func.count(Task.id)
-        )
+        Task.query.with_entities(func.max(Task.updated_at), func.count())
         .filter(Task.project_id == project_id)
         .one(),
         EntityType.query.with_entities(

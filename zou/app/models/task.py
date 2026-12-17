@@ -78,6 +78,7 @@ class Task(db.Model, BaseMixin, SerializerMixin):
         ),
         db.Index("ix_task_entity_project", "entity_id", "project_id"),
         db.Index("ix_task_created_at_id", "created_at", "id"),
+        db.Index("ix_task_project_id_updated_at", "project_id", "updated_at"),
     )
 
     def assignees_as_string(self):

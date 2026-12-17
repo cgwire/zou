@@ -2,6 +2,7 @@ import logging
 
 from flask import current_app
 from sqlalchemy import or_
+from sqlalchemy.orm import lazyload
 
 from zou.app.indexer import indexing
 from zou.app.models.entity import Entity
@@ -49,14 +50,16 @@ def get_shot_index():
 
 def _index_entry(get_entry_index, prepare_entry, entry):
     """
-    Build the document for the given entry and push it to its index. If the
-    indexer is absent or cannot be reached, ignore the error: indexation
-    must never break the request that started it.
+    Build the document for the given entry and push it to its index. Do not
+    wait for Meilisearch. A new document replaces the document with the same
+    ID, thus an updated entry does not need a removal first. If the indexer
+    is absent or cannot be reached, ignore the error: indexation must never
+    break the request that started it.
     """
     try:
         index = get_entry_index()
         document = prepare_entry(entry)
-        indexing.index_document(index, document)
+        indexing.index_documents(index, [document], wait=False)
         return document
     except indexing.IndexerNotInitializedError:
         pass
@@ -136,7 +139,6 @@ def reset_entry_index(
     - the name of the index,
     - the function that returns the entries to index,
     - the function that builds the document of an entry.
-    Return the indexed entries.
     """
     if searchable_fields is None:
         searchable_fields = []
@@ -146,10 +148,9 @@ def reset_entry_index(
         index_name, searchable_fields, filterable_fields
     )
     indexing.clear_index(index_name)
-    entries = get_entries()
     total = 0
     documents = []
-    for entry in entries:
+    for entry in get_entries():
         documents.append(prepare_entry(entry))
         if len(documents) >= 3000:
             indexing.index_documents(index, documents)
@@ -159,7 +160,6 @@ def reset_entry_index(
         indexing.index_documents(index, documents)
         total += len(documents)
     logger.info("%s %s indexed", total, index_name)
-    return entries
 
 
 def reset_asset_index():
@@ -606,18 +606,29 @@ def get_all_raw_assets():
     """
     Return all assets from the database.
     """
-    query = Entity.query.filter(entity_types_service.build_asset_type_filter())
-    return query.all()
+    return _stream_entities(entity_types_service.build_asset_type_filter())
 
 
 def get_all_raw_shots():
     """
     Return all shots from the database.
     """
-    query = Entity.query.filter(
+    return _stream_entities(
         Entity.entity_type_id == entity_types_service.get_shot_type()["id"]
     )
-    return query.all()
+
+
+def _stream_entities(criterion):
+    """
+    Return the entities that match the given criterion, as a query that
+    keeps only a part of them in memory. yield_per refuses a relation that
+    loads with the row.
+    """
+    return (
+        Entity.query.options(lazyload(Entity.entity_concept_links))
+        .filter(criterion)
+        .yield_per(500)
+    )
 
 
 def get_all_raw_active_persons():

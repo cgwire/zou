@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from unittest import mock
 
 from freezegun import freeze_time
 
@@ -212,6 +213,8 @@ class EventNamesTestCase(ApiDBTestCase):
         super().setUp()
 
         self.generate_fixture_project()
+        # The names that the other tests of this process stored.
+        events_service._stored_event_names.clear()
 
     def test_get_event_names(self):
         ApiEvent.create(name="task:update")
@@ -239,6 +242,12 @@ class EventNamesTestCase(ApiDBTestCase):
         self.assertFalse(
             events_service.invalidate_event_names_cache("tests:brand-new")
         )
+
+    def test_the_write_of_a_known_name_reads_nothing(self):
+        events.emit("tests:brand-new")
+        with mock.patch.object(events_service, "cache") as cache:
+            events.emit("tests:brand-new")
+        self.assertEqual(cache.mock_calls, [])
 
     def test_get_event_names_reflects_a_freshly_emitted_event(self):
         self.assertNotIn("tests:brand-new", events_service.get_event_names())

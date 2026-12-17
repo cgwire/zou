@@ -2,7 +2,7 @@ import collections
 import datetime
 from collections import defaultdict
 
-from sqlalchemy import func
+from sqlalchemy import extract, func
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
@@ -229,7 +229,7 @@ def get_day_table(
     Return a table that gives the time spent by user and by day for the given
     year and month.
     """
-    time_spents = get_time_spents_for_month(
+    query = _build_month_query(
         year,
         month,
         person_id=person_id,
@@ -238,7 +238,7 @@ def get_day_table(
         scope=scope,
         studio_id=studio_id,
     )
-    return get_table_from_time_spents(time_spents, "day")
+    return _build_time_spent_table(query, "day")
 
 
 def get_yearly_table(
@@ -255,7 +255,7 @@ def get_yearly_table(
     week for the given year, or for all years if year is None. The
     *detail_level* argument selects the detail level.
     """
-    time_spents = get_time_spents_for_year(
+    query = _build_year_query(
         year=year,
         person_id=person_id,
         project_id=project_id,
@@ -264,10 +264,10 @@ def get_yearly_table(
         studio_id=studio_id,
         is_iso_year=detail_level == "week",
     )
-    return get_table_from_time_spents(time_spents, detail_level)
+    return _build_time_spent_table(query, detail_level)
 
 
-def get_time_spents_for_year(
+def _build_year_query(
     year=None,
     person_id=None,
     project_id=None,
@@ -277,9 +277,9 @@ def get_time_spents_for_year(
     is_iso_year=False,
 ):
     """
-    Return all time spents for the given year, or for all years if year is
-    None. An ISO year contains only full weeks. If the year is not valid,
-    raise WrongDateFormatException.
+    Return a query on the time spents of the given year, or of all years if
+    year is None. An ISO year contains only full weeks. If the year is not
+    valid, raise WrongDateFormatException.
     """
     query = TimeSpent.query
 
@@ -293,65 +293,48 @@ def get_time_spents_for_year(
             start, end = date_helpers.get_year_interval(year)
         query = query.filter(TimeSpent.date >= start, TimeSpent.date < end)
 
-    query = _apply_time_spent_filters(
+    return _apply_time_spent_filters(
         query,
         project_id=project_id,
         department_ids=department_ids,
         scope=scope,
         studio_id=studio_id,
     )
-    return query.all()
 
 
-def get_time_spents_for_month(
-    year,
-    month,
-    person_id=None,
-    project_id=None,
-    department_ids=None,
-    scope=None,
-    studio_id=None,
-):
+def get_time_spents_for_month(year, month, **filters):
     """
-    Return all time spents for the given month. If the year or the month is
-    not valid, raise WrongDateFormatException.
+    Return all time spents for the given month, with the filters of
+    _apply_time_spent_filters. If the year or the month is not valid, raise
+    WrongDateFormatException.
+    """
+    return _build_month_query(year, month, **filters).all()
+
+
+def _build_month_query(year, month, **filters):
+    """
+    Return a query on the time spents of the given month. If the year or the
+    month is not valid, raise WrongDateFormatException.
     """
     start, end = date_helpers.get_month_interval(year, month)
     query = TimeSpent.query.filter(
         TimeSpent.date >= start, TimeSpent.date < end
     )
-
-    query = _apply_time_spent_filters(
-        query,
-        person_id=person_id,
-        project_id=project_id,
-        department_ids=department_ids,
-        scope=scope,
-        studio_id=studio_id,
-    )
-    return query.all()
+    return _apply_time_spent_filters(query, **filters)
 
 
-def get_table_from_time_spents(time_spents, detail_level="month"):
+def _build_time_spent_table(query, detail_level):
     """
-    Build a time spent table from the given time spents and the given level
-    of detail (year, month, week or day).
+    Return the total time spent of the given query by unit of time and by
+    person. The level of detail is year, month, week (the ISO week) or day.
     """
-    result = {}
-    for time_spent in time_spents:
-        if detail_level == "week":
-            unit = str(time_spent.date.isocalendar()[1])
-        elif detail_level == "day":
-            unit = str(time_spent.date.day)
-        elif detail_level == "year":
-            unit = str(time_spent.date.year)
-        else:
-            unit = str(time_spent.date.month)
-
-        person_id = str(time_spent.person_id)
-        if unit not in result:
-            result[unit] = defaultdict(int)
-        result[unit][person_id] += time_spent.duration
+    unit = extract(detail_level, TimeSpent.date)
+    rows = query.with_entities(
+        unit, TimeSpent.person_id, func.sum(TimeSpent.duration)
+    ).group_by(unit, TimeSpent.person_id)
+    result = defaultdict(dict)
+    for unit_number, person_id, duration in rows:
+        result[str(int(unit_number))][str(person_id)] = duration
     return result
 
 
@@ -761,25 +744,31 @@ def get_project_month_time_spents(project_id):
     department is under the None key.
     """
     data = {}
-    query = (
-        db.session.query(TimeSpent, TaskType.department_id)
+    # A time spent date is a plain calendar day: it is already the work day
+    # it was logged on. The user timezone conversion moved the 1st of a month
+    # into the previous month west of UTC.
+    month = func.to_char(TimeSpent.date, "YYYY-MM")
+    rows = (
+        db.session.query(
+            TaskType.department_id,
+            TimeSpent.person_id,
+            month,
+            func.sum(TimeSpent.duration),
+        )
         .select_from(TimeSpent)
         .join(Task, Task.id == TimeSpent.task_id)
         .join(TaskType, TaskType.id == Task.task_type_id)
         .filter(Task.project_id == project_id)
-        .order_by(TimeSpent.date)
+        .group_by(TaskType.department_id, TimeSpent.person_id, month)
+        .order_by(month)
     )
 
-    for time_spent, department_id in query.all():
-        # A time spent date is a plain calendar day: it is already the work
-        # day it was logged on. The user timezone conversion moved the 1st
-        # of a month into the previous month west of UTC.
-        date_key = time_spent.date.strftime("%Y-%m")
+    for department_id, person_id, date_key, duration in rows:
         department = data.setdefault(department_id, {"total": 0})
-        person = department.setdefault(time_spent.person_id, {"total": 0})
-        person[date_key] = person.get(date_key, 0) + time_spent.duration
-        person["total"] += time_spent.duration
-        department["total"] += time_spent.duration
+        person = department.setdefault(person_id, {"total": 0})
+        person[date_key] = duration
+        person["total"] += duration
+        department["total"] += duration
     return data
 
 

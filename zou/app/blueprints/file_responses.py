@@ -31,7 +31,7 @@ from zou.app.services import (
     projects_service,
 )
 from zou.app.stores import file_store
-from zou.app.utils import date_helpers, fs, http_cache
+from zou.app.utils import date_helpers, dbhelpers, fs, http_cache
 
 ALLOWED_PICTURE_EXTENSION = {"jpe", "jpeg", "jpg", "png"}
 ALLOWED_MOVIE_EXTENSION = {
@@ -205,7 +205,7 @@ def preview_processing_response(preview_file_id):
     return response
 
 
-def _processing_answer(preview_file_id):
+def _processing_answer(preview_file):
     """
     Return the response for a preview file in processing, or None if the
     preview file is not in processing. A JSON client gets a request to come
@@ -219,9 +219,9 @@ def _processing_answer(preview_file_id):
     (through PreviewFileNotFoundException). A browser can cache that 404
     heuristically and continue to show it after the preview is ready.
     """
-    preview_file = files_service.get_preview_file_for_access(preview_file_id)
     # .get: if a version before "status" memoized an entry, that entry
     # stays in the cache after a deploy, for the cache TTL.
+    preview_file_id = preview_file["id"]
     if preview_file.get("status") == "processing":
         # The memoized status can stay after the job that made the preview
         # ready. The causes are a cache local to this process, or a read that
@@ -269,7 +269,7 @@ def send_movie_file(
         preview_file = files_service.get_preview_file_for_access(
             preview_file_id
         )
-    processing = _processing_answer(preview_file_id)
+    processing = _processing_answer(preview_file)
     if processing is not None:
         return processing
     # .get: if the previous release memoized a dict, it has no such key.
@@ -368,7 +368,9 @@ def send_picture_file(
     )
 
 
-def send_preview_picture_file(prefix, preview_file_id, **kwargs):
+def send_preview_picture_file(
+    prefix, preview_file_id, preview_file=None, **kwargs
+):
     """
     Call send_picture_file for a picture of a preview file, and keep its
     storage state up to date. If the file is known as missing, answer 404
@@ -380,6 +382,7 @@ def send_preview_picture_file(prefix, preview_file_id, **kwargs):
         prefix,
         preview_file_id,
         lambda: send_picture_file(prefix, preview_file_id, **kwargs),
+        preview_file,
     )
 
 
@@ -397,8 +400,14 @@ def send_preview_standard_file(preview_file_id, extension, **kwargs):
     )
 
 
-def _send_preview_variant(bucket, prefix, preview_file_id, send):
-    processing = _processing_answer(preview_file_id)
+def _send_preview_variant(
+    bucket, prefix, preview_file_id, send, preview_file=None
+):
+    if preview_file is None:
+        preview_file = files_service.get_preview_file_for_access(
+            preview_file_id
+        )
+    processing = _processing_answer(preview_file)
     if processing is not None:
         return processing
     states = preview_file_states_service.get_file_states(preview_file_id)
@@ -409,9 +418,12 @@ def _send_preview_variant(bucket, prefix, preview_file_id, send):
     except fs.ConfirmedFileNotFound:
         _record_confirmed_missing(states, bucket, prefix, preview_file_id)
         raise
-    preview_file_states_service.record_file_state(
-        preview_file_id, bucket, prefix, preview_file_states_service.OK
-    )
+    # The record reads the known states again: call it only for a change.
+    current = preview_file_states_service.get_state(states, bucket, prefix)
+    if current != preview_file_states_service.OK:
+        preview_file_states_service.record_file_state(
+            preview_file_id, bucket, prefix, preview_file_states_service.OK
+        )
     return response
 
 
@@ -476,7 +488,9 @@ def send_storage_file(
                     preview_file_id
                 )
             else:
-                preview_file = files_service.get_preview_file(preview_file_id)
+                preview_file = files_service.get_preview_file_for_access(
+                    preview_file_id
+                )
             if (
                 preview_file.get("file_size") is not None
                 and preview_file["file_size"] > 0
@@ -489,6 +503,11 @@ def send_storage_file(
         download_name = preview_files_service.get_preview_file_name(
             preview_file_id
         )
+
+    if config.FS_BACKEND != "local":
+        # The read of the storage can take seconds. Do not hold a connection
+        # of the pool for that time: a burst of cold thumbnails uses them all.
+        dbhelpers.release_connection()
 
     # Werkzeug never starts the body generator of a HEAD response: if
     # the code opens a storage stream for it, only the refcount closes it.

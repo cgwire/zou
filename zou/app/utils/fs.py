@@ -1,6 +1,5 @@
 import datetime
 import fcntl
-import glob
 import logging
 import os
 import re
@@ -31,6 +30,7 @@ MISSING_OBJECT_ERROR_CODES = {
 TRANSIENT_RETRY_DELAY = 0.5
 
 STALE_PART_AGE = 3600
+CACHE_FILE_PREFIX = "cache-"
 
 
 def make_key(prefix, id):
@@ -129,7 +129,7 @@ def is_confirmed_missing_error(exception):
     Unlike is_missing_file_error, this function does NOT accept a bare
     FileNotFoundError or FileNotFound as a confirmation. download_to_file
     also returns them for its own local temp file (TMP_DIR missing, or the
-    .part that a concurrent _remove_stale_parts removed). These errors
+    .part that remove_old_cache_files removed). These errors
     tell nothing about the remote object. Only an exception that the
     storage backend raised for a missing object confirms the absence:
     a ConfirmedFileNotFound, or an error with a 404 or a known
@@ -162,7 +162,7 @@ def get_cache_file_path(config, prefix, instance_id, extension):
     """
     return os.path.join(
         config.TMP_DIR,
-        f"cache-{prefix}-{instance_id}.{extension}",
+        f"{CACHE_FILE_PREFIX}{prefix}-{instance_id}.{extension}",
     )
 
 
@@ -185,26 +185,41 @@ def remove_stale_cache_file(
         pass
 
 
-def _remove_stale_parts(file_path):
+def remove_old_cache_files(tmp_folder, days):
     """
-    Remove the old .part files of `file_path`. If its process stops
-    abruptly (OOM, SIGKILL, job timeout), a download does not get to its
-    cleanup and leaves its .part file. A live download keeps the mtime of
-    its .part recent, so it is safe to remove an old one.
+    Remove the local copies of the files of a remote backend that nobody
+    read for the given number of days, with their lock files. Also remove
+    the old .part files: if its process stops abruptly (OOM, SIGKILL, job
+    timeout), a download leaves its .part file. A live download keeps the
+    mtime of its .part recent. Return the number of removed files and their
+    total size in bytes.
     """
-    for part_path in glob.glob(f"{glob.escape(file_path)}.*.part"):
-        try:
-            if time.time() - os.path.getmtime(part_path) > STALE_PART_AGE:
-                os.remove(part_path)
-        except OSError:
-            pass
+    now = time.time()
+    count, size = 0, 0
+    with os.scandir(tmp_folder) as entries:
+        for entry in entries:
+            if not entry.name.startswith(CACHE_FILE_PREFIX):
+                continue
+            max_age = days * 24 * 3600
+            if entry.name.endswith(".part"):
+                max_age = STALE_PART_AGE
+            try:
+                stats = entry.stat(follow_symlinks=False)
+                # A disk mounted with noatime does not update the atime.
+                if now - max(stats.st_atime, stats.st_mtime) > max_age:
+                    os.remove(entry.path)
+                    count += 1
+                    size += stats.st_size
+            except OSError:
+                # Another process removed it meanwhile.
+                pass
+    return count, size
 
 
 def download_to_file(file_path, open_file, prefix, instance_id):
     """
     Download a stored file to the local cache. Return the exception that
-    stopped the download, or None. First, remove the old .part files
-    that killed downloads left next to `file_path`.
+    stopped the download, or None.
 
     The bytes go into a private temporary file. When the download is
     complete, the function renames this file over the cache entry. A
@@ -213,7 +228,6 @@ def download_to_file(file_path, open_file, prefix, instance_id):
     an interruption. The size check of the cache accepts a truncated
     file as valid, so the server would send it as it is.
     """
-    _remove_stale_parts(file_path)
     exception = None
     tmp_path = f"{file_path}.{uuid.uuid4().hex}.part"
     try:

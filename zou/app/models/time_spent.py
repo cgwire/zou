@@ -11,7 +11,7 @@ class TimeSpent(db.Model, BaseMixin, SerializerMixin):
     """
 
     duration = db.Column(db.Float, nullable=False)
-    date = db.Column(db.Date, nullable=False)
+    date = db.Column(db.Date, nullable=False, index=True)
 
     task_id = db.Column(
         UUIDType(binary=False), db.ForeignKey("task.id"), index=True

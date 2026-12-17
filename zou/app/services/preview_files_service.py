@@ -504,8 +504,8 @@ def dispatch_picture_processing(
 
 def prepare_and_store_picture(preview_file_id, original_picture_path):
     """
-    Build the variants of an uploaded picture, store them and mark the
-    preview file as ready. This runs from a job and from a request: it
+    Convert an uploaded picture to PNG, build its variants, store them and
+    mark the preview file as ready. This runs from a job and from a request: it
     creates its own app context if there is none. If it fails, mark the
     preview file as broken and raise the error again.
     """
@@ -514,12 +514,14 @@ def prepare_and_store_picture(preview_file_id, original_picture_path):
     with flask_utils.app_context():
         keep_original = False
         try:
+            thumbnail_utils.convert_to_png(original_picture_path)
+            file_size = fs.get_file_size(original_picture_path)
             # Keep it if a failure occurs: a job queued again uploads it again.
             save_variants(
                 preview_file_id, original_picture_path, remove_original=False
             )
             preview_file = update_preview_file(
-                preview_file_id, {"status": "ready"}
+                preview_file_id, {"status": "ready", "file_size": file_size}
             )
             tasks_service.update_preview_file_info(preview_file)
         except PreviewFileNotFoundException:
@@ -1194,15 +1196,16 @@ def get_running_preview_files(cursor_preview_file_id=None, limit=None):
         query = query.limit(limit)
 
     entries = query.all()
+    full_names = entities_service.get_full_entity_names(
+        [entity_id for _, _, _, entity_id in entries]
+    )
 
     results = []
     for preview_file, project_id, task_type_id, entity_id in entries:
         result = preview_file.serialize()
         result["project_id"] = fields.serialize_value(project_id)
         result["task_type_id"] = fields.serialize_value(task_type_id)
-        result["full_entity_name"], _, _ = (
-            entities_service.get_full_entity_name(entity_id)
-        )
+        result["full_entity_name"], _, _ = full_names[str(entity_id)]
         results.append(result)
     return results
 

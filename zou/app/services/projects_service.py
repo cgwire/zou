@@ -254,47 +254,28 @@ def _fetch_asset_type_workflows_by_project(project_ids):
 
 def _fetch_first_episodes_by_project(project_ids):
     """
-    Return the first episode of each given project. The clients open this
-    episode first when they open a TV show.
+    Return the ID of the first running episode of each given project, or of
+    its first episode if none is running. The clients open this episode
+    first when they open a TV show.
     """
     if not project_ids:
         return {}
 
     episode_type = entity_types_service.get_episode_type()
-    first_episodes_by_project = {}
-
     episodes = (
-        Entity.query.filter(
+        db.session.query(Entity.project_id, Entity.id)
+        .filter(
             Entity.project_id.in_(project_ids),
             Entity.entity_type_id == episode_type["id"],
-            Entity.status == "running",
         )
-        .order_by(Entity.project_id, Entity.name)
-        .all()
+        .distinct(Entity.project_id)
+        .order_by(
+            Entity.project_id,
+            (Entity.status == "running").desc().nulls_last(),
+            Entity.name,
+        )
     )
-
-    seen_projects = set()
-    for episode in episodes:
-        if episode.project_id not in seen_projects:
-            first_episodes_by_project[episode.project_id] = episode
-            seen_projects.add(episode.project_id)
-
-    missing_projects = set(project_ids) - seen_projects
-    if missing_projects:
-        fallback_episodes = (
-            Entity.query.filter(
-                Entity.project_id.in_(missing_projects),
-                Entity.entity_type_id == episode_type["id"],
-            )
-            .order_by(Entity.project_id, Entity.name)
-            .all()
-        )
-
-        for episode in fallback_episodes:
-            if episode.project_id not in first_episodes_by_project:
-                first_episodes_by_project[episode.project_id] = episode
-
-    return first_episodes_by_project
+    return {episode.project_id: str(episode.id) for episode in episodes}
 
 
 def _serialize_descriptor(descriptor):
@@ -353,11 +334,9 @@ def _build_project_dict_with_extra_data(
         project.id, {}
     )
     if project.production_type == "tvshow":
-        episode = first_episodes_by_project.get(project.id)
-        if episode is not None:
-            project_dict["first_episode_id"] = fields.serialize_value(
-                episode.id
-            )
+        episode_id = first_episodes_by_project.get(project.id)
+        if episode_id is not None:
+            project_dict["first_episode_id"] = episode_id
 
     return project_dict
 

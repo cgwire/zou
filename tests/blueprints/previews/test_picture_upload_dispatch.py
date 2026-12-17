@@ -83,7 +83,8 @@ class PictureUploadDispatchTestCase(BasePreviewDispatchTestCase):
         self.assertEqual(preview_file["extension"], "png")
         self.assertEqual(preview_file["width"], 180)
         self.assertEqual(preview_file["height"], 101)
-        self.assertGreater(preview_file["file_size"], 0)
+        # The size of the stored picture: the job converts the upload first.
+        self.assertEqual(preview_file["file_size"], 0)
         self.assertFalse(
             file_store.exists_picture("thumbnails", preview_file_id)
         )
@@ -113,6 +114,12 @@ class PictureUploadDispatchTestCase(BasePreviewDispatchTestCase):
             "previews",
         ]:
             self.assertTrue(file_store.exists_picture(prefix, preview_file_id))
+        self.assertEqual(
+            preview_file["file_size"],
+            os.path.getsize(
+                file_store.get_local_picture_path("original", preview_file_id)
+            ),
+        )
         self.assertFalse(os.path.exists(tmp_path))
 
     def test_no_job_keeps_the_upload_synchronous(self):

@@ -38,6 +38,7 @@ class AssetSearchTestCase(ApiDBTestCase):
         self.generate_fixture_asset_character("L'ustensile")
         self.project_ids = [str(self.project.id)]
         self.asset_type_id = str(self.asset_type.id)
+        self.wait_for_the_indexer()
         index_service.reset_index()
 
     def create_girafe_asset(self):
@@ -189,6 +190,7 @@ class AssetSearchTestCase(ApiDBTestCase):
     def test_search_offset(self):
         for i in range(1, 11):
             self.generate_fixture_asset_character(f"Offset{i}")
+        self.wait_for_the_indexer()
         index_service.reset_index()
         assets = self.post(
             "data/search",
@@ -261,6 +263,7 @@ class VendorSearchTestCase(ApiDBTestCase):
         )
         for asset in [self.asset, self.asset_character]:
             asset.update({"data": {"contractor": "secret"}})
+        self.wait_for_the_indexer()
         index_service.reset_index()
         self.log_in_vendor()
 

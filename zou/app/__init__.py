@@ -6,7 +6,6 @@ from flasgger import Swagger
 from flask import Flask, current_app, jsonify, request
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
-from flask_mail import Mail
 from flask_migrate import Migrate
 from flask_sqlalchemy import SQLAlchemy
 from jwt import ExpiredSignatureError
@@ -36,11 +35,12 @@ from zou.app.utils import cache, media_slots, monitoring
 from zou.app.utils.fido import get_fido_server
 from zou.app.utils.flask_utils import (
     ORJSONProvider,
-    ParsedUserAgent,
+    ZouRequest,
     wrong_auth_handler,
 )
 from zou.app.utils.oidc import oidc_client_for
 from zou.app.utils.saml import saml_client_for
+from zou.app.utils.smtp import TimeoutMail
 
 ADMIN_TOKEN_MIN_LENGTH = 32
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -51,7 +51,7 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 db = SQLAlchemy()
 migrate = Migrate()
 jwt = JWTManager()
-mail = Mail()
+mail = TimeoutMail()
 swagger = None
 # This module does NOT create the module-level `app` at import time.
 # __getattr__ (at the end of this module) builds it at the first access.
@@ -316,7 +316,7 @@ def configure_auth():
         if identity_type == "person":
             return auth_tokens_store.is_session_revoked(payload)
         elif identity_type == "bot":
-            return persons_service.is_jti_revoked(jti)
+            return persons_service.is_jti_revoked(payload["sub"], jti)
         else:
             return True
 
@@ -412,7 +412,7 @@ def create_app(config_object=config, with_plugins=True):
     monitoring.configure_logging()
     app = Flask(__name__)
     app.json = ORJSONProvider(app)
-    app.request_class.user_agent_class = ParsedUserAgent
+    app.request_class = ZouRequest
     app.config.from_object(config_object)
 
     monitoring.init_monitoring(app)

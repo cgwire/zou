@@ -280,6 +280,7 @@ def prepare_assets_and_tasks(
             .join(EntityType, EntityType.id == Episode.entity_type_id)
             .filter(EntityType.name == "Episode")
             .order_by(Episode.name)
+            .with_entities(EntityLink.entity_out_id, EntityLink.entity_in_id)
         )
 
         if "project_id" in criterions:
@@ -384,13 +385,26 @@ def get_assets_and_tasks(
     )
 
 
+def _get_asset_types_of_entities(*filters):
+    """
+    Return the asset types of the assets that match the given filters.
+    """
+    rows = (
+        Entity.query.filter(entity_types_service.build_asset_type_filter())
+        .filter(*filters)
+        .with_entities(Entity.entity_type_id)
+        .distinct()
+    )
+    return entity_types_service.serialize_asset_types(
+        {row.entity_type_id for row in rows}
+    )
+
+
 def get_asset_types_for_project(project_id):
     """
     Return all the asset types of the assets of the given project.
     """
-    return entity_types_service.serialize_asset_types(
-        {x["entity_type_id"] for x in get_assets({"project_id": project_id})}
-    )
+    return _get_asset_types_of_entities(Entity.project_id == project_id)
 
 
 def get_asset_types_for_episode(project_id, episode_id):
@@ -399,16 +413,8 @@ def get_asset_types_for_episode(project_id, episode_id):
     given episode. Shared and cast assets are excluded, to match the
     schedule scope.
     """
-    return entity_types_service.serialize_asset_types(
-        {
-            asset.entity_type_id
-            for asset in Entity.query.filter(
-                entity_types_service.build_asset_type_filter()
-            )
-            .filter(Entity.project_id == project_id)
-            .filter(Entity.source_id == episode_id)
-            .all()
-        }
+    return _get_asset_types_of_entities(
+        Entity.project_id == project_id, Entity.source_id == episode_id
     )
 
 
@@ -562,7 +568,6 @@ def update_asset(asset_id, data, index=True):
     asset.update(data)
 
     if index:
-        index_service.remove_asset_index(asset_id)
         index_service.index_asset(asset)
     events.emit(
         "asset:update",

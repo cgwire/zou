@@ -12,7 +12,10 @@ def read_specs(path):
     the file one time only.
     """
     with open(path, encoding="utf-8") as spec_file:
-        return yaml.safe_load(spec_file)
+        # The C loader is eight times faster, but PyYAML can be without it.
+        return yaml.load(
+            spec_file, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        )
 
 
 def load_specs(module_file, spec_file):

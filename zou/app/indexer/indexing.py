@@ -92,18 +92,6 @@ def clear_index(index_name):
     return index
 
 
-def index_document(index, document):
-    """
-    Add the given document to the given index and wait until Meilisearch
-    has indexed it. Return the index.
-    """
-    task = index.add_documents([document])
-    get_client().wait_for_task(
-        task.task_uid, timeout_in_ms=config.INDEXER["timeout"]
-    )
-    return index
-
-
 def index_documents(index, documents, wait=True):
     """
     Add the given documents to the given index and return them. If wait

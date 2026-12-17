@@ -100,12 +100,12 @@ def _task_query_for_descriptor(descriptor):
 
 def _strip_metadata_field_from_model_data(model, field_name):
     """
-    Remove field_name from model.data if `data` is not null.
+    Remove field_name from model.data if `data` is not null. Do not commit.
     """
     metadata = fields.serialize_value(model.data)
     if metadata is not None:
         metadata.pop(field_name, None)
-        model.update({"data": metadata})
+        model.update_no_commit({"data": metadata})
 
 
 def _migrate_descriptor_field_rename(descriptor, new_field_name):

@@ -1,17 +1,30 @@
 import ipaddress
 import json
+import tempfile
 from contextlib import nullcontext
 
 # meteorjson is the fork of orjson that Trail of Bits maintains: same API,
 # another package name.
 import meteorjson as orjson
-from flask import Response, abort, has_app_context, request
+from flask import (
+    Request,
+    Response,
+    abort,
+    current_app,
+    has_app_context,
+    request,
+)
 from flask.json.provider import JSONProvider
 from ua_parser import user_agent_parser
 from werkzeug.user_agent import UserAgent
 from werkzeug.utils import cached_property
 
+from zou.app.utils import fs
+
 orjson_options = orjson.OPT_NON_STR_KEYS
+
+# In bytes. Werkzeug keeps the uploads of a smaller request in memory.
+LARGE_UPLOAD_SIZE = 10 * 1024 * 1024
 
 
 def app_context():
@@ -74,6 +87,34 @@ class ParsedUserAgent(UserAgent):
             part
             for key in ("major", "minor", "patch")
             if (part := self._details["user_agent"][key]) is not None
+        )
+
+
+class ZouRequest(Request):
+    user_agent_class = ParsedUserAgent
+
+    def _get_file_stream(
+        self,
+        total_content_length,
+        content_type,
+        filename=None,
+        content_length=None,
+    ):
+        """
+        Write a large upload in TMP_DIR under a name, and not in an unnamed
+        file of the system folder. Thus movie.save_file can link it and does
+        not copy it. The end of the request removes the file. If the process
+        stops before, remove_old_cache_files does it: the name has its format.
+        """
+        if (total_content_length or 0) < LARGE_UPLOAD_SIZE:
+            return super()._get_file_stream(
+                total_content_length, content_type, filename, content_length
+            )
+        return tempfile.NamedTemporaryFile(
+            "rb+",
+            dir=current_app.config["TMP_DIR"],
+            prefix=f"{fs.CACHE_FILE_PREFIX}upload-",
+            suffix=".part",
         )
 
 

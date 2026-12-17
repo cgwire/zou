@@ -56,6 +56,7 @@ from zou.app.services import (
     task_types_service,
     tasks_service,
 )
+from zou.app.stores import file_store
 from zou.app.utils import (
     date_helpers,
     events,
@@ -81,20 +82,18 @@ class BaseNewPreviewFilePicture:
     def save_picture_preview(self, instance_id, uploaded_file):
         """
         Get the uploaded picture, read the metadata that the response
-        carries, and give the variants to the job queue.
+        carries, and give the conversion and the variants to the job queue.
         """
         tmp_folder = config.TMP_DIR
         original_tmp_path = thumbnail_utils.save_file(
-            tmp_folder, instance_id, uploaded_file
+            tmp_folder, instance_id, uploaded_file, convert=False
         )
-        file_size = fs.get_file_size(original_tmp_path)
         width, height = thumbnail_utils.get_dimensions(original_tmp_path)
         queued = preview_files_service.dispatch_picture_processing(
             instance_id, original_tmp_path, no_job=self.get_no_job()
         )
         return {
             "preview_file_id": instance_id,
-            "file_size": file_size,
             "extension": "png",
             "width": width,
             "height": height,
@@ -218,7 +217,6 @@ class BaseNewPreviewFilePicture:
                 "original_name": original_file_name,
                 "width": metadata["width"],
                 "height": metadata["height"],
-                "file_size": metadata["file_size"],
             }
             if not metadata["queued"]:
                 data["status"] = "ready"
@@ -833,6 +831,7 @@ class BasePreviewPictureResource(BasePreviewFileResource):
             return send_preview_picture_file(
                 self.picture_type,
                 instance_id,
+                preview_file=self.preview_file,
                 last_modified=self.last_modified,
             )
         except FileNotFound:
@@ -854,10 +853,14 @@ class BasePreviewFileThumbnailResource(BasePreviewPictureResource):
         )
         task = tasks_service.get_task(self.preview_file["task_id"])
         entity = entities_service.get_entity(task["entity_id"])
-        permissions_service.resolve_project_role(task["project_id"])
+        is_shared_preview = (
+            entity["is_shared"]
+            and entity["preview_file_id"] == preview_file_id
+        )
+        if is_shared_preview:
+            permissions_service.resolve_project_role(task["project_id"])
         if (
-            entity["preview_file_id"] != preview_file_id
-            or not entity["is_shared"]
+            not is_shared_preview
             or permissions.has_vendor_permissions()
             or (
                 self.picture_type == "original"
@@ -1424,6 +1427,8 @@ class ExtractTileFromPreview(MethodView):
         """
         preview_file = files_service.get_preview_file(preview_file_id)
         permissions_service.check_task_access(preview_file["task_id"])
+        if file_store.exists_picture("tiles", preview_file_id):
+            return send_picture_file("tiles", preview_file_id)
         extracted_tile_path = (
             preview_files_service.extract_tile_from_preview_file(preview_file)
         )

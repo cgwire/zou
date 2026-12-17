@@ -51,6 +51,17 @@ def is_init():
     )
 
 
+def release_connection():
+    """
+    Give the connection of the current session back to the pool before a
+    long operation that does not use the database. The next query takes
+    another one.
+    """
+    from zou.app import db
+
+    db.session.commit()
+
+
 def ping():
     """
     Run a query that reads nothing, to check that the database answers.

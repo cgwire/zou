@@ -29,7 +29,6 @@ class Notification(db.Model, BaseMixin, SerializerMixin):
         UUIDType(binary=False),
         db.ForeignKey("person.id"),
         nullable=False,
-        index=True,
     )
     author_id = db.Column(
         UUIDType(binary=False),
@@ -68,6 +67,14 @@ class Notification(db.Model, BaseMixin, SerializerMixin):
             name="notification_uc",
         ),
         db.Index("ix_notification_created_at_id", "created_at", "id"),
+        db.Index(
+            "ix_notification_person_id_created_at", "person_id", "created_at"
+        ),
+        db.Index(
+            "ix_notification_unread",
+            "person_id",
+            postgresql_where=db.text("NOT read"),
+        ),
     )
 
     def serialize(self, obj_type=None, relations=False, milliseconds=False):

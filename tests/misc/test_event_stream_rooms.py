@@ -174,6 +174,17 @@ class EventStreamRoomAccessTestCase(unittest.TestCase):
             },
         )
 
+    def test_an_update_stores_the_state_of_a_joined_room_only(self):
+        writes = [
+            ast.unparse(statement)
+            for statement in function_node("on_room_updated").body
+            if "rooms_data[" in ast.unparse(statement)
+        ]
+        self.assertEqual(
+            writes,
+            ["if room['people']:\n    rooms_data[room_id] = room"],
+        )
+
 
 def returns_for_preview(statement):
     """

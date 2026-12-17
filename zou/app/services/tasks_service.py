@@ -72,10 +72,13 @@ from zou.app.utils import (
 )
 
 
-def clear_task_cache(task_id):
+def clear_task_cache(task_id=None):
     """
-    Remove all the memoized dicts of the given task.
+    Remove all the memoized dicts of the given task, or of all the tasks.
     """
+    if task_id is None:
+        cache.cache.delete_memoized(_get_task_cached)
+        return
     cache.cache.delete_memoized(_get_task_cached, str(task_id), False)
     cache.cache.delete_memoized(_get_task_cached, str(task_id), True)
 
@@ -527,15 +530,12 @@ def get_next_preview_revision(task_id):
     Return the next revision number for the preview files of the given
     task.
     """
-    preview_files = (
-        PreviewFile.query.filter_by(task_id=task_id)
-        .order_by(PreviewFile.revision.desc())
-        .all()
+    last_revision = (
+        db.session.query(func.max(PreviewFile.revision))
+        .filter(PreviewFile.task_id == task_id)
+        .scalar()
     )
-    revision = 1
-    if len(preview_files) > 0:
-        revision = preview_files[0].revision + 1
-    return revision
+    return (last_revision or 0) + 1
 
 
 def get_next_position(task_id, revision):
@@ -543,10 +543,10 @@ def get_next_position(task_id, revision):
     Return the next position for the preview files of the given task and
     revision.
     """
-    preview_files = PreviewFile.query.filter_by(
-        task_id=task_id, revision=revision
-    ).all()
-    return len(preview_files) + 1
+    return (
+        PreviewFile.query.filter_by(task_id=task_id, revision=revision).count()
+        + 1
+    )
 
 
 def get_comment_by_preview_file_id(preview_file_id):
@@ -669,9 +669,14 @@ def get_last_comment_map(task_ids, for_client=False):
     comments that clients wrote. With for_client, read only the comments
     that the studio published to the clients.
     """
-    task_comment_map = {}
     query = (
-        Comment.query.filter(Comment.object_id.in_(task_ids))
+        db.session.query(
+            Comment.object_id,
+            Comment.text,
+            Comment.created_at,
+            Comment.person_id,
+        )
+        .filter(Comment.object_id.in_(task_ids))
         .join(Person, Comment.person_id == Person.id)
         .join(Task, Comment.object_id == Task.id)
         .outerjoin(
@@ -683,18 +688,19 @@ def get_last_comment_map(task_ids, for_client=False):
         )
         .filter(func.coalesce(ProjectPersonLink.role, Person.role) != "client")
         .filter(Comment.is_draft.isnot(True))
-        .order_by(Comment.object_id, Comment.created_at)
+        .distinct(Comment.object_id)
+        .order_by(Comment.object_id, Comment.created_at.desc())
     )
     if for_client:
         query = query.filter(Comment.for_client)
-    for comment in query.all():
-        task_id = fields.serialize_value(comment.object_id)
-        task_comment_map[task_id] = {
+    return {
+        str(comment.object_id): {
             "text": comment.text,
             "date": fields.serialize_value(comment.created_at),
             "person_id": fields.serialize_value(comment.person_id),
         }
-    return task_comment_map
+        for comment in query.all()
+    }
 
 
 def _build_task_no_commit(task_type, task_status, entity, current_user_id):
@@ -1158,9 +1164,7 @@ def get_project_tasks_fingerprint(project_id, episode_filter=False):
     the open projects.
     """
     max_updated_at, task_count = (
-        Task.query.with_entities(
-            func.max(Task.updated_at), func.count(Task.id)
-        )
+        Task.query.with_entities(func.max(Task.updated_at), func.count())
         .filter(Task.project_id == project_id)
         .one()
     )

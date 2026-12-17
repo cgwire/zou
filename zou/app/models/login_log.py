@@ -21,3 +21,5 @@ class LoginLog(db.Model, BaseMixin, SerializerMixin):
     )
     ip_address = db.Column(IPAddressType)
     origin = db.Column(ChoiceType(ORIGINS))
+
+    __table_args__ = (db.Index("ix_login_log_created_at", "created_at"),)

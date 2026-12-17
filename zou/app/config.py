@@ -85,9 +85,9 @@ CLIENT_CACHE_MAX_AGE = int(os.getenv("CLIENT_CACHE_MAX_AGE", 604800))
 # handles at the same time. The other downloads wait for a slot, so a burst
 # of thumbnails cannot block the rest of the API. 0 disables the limit. If
 # a request waits more than MEDIA_SLOT_WAIT_TIMEOUT seconds (0: no limit),
-# Zou answers 503.
+# Zou answers 503. Keep the limit below the size of the database pool.
 MEDIA_MAX_CONCURRENT_REQUESTS = int(
-    os.getenv("MEDIA_MAX_CONCURRENT_REQUESTS", 0)
+    os.getenv("MEDIA_MAX_CONCURRENT_REQUESTS", 20)
 )
 MEDIA_SLOT_WAIT_TIMEOUT = int(os.getenv("MEDIA_SLOT_WAIT_TIMEOUT", 30))
 

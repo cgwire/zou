@@ -26,7 +26,7 @@ from zou.app.services.playlist_sharing_service import (
     GuestCommentForbidden,
     GuestCommentNotFound,
 )
-from zou.app.utils import fields
+from zou.app.utils import auth, fields
 
 
 class SharedPlaylistTestCase(ApiDBTestCase):
@@ -61,6 +61,11 @@ class SharedPlaylistTestCase(ApiDBTestCase):
         than entity_id and preview_file_id per shot.
         """
         Playlist.get(self.playlist["id"]).update({"shots": list(shots)})
+
+    def read_shared_playlist(self, token):
+        return playlist_sharing_service.get_share_link_playlist(
+            playlist_sharing_service.validate_share_token(token)
+        )
 
     def preview(self, task=None, revision=1, position=1):
         # (name, task_id, revision) is unique, and the fixtures hold two
@@ -209,6 +214,30 @@ class ShareTokenTestCase(SharedPlaylistTestCase):
                 emails=["reviewer@example.com"],
             )
         send.assert_not_called()
+
+    @pytest.mark.real_bcrypt
+    def test_a_correct_password_is_checked_one_time(self):
+        token = self.share(password="secret")
+        check = playlist_sharing_service.check_share_link_password
+        with patch.object(
+            auth, "check_password", wraps=auth.check_password
+        ) as check_password:
+            check(token, "secret")
+            check(token, "secret")
+            self.assertEqual(check_password.call_count, 1)
+            for _ in range(2):
+                self.assertRaises(
+                    PlaylistShareLinkNotFoundException, check, token, "wrong"
+                )
+            self.assertEqual(check_password.call_count, 3)
+
+            share_link = PlaylistShareLink.get_by(token=token)
+            share_link.update(
+                {"password": auth.encrypt_password("new").decode()}
+            )
+            self.assertRaises(
+                PlaylistShareLinkNotFoundException, check, token, "secret"
+            )
 
     @pytest.mark.real_bcrypt
     def test_a_password_that_cannot_be_checked_is_refused(self):
@@ -445,7 +474,7 @@ class SharedPlaylistReadTestCase(SharedPlaylistTestCase):
             }
         )
 
-    def test_get_shared_playlist(self):
+    def test_get_share_link_playlist(self):
         """
         Shots come back enriched with the task the positioned preview
         belongs to, which the raw playlist.shots JSON does not carry.
@@ -459,7 +488,7 @@ class SharedPlaylistReadTestCase(SharedPlaylistTestCase):
         )
         token = self.share()
 
-        playlist = playlist_sharing_service.get_shared_playlist(token)
+        playlist = self.read_shared_playlist(token)
         self.assertEqual(playlist["id"], self.playlist["id"])
         self.assertEqual(
             playlist["shots"][0]["preview_file_task_id"], str(self.task.id)
@@ -468,7 +497,7 @@ class SharedPlaylistReadTestCase(SharedPlaylistTestCase):
         playlist_sharing_service.revoke_share_link(token)
         self.assertRaises(
             PlaylistShareLinkNotFoundException,
-            playlist_sharing_service.get_shared_playlist,
+            playlist_sharing_service.validate_share_token,
             token,
         )
 
@@ -525,7 +554,7 @@ class SharedPlaylistReadTestCase(SharedPlaylistTestCase):
         self.position(*entries)
 
         playlist = playlist_sharing_service.enrich_shots_with_entity_info(
-            playlist_sharing_service.get_shared_playlist(self.share())
+            self.read_shared_playlist(self.share())
         )
         self.assertEqual(
             [shot["parent_name"] for shot in playlist["shots"]],
@@ -616,7 +645,7 @@ class SharedPlaylistReadTestCase(SharedPlaylistTestCase):
             }
         )
         playlist = playlist_sharing_service.enrich_shots_with_entity_info(
-            playlist_sharing_service.get_shared_playlist(self.share())
+            self.read_shared_playlist(self.share())
         )
         self.assertEqual(playlist["shots"][0]["name"], self.asset.name)
 
@@ -861,12 +890,14 @@ class SharedPlaylistRevisionsTestCase(BaseSharedRevisionTestCase):
     def test_the_other_guest_routes_read_the_same_revisions(self):
         """
         The guest routes that check a comment or an attachment against the
-        playlist of the link read it through get_shared_playlist, which
+        playlist of the link read it through get_share_link_playlist, which
         still returned every revision.
         """
         link = self.post(self.share_path(), {}, 201)
         payload = json.dumps(
-            playlist_sharing_service.get_shared_playlist(link["token"]),
+            playlist_sharing_service.get_share_link_playlist(
+                playlist_sharing_service.validate_share_token(link["token"])
+            ),
             default=str,
         )
 

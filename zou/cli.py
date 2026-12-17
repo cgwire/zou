@@ -1000,6 +1000,19 @@ def remove_old_data(days):
 
 
 @cli.command()
+@click.option("--days", default=30, type=click.IntRange(min=1))
+def remove_old_cache_files(days):
+    """
+    Remove the local copies of the files of the object storage that nobody
+    read for 30 days (by default). Run it on each host that serves the
+    files.
+    """
+    from zou.app.commands import commands_service as commands
+
+    commands.remove_old_cache_files(days)
+
+
+@cli.command()
 def reset_search_index():
     """
     Reset the search index.

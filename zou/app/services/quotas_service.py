@@ -5,7 +5,7 @@ from math import floor
 from operator import itemgetter
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, load_only
 
 from zou.app.models.entity import Entity
 from zou.app.models.person import Person
@@ -21,6 +21,22 @@ from zou.app.services import (
     projects_service,
 )
 from zou.app.utils import date_helpers
+
+
+def _load_task_columns():
+    """
+    Return the option that loads only the task columns that the quotas use.
+    They read one row for each time spent: the custom fields (data) of the
+    tasks are too large for that.
+    """
+    return load_only(
+        Task.done_date,
+        Task.duration,
+        Task.end_date,
+        Task.nb_drawings,
+        Task.real_start_date,
+        Task.task_type_id,
+    )
 
 
 def get_weighted_quotas(
@@ -48,7 +64,8 @@ def get_weighted_quotas(
     shot_type = entity_types_service.get_shot_type()
     quotas = {}
     query = (
-        Task.query.filter(Entity.entity_type_id == shot_type["id"])
+        Task.query.options(_load_task_columns())
+        .filter(Entity.entity_type_id == shot_type["id"])
         # If the duration is 0 or null after time was logged, there is
         # nothing to divide the shot by.
         .filter(Task.duration > 0)
@@ -117,7 +134,8 @@ def get_weighted_quotas(
                     )
 
     query = (
-        Task.query.filter(Entity.entity_type_id == shot_type["id"])
+        Task.query.options(_load_task_columns())
+        .filter(Entity.entity_type_id == shot_type["id"])
         .filter(TimeSpent.id == None)
         .join(Entity, Entity.id == Task.entity_id)
         .join(Project, Project.id == Task.project_id)
@@ -209,7 +227,8 @@ def get_raw_quotas(
     shot_type = entity_types_service.get_shot_type()
     quotas = {}
     query = (
-        Task.query.filter(Entity.entity_type_id == shot_type["id"])
+        Task.query.options(_load_task_columns())
+        .filter(Entity.entity_type_id == shot_type["id"])
         .join(Entity, Entity.id == Task.entity_id)
         .join(Project, Project.id == Task.project_id)
         .join(Task.assignees)
@@ -707,7 +726,7 @@ def get_weighted_quota_shots_between(
     for shot in shots.values():
         shot["weight"] = round(shot["weight"], 2)
 
-    return sorted(shots.values(), key=itemgetter("full_name"))
+    return _sort_listed_shots(shots)
 
 
 def _get_listed_shot(shots, entity):
@@ -719,11 +738,20 @@ def _get_listed_shot(shots, entity):
     shot_id = str(entity.id)
     if shot_id not in shots:
         shot = entity.serialize()
-        full_name, _, _ = entities_service.get_full_entity_name(shot_id)
-        shot["full_name"] = full_name
         shot["weight"] = 0
         shots[shot_id] = shot
     return shots[shot_id]
+
+
+def _sort_listed_shots(shots):
+    """
+    Add their full name to the entries of a quota list, and return them
+    sorted by this name.
+    """
+    full_names = entities_service.get_full_entity_names(shots.keys())
+    for shot_id, shot in shots.items():
+        shot["full_name"], _, _ = full_names[shot_id]
+    return sorted(shots.values(), key=itemgetter("full_name"))
 
 
 def get_raw_quota_shots_between(
@@ -781,7 +809,7 @@ def get_raw_quota_shots_between(
         shot = _get_listed_shot(shots, entity)
         shot["weight"] += 1
 
-    return sorted(shots.values(), key=itemgetter("full_name"))
+    return _sort_listed_shots(shots)
 
 
 def _filter_on_scope(

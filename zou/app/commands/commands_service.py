@@ -54,6 +54,7 @@ from zou.app.stores import auth_tokens_store, file_store
 from zou.app.utils import (
     auth,
     cli_output as output,
+    fs,
     thumbnail as thumbnail_utils,
 )
 from zou.app.utils.progress import NullProgress
@@ -767,6 +768,17 @@ def remove_old_data(days_old=90):
         output.success("The old data is removed.")
 
 
+def remove_old_cache_files(days):
+    """
+    Remove the local copies of the stored files that nobody read for
+    ``days`` days. Each host has its own copies.
+    """
+    count, size = fs.remove_old_cache_files(config.TMP_DIR, days)
+    output.success(
+        f"{count} cache files are removed ({size / 1024**2:.0f} MB)."
+    )
+
+
 def reset_search_index():
     """
     Delete the asset, person and shot indexes and rebuild them from the
@@ -1153,13 +1165,16 @@ def normalize_annotation_times(project_id=None, dry_run=False):
         ).order_by(PreviewFile.created_at.asc())
         if project_id is not None:
             query = query.join(Task).filter(Task.project_id == project_id)
+        # Load the previews one at a time: their annotations can have a size
+        # of many megabytes.
+        preview_file_ids = query.with_entities(PreviewFile.id).all()
         changed_count = 0
         scanned_count = 0
-        for preview_file in query:
-            if not preview_file.annotations:
+        for (preview_file_id,) in preview_file_ids:
+            preview_file = PreviewFile.get(preview_file_id)
+            if preview_file is None or not preview_file.annotations:
                 continue
             scanned_count += 1
-            preview_file_id = str(preview_file.id)
             try:
                 if dry_run:
                     task = Task.get(preview_file.task_id)

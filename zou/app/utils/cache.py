@@ -4,17 +4,12 @@ the memoize function. The aim of this cache is to decrease the number of
 requests to the target database.
 
 SimpleCache (in memory) and Redis both pickle the values, so each hit
-is a new copy and callers cannot corrupt the cached objects. With
-SimpleCache, a deepcopy wrapper also copies the results.
+is a new copy and callers cannot corrupt the cached objects.
 
-SQLAlchemy ORM instances come back as they are, without deepcopy: a copy
-of their internal InstanceState is not safe and makes objects that
-merge() rejects as "dirty". Callers that hold ORM instances must
-session.merge() them. This makes a copy that the session owns and does
-not change the cached object.
+Callers that hold SQLAlchemy ORM instances must session.merge() them. This
+makes a copy that the session owns and does not change the cached object.
 """
 
-import copy
 import logging
 import uuid
 from functools import wraps
@@ -27,19 +22,28 @@ from zou.app.stores import redis_client
 
 logger = logging.getLogger(__name__)
 
-cache = Cache()
-_is_simple_cache = False
+
+class PermanentVersionCache(Cache):
+    """
+    A cache whose version keys never expire. The key of each memoized result
+    contains the version of its function. flask-caching gives to this version
+    the TTL of the function: when it expired, all the results of the function
+    were lost at the same time, also the ones stored a second before.
+    """
+
+    def _memoize_version(self, f, *args, **kwargs):
+        kwargs["timeout"] = 0
+        return super()._memoize_version(f, *args, **kwargs)
+
+
+cache = PermanentVersionCache()
 
 
 def init_app(app):
     """
     Attach the cache to the application, in memory or on Redis.
     """
-    global _is_simple_cache
-
-    cache_config = get_cache_config()
-    _is_simple_cache = cache_config["CACHE_TYPE"] in ("simple", "SimpleCache")
-    cache.init_app(app, config=cache_config)
+    cache.init_app(app, config=get_cache_config())
 
 
 def get_cache_config():
@@ -69,7 +73,7 @@ def get_cache_config():
         "CACHE_REDIS_PORT": config.KEY_VALUE_STORE["port"],
         "CACHE_REDIS_DB": config.MEMOIZE_DB_INDEX,
         "CACHE_REDIS_PASSWORD": config.KEY_VALUE_STORE["password"],
-        "CACHE_OPTIONS": {"socket_timeout": None},
+        "CACHE_OPTIONS": redis_client.TIMEOUT_OPTIONS,
     }
 
 
@@ -93,8 +97,7 @@ def _normalize_cache_arguments(args, kwargs):
 def memoize_function(timeout=120):
     """
     Cache the results of the decorated function for timeout seconds. The
-    key is the arguments, with UUIDs as strings. With SimpleCache, return
-    a deep copy of the cached value (except for ORM instances).
+    key is the arguments, with UUIDs as strings.
     """
 
     def decorator(func):
@@ -103,14 +106,7 @@ def memoize_function(timeout=120):
         @wraps(func)
         def wrapper(*args, **kwargs):
             args, kwargs = _normalize_cache_arguments(args, kwargs)
-            result = cached_func(*args, **kwargs)
-            if not _is_simple_cache:
-                return result
-            if hasattr(result, "_sa_instance_state"):
-                # ORM instances: a deepcopy of their InstanceState is not
-                # safe. Callers merge() them into their own session.
-                return result
-            return copy.deepcopy(result)
+            return cached_func(*args, **kwargs)
 
         def make_cache_key(f, *args, **kwargs):
             args, kwargs = _normalize_cache_arguments(args, kwargs)
@@ -146,8 +142,9 @@ def memoize_function_single_flight(timeout=120):
             key = cached_func.make_cache_key(
                 cached_func.uncached, *args, **kwargs
             )
-            if cache.get(key) is not None:
-                return cached_func(*args, **kwargs)
+            result = cache.get(key)
+            if result is not None:
+                return result
             with with_lock(f"single-flight-{key}"):
                 return cached_func(*args, **kwargs)
 

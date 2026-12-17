@@ -75,13 +75,14 @@ def unregister_all():
     handlers = {}
 
 
-def emit(event, data=None, persist=True, project_id=None):
+def emit(event, data=None, persist=True, project_id=None, commit=True):
     """
     Emit an event, which runs all the event handlers registered for that
     event name (as queued jobs if ENABLE_JOB_QUEUE is set). It also
     publishes the event to other services (such as the realtime event
     daemon). If persist is True, it stores the event in the database. It
-    adds the given project_id to the data dict of the caller.
+    adds the given project_id to the data dict of the caller. To emit many
+    events, set commit to False and commit after the last one.
     """
     if data is None:
         data = {}
@@ -94,7 +95,9 @@ def emit(event, data=None, persist=True, project_id=None):
     if persist:
         # Create a DB entry that saves the data of the event, and put its ID
         # in the data, so that the handlers can read it.
-        api_event = save_event(event, data, project_id=project_id)
+        api_event = save_event(
+            event, data, project_id=project_id, commit=commit
+        )
         data["id"] = str(api_event.id)
 
     for func in event_handlers.values():
@@ -112,10 +115,11 @@ def emit(event, data=None, persist=True, project_id=None):
             )
 
 
-def save_event(event, data, project_id=None):
+def save_event(event, data, project_id=None, commit=True):
     """
     Store the event information in the database, then run the save hooks.
-    Return the ApiEvent active record.
+    Return the ApiEvent active record. If commit is False, the caller
+    commits.
     """
     try:
         # The identity that the JWT callback loads. Outside a request, or
@@ -128,8 +132,13 @@ def save_event(event, data, project_id=None):
     if project_id == "None":
         project_id = None
 
-    api_event = ApiEvent.create(
-        name=event, data=data, user_id=person_id, project_id=project_id
+    create = ApiEvent.create if commit else ApiEvent.create_no_commit
+    api_event = create(
+        id=fields.gen_uuid(),
+        name=event,
+        data=data,
+        user_id=person_id,
+        project_id=project_id,
     )
 
     for hook in save_hooks:

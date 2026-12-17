@@ -9,6 +9,8 @@ Warning: These two representations are not linked. Their data is not
 synchronized.
 """
 
+from collections import defaultdict
+
 from flask import current_app
 from slugify import slugify
 from sqlalchemy import desc, or_
@@ -700,8 +702,7 @@ def update_casting(entity_id, casting):
 
     is_episode = entity_types_service.is_episode(entity_dict)
     if is_episode:
-        for asset_id in removed_asset_ids:
-            _remove_asset_from_episode_shots(asset_id, entity_id)
+        _remove_assets_from_episode_shots(removed_asset_ids, entity_id)
     EntityLink.delete_all_by(
         EntityLink.entity_out_id.in_(removed_asset_ids),
         entity_in_id=entity.id,
@@ -815,7 +816,7 @@ def uncast_asset(entity_id, asset_id, cascade_to_shots=True):
     if cascade_to_shots and entity_types_service.is_episode(
         entity.serialize()
     ):
-        _remove_asset_from_episode_shots(asset_id, entity_id)
+        _remove_assets_from_episode_shots([asset_id], entity_id)
     link.delete()
     _announce_casting_change(entity, [], [str(asset_id)])
     return get_casting(entity_id)
@@ -903,32 +904,42 @@ def import_casting_link(entity, asset_id, nb_occurences, label):
         link.update({"nb_occurences": nb_occurences, "label": label})
 
 
-def _remove_asset_from_episode_shots(asset_id, episode_id):
+def _remove_assets_from_episode_shots(asset_ids, episode_id):
     """
-    Remove an asset from the casting of each shot of the given episode.
+    Remove the given assets from the casting of each shot of the given
+    episode.
     """
-    shots = shots_service.get_shots_for_episode(episode_id)
-    shot_ids = [shot["id"] for shot in shots]
-    links = EntityLink.query.filter(
-        EntityLink.entity_in_id.in_(shot_ids)
-    ).filter(EntityLink.entity_out_id == asset_id)
-    for link in links:
-        shot = shots_service.get_shot_raw(str(link.entity_in_id))
-        link.delete()
-        shots_service.clear_shot_cache(str(shot.id))
+    if not asset_ids:
+        return
+    shot_ids = [
+        shot["id"] for shot in shots_service.get_shots_for_episode(episode_id)
+    ]
+    criterions = (
+        EntityLink.entity_in_id.in_(shot_ids),
+        EntityLink.entity_out_id.in_(asset_ids),
+    )
+    removed_ids_by_shot = defaultdict(list)
+    for shot_id, asset_id in EntityLink.query.filter(
+        *criterions
+    ).with_entities(EntityLink.entity_in_id, EntityLink.entity_out_id):
+        removed_ids_by_shot[str(shot_id)].append(str(asset_id))
+    EntityLink.delete_all_by(*criterions)
+
+    for shot_id, removed_asset_ids in removed_ids_by_shot.items():
+        shot = shots_service.get_shot_raw(shot_id)
+        shots_service.clear_shot_cache(shot_id)
         # This counts the links, thus it runs after the link removal.
         refresh_shot_casting_stats(shot.serialize())
         events.emit(
             "shot:casting-update",
             {
-                "shot_id": str(shot.id),
+                "shot_id": shot_id,
                 "nb_entities_out": shot.nb_entities_out,
                 "added_asset_ids": [],
-                "removed_asset_ids": [str(asset_id)],
+                "removed_asset_ids": sorted(removed_asset_ids),
             },
             project_id=str(shot.project_id),
         )
-    return shots
 
 
 def _get_episode_id_for_shot(shot):
@@ -1411,6 +1422,8 @@ def refresh_shot_casting_stats(shot, priority_map=None):
         for asset in casting:
             if _is_asset_ready(asset, task, priority_map):
                 nb_ready += 1
+        if task.nb_assets_ready == nb_ready:
+            continue
         task.update({"nb_assets_ready": nb_ready})
         tasks_service.clear_task_cache(str(task.id))
         events.emit(

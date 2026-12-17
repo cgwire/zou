@@ -25,7 +25,7 @@ from zou.app.services import (
     tasks_service,
     user_service,
 )
-from zou.app.utils import date_helpers, events, fields, query as query_utils
+from zou.app.utils import events, fields, query as query_utils
 
 
 def _emit_notification(notification, recipient_id, project_id):
@@ -71,6 +71,30 @@ def create_notification(
         created_at=creation_date,
     )
     return notification.serialize()
+
+
+def _create_notifications(recipient_ids, **data):
+    """
+    Create the same notification for each of the given persons, in one
+    commit. Return the list of the (person id, notification dict) pairs.
+    """
+    if not recipient_ids:
+        return []
+    notifications = [
+        (
+            recipient_id,
+            Notification.create_no_commit(person_id=recipient_id, **data),
+        )
+        for recipient_id in recipient_ids
+    ]
+    db.session.flush()
+    # Before the commit: it expires the rows, and each one reads itself again.
+    pairs = [
+        (recipient_id, notification.serialize())
+        for recipient_id, notification in notifications
+    ]
+    Notification.commit()
+    return pairs
 
 
 def get_notification_recipients(task, replies=None):
@@ -126,17 +150,15 @@ def create_notifications_for_task_and_comment(task, comment, change=False):
     task = tasks_service.get_task(comment["object_id"])
     recipient_ids = _with_task_access(recipient_ids, task)
 
-    for recipient_id in recipient_ids:
+    for recipient_id, notification in _create_notifications(
+        recipient_ids,
+        comment_id=comment["id"],
+        author_id=author_id,
+        task_id=task["id"],
+        change=change,
+        type="comment",
+    ):
         try:
-            notification = create_notification(
-                recipient_id,
-                comment_id=comment["id"],
-                author_id=author_id,
-                task_id=task["id"],
-                read=False,
-                change=change,
-                type="comment",
-            )
             if permissions_service.can_read_comment(
                 recipient_id, comment, task["project_id"]
             ):
@@ -148,22 +170,20 @@ def create_notifications_for_task_and_comment(task, comment, change=False):
             pass
 
     mentions = get_mentioned_people(task["project_id"], comment)
-    for recipient_id in _with_task_access(mentions, task):
-        if recipient_id != comment["person_id"]:
-            notification = create_notification(
-                recipient_id,
-                comment_id=comment["id"],
-                author_id=comment["person_id"],
-                task_id=comment["object_id"],
-                type="mention",
+    for recipient_id, notification in _create_notifications(
+        _with_task_access(mentions - {author_id}, task),
+        comment_id=comment["id"],
+        author_id=author_id,
+        task_id=task["id"],
+        type="mention",
+    ):
+        if permissions_service.can_read_comment(
+            recipient_id, comment, task["project_id"]
+        ):
+            emails_service.send_mention_notification(
+                recipient_id, author_id, comment, task
             )
-            if permissions_service.can_read_comment(
-                recipient_id, comment, task["project_id"]
-            ):
-                emails_service.send_mention_notification(
-                    recipient_id, author_id, comment, task
-                )
-            _emit_notification(notification, recipient_id, task["project_id"])
+        _emit_notification(notification, recipient_id, task["project_id"])
 
     return recipient_ids
 
@@ -208,18 +228,16 @@ def create_notifications_for_task_and_reply(task, comment, reply):
         recipient_ids.add(comment["person_id"])
     task = tasks_service.get_task(comment["object_id"])
     recipient_ids = _with_task_access(recipient_ids, task)
-    for recipient_id in recipient_ids:
+    for recipient_id, notification in _create_notifications(
+        recipient_ids,
+        comment_id=comment["id"],
+        author_id=author_id,
+        task_id=task["id"],
+        reply_id=reply["id"],
+        type="reply",
+        created_at=fields.get_default_date_object(reply["created_at"]),
+    ):
         try:
-            notification = create_notification(
-                recipient_id,
-                comment_id=comment["id"],
-                author_id=author_id,
-                task_id=task["id"],
-                reply_id=reply["id"],
-                read=False,
-                type="reply",
-                created_at=reply["created_at"],
-            )
             if permissions_service.can_read_reply(
                 recipient_id, comment, author_id, task["project_id"]
             ):
@@ -231,24 +249,21 @@ def create_notifications_for_task_and_reply(task, comment, reply):
             pass
 
     mentions = get_mentioned_people(task["project_id"], reply)
-    for recipient_id in _with_task_access(mentions, task):
-        if recipient_id != reply["person_id"]:
-            notification = create_notification(
-                recipient_id,
-                comment_id=comment["id"],
-                author_id=reply["person_id"],
-                task_id=task["id"],
-                reply_id=reply["id"],
-                read=False,
-                type="reply-mention",
+    for recipient_id, notification in _create_notifications(
+        _with_task_access(mentions - {author_id}, task),
+        comment_id=comment["id"],
+        author_id=author_id,
+        task_id=task["id"],
+        reply_id=reply["id"],
+        type="reply-mention",
+    ):
+        if permissions_service.can_read_reply(
+            recipient_id, comment, author_id, task["project_id"]
+        ):
+            emails_service.send_mention_notification(
+                recipient_id, author_id, comment, task
             )
-            if permissions_service.can_read_reply(
-                recipient_id, comment, author_id, task["project_id"]
-            ):
-                emails_service.send_mention_notification(
-                    recipient_id, author_id, comment, task
-                )
-            _emit_notification(notification, recipient_id, task["project_id"])
+        _emit_notification(notification, recipient_id, task["project_id"])
 
     return recipient_ids
 
@@ -300,16 +315,15 @@ def reset_notifications_for_mentions(comment, editor_id, previous_mentions):
         )
     }
     notifications = []
-    for recipient_id in _with_task_access(
-        mentions - named_before - notified_ids - {str(editor_id)}, task
+    for recipient_id, notification in _create_notifications(
+        _with_task_access(
+            mentions - named_before - notified_ids - {str(editor_id)}, task
+        ),
+        comment_id=comment["id"],
+        author_id=author_id,
+        task_id=comment["object_id"],
+        type="mention",
     ):
-        notification = create_notification(
-            recipient_id,
-            comment_id=comment["id"],
-            author_id=author_id,
-            task_id=comment["object_id"],
-            type="mention",
-        )
         if permissions_service.can_read_comment(
             recipient_id, comment, task["project_id"]
         ):
@@ -390,17 +404,13 @@ def notify_clients_playlist_ready(
             .distinct()
         )
 
-    for client in query.all():
-        recipient_id = str(client.id)
-        author_id = author["id"]
-        created_at = date_helpers.get_now()
-        notification = create_notification(
-            recipient_id,
-            author_id=author_id,
-            playlist_id=playlist["id"],
-            type="playlist-ready",
-            created_at=created_at,
-        )
+    author_id = author["id"]
+    for recipient_id, notification in _create_notifications(
+        [str(client.id) for client in query.all()],
+        author_id=author_id,
+        playlist_id=playlist["id"],
+        type="playlist-ready",
+    ):
         emails_service.send_playlist_ready_notification(
             recipient_id, author_id, playlist
         )

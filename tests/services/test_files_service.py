@@ -138,6 +138,7 @@ class LookupTestCase(FilesTestCase):
                 "task_id",
                 "updated_at",
                 "extension",
+                "file_size",
                 "status",
                 "movie_prefixes",
             },

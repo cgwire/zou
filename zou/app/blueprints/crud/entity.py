@@ -329,13 +329,11 @@ class EntityResource(BaseModelResource, EntityEventMixin):
             entity_dict = self.serialize_instance(entity)
 
             if entity_types_service.is_shot(entity_dict):
-                index_service.remove_shot_index(entity_dict["id"])
                 index_service.index_shot(entity)
                 self.save_version_if_needed(entity_dict, previous_version)
             elif entity_types_service.is_edit(entity_dict):
                 self.save_version_if_needed(entity_dict, previous_version)
             elif entity_types_service.is_asset(entity):
-                index_service.remove_asset_index(entity_dict["id"])
                 index_service.index_asset(entity)
                 if is_ready_for_changed:
                     breakdown_service.refresh_casting_stats(entity_dict)

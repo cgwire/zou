@@ -1,3 +1,5 @@
+from unittest import mock
+
 import pytest
 
 from tests.base import ApiDBTestCase
@@ -248,6 +250,20 @@ class EntityTypeTestCase(ApiDBTestCase):
             entity_types_service.get_entity_type_by_name("Sets")["id"],
             str(self.asset_type.id),
         )
+
+    def test_a_new_temporal_type_is_listed_after_the_cache_is_dropped(self):
+        shot_type = entity_types_service.get_shot_type()
+        self.assertIn(
+            shot_type["id"], entity_types_service.get_temporal_type_ids()
+        )
+        with mock.patch.object(
+            entity_types_service, "get_shot_type", return_value={"id": "new"}
+        ):
+            self.assertNotIn(
+                "new", entity_types_service.get_temporal_type_ids()
+            )
+            entity_types_service.clear_entity_type_cache(shot_type["id"])
+            self.assertIn("new", entity_types_service.get_temporal_type_ids())
 
     def test_get_temporal_entity_type_by_name(self):
         """
