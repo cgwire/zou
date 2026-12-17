@@ -12,14 +12,7 @@ queue_store = None
 job_queue = None
 
 if config.ENABLE_JOB_QUEUE:
-    queue_store = redis.StrictRedis(
-        host=config.KEY_VALUE_STORE["host"],
-        port=config.KEY_VALUE_STORE["port"],
-        db=config.KV_JOB_DB_INDEX,
-        password=config.KEY_VALUE_STORE["password"],
-        decode_responses=True,
-        socket_timeout=None,
-    )
+    queue_store = redis_client.get_client(config.KV_JOB_DB_INDEX)
     try:
         queue_store.ping()
     except redis.ConnectionError:

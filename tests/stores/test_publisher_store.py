@@ -17,7 +17,7 @@ class PublisherStoreTestCase(unittest.TestCase):
 
     def test_a_worker_started_with_redis_down_publishes_once_it_is_back(self):
         with mock.patch.object(
-            publisher_store.redis, "StrictRedis"
+            publisher_store.redis_client, "get_client"
         ), mock.patch.object(publisher_store, "SocketIO") as socketio_class:
             publisher_store.publish("task:update", {"task_id": "1"})
         socketio_class.return_value.emit.assert_called_once_with(
@@ -26,9 +26,9 @@ class PublisherStoreTestCase(unittest.TestCase):
 
     def test_an_unreachable_redis_is_logged(self):
         with mock.patch.object(
-            publisher_store.redis, "StrictRedis"
-        ) as strict_redis, self.assertLogs(
+            publisher_store.redis_client, "get_client"
+        ) as get_client, self.assertLogs(
             publisher_store.logger, level="WARNING"
         ):
-            strict_redis.return_value.get.side_effect = redis.ConnectionError()
+            get_client.return_value.ping.side_effect = redis.ConnectionError()
             self.assertIsNone(publisher_store.init())
