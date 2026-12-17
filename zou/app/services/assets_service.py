@@ -389,31 +389,36 @@ def get_assets_and_tasks(
     )
 
 
-def get_asset_types_for_project(project_id):
+def _get_asset_types_of_entities(*filters):
     """
-    Return all the asset types of the assets of the given project.
+    Return the asset types of the assets that match the given filters.
     """
     return entity_types_service.serialize_asset_types(
-        {x["entity_type_id"] for x in get_assets({"project_id": project_id})}
+    rows = (
+        Entity.query.filter(entity_types_service.build_asset_type_filter())
+        .filter(*filters)
+        .with_entities(Entity.entity_type_id)
+        .distinct()
+    )
+        {row.entity_type_id for row in rows}
     )
 
 
 def get_asset_types_for_episode(project_id, episode_id):
+def get_asset_types_for_project(project_id):
+    """
+    Return all the asset types of the assets of the given project.
+    """
+    return _get_asset_types_of_entities(Entity.project_id == project_id)
+
+
     """
     Return all the asset types of the assets that natively belong to the
     given episode. Shared and cast assets are excluded, to match the
     schedule scope.
     """
-    return entity_types_service.serialize_asset_types(
-        {
-            asset.entity_type_id
-            for asset in Entity.query.filter(
-                entity_types_service.build_asset_type_filter()
-            )
-            .filter(Entity.project_id == project_id)
-            .filter(Entity.source_id == episode_id)
-            .all()
-        }
+    return _get_asset_types_of_entities(
+        Entity.project_id == project_id, Entity.source_id == episode_id
     )
 
 
