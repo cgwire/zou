@@ -33,7 +33,7 @@ from zou.app.services import (
     schedule_service,
     tasks_service,
 )
-from zou.app.utils import events, fields, permissions
+from zou.app.utils import cache, events, fields, permissions
 from zou.app.utils.dbhelpers import build_db_error_message
 from zou.app.utils.openapi import load_specs, swag_from
 
@@ -88,37 +88,49 @@ class BaseImportKitsuResource(MethodView):
         # stays responsive.
         silent = request.args.get("silent", "").lower() in ("1", "true", "yes")
 
-        instances = []
-        for entry in kitsu_entries:
-            try:
-                self.check_entry(entry)
-                instance, is_updated = self.model.create_from_import(entry)
-                if not silent:
-                    if is_updated:
-                        self.emit_event("update", entry)
-                    else:
-                        self.emit_event("new", entry)
-            except IntegrityError as exc:
-                raise WrongParameterException(build_db_error_message(exc))
-            except (KeyError, StatementError) as exc:
-                # No ID, an unknown key or a malformed UUID.
-                current_app.logger.warning(str(exc), exc_info=1)
-                message = (
-                    f"missing or unknown key {exc}"
-                    if isinstance(exc, KeyError)
-                    else build_db_error_message(exc)
-                )
-                raise WrongParameterException(
-                    f"Entry {entry.get('id')}: {message}"
-                )
-            except TypeError as exc:
-                # A relation that is not a list of IDs, or another value of a
-                # bad type. The log keeps the error, in case Zou is the cause.
-                current_app.logger.warning(str(exc), exc_info=1)
-                raise WrongParameterException(str(exc))
-            instances.append(instance)
+        imported = []
+        try:
+            for entry in kitsu_entries:
+                imported.append((entry, *self.import_entry(entry)))
+        finally:
+            # The models write without the services, so nothing removes the
+            # memoized rows. Do it before the events, which make the clients
+            # read the rows again.
+            cache.clear()
+            if not silent:
+                for entry, _, is_updated in imported:
+                    self.emit_event("update" if is_updated else "new", entry)
+        instances = [instance for _, instance, _ in imported]
         self.post_processing(instances)
         return fields.serialize_models(instances)
+
+    def import_entry(self, entry):
+        """
+        Check and store one entry. Return the instance, and True if it was
+        updated or False if it was created. If the entry is wrong, raise
+        WrongParameterException.
+        """
+        try:
+            self.check_entry(entry)
+            return self.model.create_from_import(entry)
+        except IntegrityError as exc:
+            raise WrongParameterException(build_db_error_message(exc))
+        except (KeyError, StatementError) as exc:
+            # No ID, an unknown key or a malformed UUID.
+            current_app.logger.warning(str(exc), exc_info=1)
+            message = (
+                f"missing or unknown key {exc}"
+                if isinstance(exc, KeyError)
+                else build_db_error_message(exc)
+            )
+            raise WrongParameterException(
+                f"Entry {entry.get('id')}: {message}"
+            )
+        except TypeError as exc:
+            # A relation that is not a list of IDs, or another value of a bad
+            # type. The log keeps the error, in case Zou is the cause.
+            current_app.logger.warning(str(exc), exc_info=1)
+            raise WrongParameterException(str(exc))
 
     def post_processing(self, instances):
         pass
