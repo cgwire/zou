@@ -61,15 +61,17 @@ class ScheduleItemTestCase(ScheduleTestCase):
         """
         The two requests read no bar, then each one wrote its own.
         """
-        real_create = ScheduleItem.create
+        real_create = schedule_service._create_schedule_items
 
-        def create_after_a_rival(**kwargs):
-            real_create(**kwargs)
-            self.spare_fixtures_from_rollbacks()
-            return real_create(**kwargs)
+        def create_after_a_rival(project_id, rows):
+            for row in rows:
+                ScheduleItem.create(project_id=project_id, **row)
+            return real_create(project_id, rows)
 
         with mock.patch.object(
-            ScheduleItem, "create", side_effect=create_after_a_rival
+            schedule_service,
+            "_create_schedule_items",
+            side_effect=create_after_a_rival,
         ):
             items = schedule_service.get_task_types_schedule_items(
                 self.project_id
@@ -77,6 +79,22 @@ class ScheduleItemTestCase(ScheduleTestCase):
         self.assertEqual(
             [item["id"] for item in items],
             [str(item.id) for item in ScheduleItem.query.all()],
+        )
+
+    def test_the_new_bars_take_one_commit_and_their_events_another(self):
+        for name in ("S02", "S03", "S04"):
+            self.generate_fixture_sequence(name)
+        with mock.patch.object(
+            db.session, "commit", wraps=db.session.commit
+        ) as commit:
+            items = schedule_service.get_sequences_schedule_items(
+                self.project_id, self.task_type_id
+            )
+
+        self.assertEqual(len(items), 4)
+        self.assertEqual(commit.call_count, 2)
+        self.assertEqual(
+            ApiEvent.query.filter_by(name="schedule-item:new").count(), 4
         )
 
     def test_a_bar_without_dates_does_not_break_the_schedule(self):

@@ -2,7 +2,6 @@ from datetime import date, timedelta
 
 from sqlalchemy import Text, and_, cast, delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from zou.app import db
@@ -66,34 +65,48 @@ def find_schedule_item_raw(project_id, task_type_id, object_id):
     )
 
 
-def _create_schedule_item(
-    project_id, task_type_id, start_date, end_date, object_id=None
-):
+def _create_schedule_items(project_id, rows):
     """
-    Create a schedule item and notify the clients. If a parallel request
-    created the same item, return that one.
+    Create the schedule items of the given project from the given rows (the
+    task type, the object and the dates), and notify the clients. If a
+    parallel request created one of them, use that one. Return the active
+    records that match the rows.
     """
-    try:
-        schedule_item = ScheduleItem.create(
+    if not rows:
+        return set()
+    created_ids = db.session.scalars(
+        insert(ScheduleItem)
+        .values([{"project_id": project_id, **row} for row in rows])
+        .on_conflict_do_nothing()
+        .returning(ScheduleItem.id)
+    ).all()
+    db.session.commit()
+    for schedule_item_id in created_ids:
+        events.emit(
+            "schedule-item:new",
+            {"schedule_item_id": str(schedule_item_id)},
             project_id=project_id,
-            task_type_id=task_type_id,
-            object_id=object_id,
-            start_date=start_date,
-            end_date=end_date,
+            commit=False,
         )
-    except IntegrityError:
-        schedule_item = find_schedule_item_raw(
-            project_id, task_type_id, object_id
-        )
-        if schedule_item is None:
-            raise
-        return schedule_item
-    events.emit(
-        "schedule-item:new",
-        {"schedule_item_id": str(schedule_item.id)},
-        project_id=project_id,
+    db.session.commit()
+
+    # Read all the items of these task types: the commits expired the ones
+    # that the caller already has, and each would cost one query.
+    schedule_items = ScheduleItem.query.filter_by(
+        project_id=project_id
+    ).filter(
+        ScheduleItem.task_type_id.in_({row["task_type_id"] for row in rows})
     )
-    return schedule_item
+    keys = {(row["task_type_id"], row["object_id"]) for row in rows}
+    return {
+        schedule_item
+        for schedule_item in schedule_items.all()
+        if (
+            fields.serialize_value(schedule_item.task_type_id),
+            fields.serialize_value(schedule_item.object_id),
+        )
+        in keys
+    }
 
 
 def get_task_types_schedule_items(project_id):
@@ -133,7 +146,6 @@ def get_task_types_schedule_items(project_id):
         for schedule_item in schedule_items
     }
 
-    new_schedule_items = set()
     left_out_schedule_items = {
         schedule_item
         for schedule_item in schedule_items
@@ -141,16 +153,19 @@ def get_task_types_schedule_items(project_id):
         and str(schedule_item.task_type_id) not in task_type_map
     }
 
-    for task_type in task_types:
-        if task_type["id"] not in schedule_item_map:
-            new_schedule_items.add(
-                _create_schedule_item(
-                    project_id,
-                    task_type["id"],
-                    start_date=date.today(),
-                    end_date=date.today() + timedelta(days=1),
-                )
-            )
+    new_schedule_items = _create_schedule_items(
+        project_id,
+        [
+            {
+                "task_type_id": task_type["id"],
+                "object_id": None,
+                "start_date": date.today(),
+                "end_date": date.today() + timedelta(days=1),
+            }
+            for task_type in task_types
+            if task_type["id"] not in schedule_item_map
+        ],
+    )
 
     schedule_items = (
         schedule_items.union(new_schedule_items) - left_out_schedule_items
@@ -347,7 +362,6 @@ def get_entity_schedule_items(
         start_date = date.today()
         end_date = date.today() + timedelta(days=1)
 
-    new_schedule_items = set()
     left_out_schedule_items = {
         schedule_item
         for schedule_item in existing_schedule_items
@@ -355,17 +369,19 @@ def get_entity_schedule_items(
         and str(schedule_item.object_id) not in to_create_map
     }
 
-    for entity in to_create:
-        if entity["id"] not in schedule_item_map:
-            new_schedule_items.add(
-                _create_schedule_item(
-                    project_id,
-                    task_type_id,
-                    start_date=start_date,
-                    end_date=end_date,
-                    object_id=entity["id"],
-                )
-            )
+    new_schedule_items = _create_schedule_items(
+        project_id,
+        [
+            {
+                "task_type_id": str(task_type_id),
+                "object_id": entity["id"],
+                "start_date": start_date,
+                "end_date": end_date,
+            }
+            for entity in to_create
+            if entity["id"] not in schedule_item_map
+        ],
+    )
 
     schedule_items = (
         existing_schedule_items.union(new_schedule_items)
@@ -740,21 +756,23 @@ def apply_production_schedule_version_to_production(
 
     db.session.commit()
 
-    for task_id, project_id in updated_tasks:
-        events.emit(
-            "task:update",
-            {"task_id": str(task_id)},
-            project_id=str(project_id),
-        )
-
-    production_schedule_version = update_production_schedule_version(
-        production_schedule_version_id, {"locked": True}
-    )
     # A bulk UPDATE writes the dates and estimation, and the ORM does not
     # see it. Thus remove the memoized tasks manually. The events below make
     # all clients get the tasks again at the same time. Without this, they
     # all keep the old dates in cache until the TTL ends.
     tasks_service.clear_task_cache()
+    for task_id, project_id in updated_tasks:
+        events.emit(
+            "task:update",
+            {"task_id": str(task_id)},
+            project_id=str(project_id),
+            commit=False,
+        )
+    db.session.commit()
+
+    production_schedule_version = update_production_schedule_version(
+        production_schedule_version_id, {"locked": True}
+    )
 
     projects_service.update_project(
         production_schedule_version["project_id"],
@@ -766,9 +784,7 @@ def apply_production_schedule_version_to_production(
 
 def get_persons_tasks_dates(
     project_id=None, project_ids=None, busy_project_ids=None
-            commit=False,
 ):
-    db.session.commit()
     """
     For the schedule, return for each person the first start date of all
     the tasks assigned to this person, and the last due date. Inactive
