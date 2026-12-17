@@ -54,6 +54,7 @@ from zou.app.stores import auth_tokens_store, file_store
 from zou.app.utils import (
     auth,
     cli_output as output,
+    fs,
     thumbnail as thumbnail_utils,
 )
 from zou.app.utils.progress import NullProgress
@@ -765,6 +766,17 @@ def remove_old_data(days_old=90):
         output.info("Zou removes the old notifications...")
         deletion_service.remove_old_notifications(days_old)
         output.success("The old data is removed.")
+
+
+def remove_old_cache_files(days):
+    """
+    Remove the local copies of the stored files that nobody read for
+    ``days`` days. Each host has its own copies.
+    """
+    count, size = fs.remove_old_cache_files(config.TMP_DIR, days)
+    output.success(
+        f"{count} cache files are removed ({size / 1024**2:.0f} MB)."
+    )
 
 
 def reset_search_index():

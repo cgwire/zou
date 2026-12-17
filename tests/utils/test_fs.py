@@ -207,44 +207,33 @@ class DownloadToFileTestCase(unittest.TestCase):
         self.assertFalse(os.path.exists(self.file_path))
         self.assertEqual(self.cache_files(), [])
 
-    def test_stale_part_is_swept_and_live_one_kept(self):
-        # A download killed with its process leaves its .part behind.
-        stale_path = f"{self.file_path}.dead.part"
-        live_path = f"{self.file_path}.live.part"
-        for path in (stale_path, live_path):
-            with open(path, "wb") as part:
-                part.write(b"partial")
-        old = os.path.getmtime(stale_path) - fs.STALE_PART_AGE - 1
-        os.utime(stale_path, (old, old))
+    def test_the_old_cache_files_are_removed_and_the_others_stay(self):
+        def add(name, age):
+            path = os.path.join(self.tmp_dir.name, name)
+            with open(path, "wb") as cached:
+                cached.write(b"movie")
+            date = time.time() - age
+            os.utime(path, (date, date))
 
-        def open_file(prefix, instance_id):
-            yield b"movie"
+        day = 24 * 3600
+        add("cache-previews-old.mp4", 31 * day)
+        add("cache-previews-old.mp4.lock", 31 * day)
+        add("cache-previews-read.mp4", 29 * day)
+        add("cache-previews-read.mp4.dead.part", fs.STALE_PART_AGE + 60)
+        add("cache-previews-read.mp4.live.part", 60)
+        add("upload.mp4", 31 * day)
 
-        fs.download_to_file(self.file_path, open_file, "previews", "id")
+        count, size = fs.remove_old_cache_files(self.tmp_dir.name, 30)
 
+        self.assertEqual((count, size), (3, 15))
         self.assertEqual(
             self.cache_files(),
-            ["cache-previews-id", "cache-previews-id.live.part"],
+            [
+                "cache-previews-read.mp4",
+                "cache-previews-read.mp4.live.part",
+                "upload.mp4",
+            ],
         )
-
-    def test_part_removed_by_a_concurrent_sweep_does_not_stop_download(self):
-        # A dangling link stands for a .part that an other download
-        # removed between the glob and the mtime read.
-        os.symlink(
-            os.path.join(self.tmp_dir.name, "gone"),
-            f"{self.file_path}.gone.part",
-        )
-
-        def open_file(prefix, instance_id):
-            yield b"movie"
-
-        exception = fs.download_to_file(
-            self.file_path, open_file, "previews", "id"
-        )
-
-        self.assertIsNone(exception)
-        with open(self.file_path, "rb") as cached:
-            self.assertEqual(cached.read(), b"movie")
 
     def test_concurrent_download_is_served_instead_of_a_404(self):
         # The other request completed the cache entry while this one was
