@@ -75,7 +75,8 @@ class EventsTestCase(ApiDBTestCase):
             events.emit("task:start", {"task_id": "abc"})
         self.assertEqual(self.counter, 1)
         job_queue.enqueue.assert_called_once()
-        func, data = job_queue.enqueue.call_args.args
+        (func,) = job_queue.enqueue.call_args.args
+        (data,) = job_queue.enqueue.call_args.kwargs["args"]
         self.assertEqual(func, self.handle_event)
         self.assertEqual(data["task_id"], "abc")
         self.assertIsNotNone(ApiEvent.get(data["id"]))

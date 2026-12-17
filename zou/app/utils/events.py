@@ -5,7 +5,7 @@ from flask import current_app
 from flask_jwt_extended import current_user
 
 from zou.app.models.event import ApiEvent
-from zou.app.stores import publisher_store
+from zou.app.stores import publisher_store, queue_store
 from zou.app.utils import fields
 
 logger = logging.getLogger(__name__)
@@ -97,18 +97,11 @@ def emit(event, data=None, persist=True, project_id=None):
         api_event = save_event(event, data, project_id=project_id)
         data["id"] = str(api_event.id)
 
-    from zou.app.config import ENABLE_JOB_QUEUE
-
     for func in event_handlers.values():
         # The change that the event announces is committed: an error here must
         # not make its request fail.
         try:
-            if ENABLE_JOB_QUEUE:
-                from zou.app.stores.queue_store import job_queue
-
-                job_queue.enqueue(func.handle_event, data)
-            else:
-                func.handle_event(data)
+            queue_store.dispatch(func.handle_event, data)
         except Exception:
             # The handlers are modules (plugins included); a test can
             # register any object.
