@@ -197,7 +197,8 @@ def prepare_assets_and_tasks(
     with_episode_ids=False,
     compact=False,
     only_user_projects=False,
-    for_client=None,
+    *,
+    for_client,
 ):
     """
     Run the with-tasks queries. Return a generator that gives one asset at a
@@ -366,7 +367,8 @@ def get_assets_and_tasks(
     criterions=None,
     with_episode_ids=False,
     only_user_projects=False,
-    for_client=None,
+    *,
+    for_client,
 ):
     """
     Return all the assets for the given criterions, with the related tasks

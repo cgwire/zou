@@ -25,27 +25,20 @@ def get_filters():
     all.
     """
     current_user = persons_service.get_current_user()
-    return get_user_filters(current_user["id"])
+    return get_user_filters(
+        current_user["id"], permissions.has_manager_permissions()
+    )
 
 
 @cache.memoize_function(120)
-def get_user_filters(current_user_id):
+def get_user_filters(person_id, is_manager):
     """
     Return the search filters of the given user, grouped by list type and
     project_id. If a filter is not related to a project, its project_id is
     all.
 
-    Call this function only with the id of the current user. The cache keys
-    on current_user_id alone, but get_current_user() and
-    has_manager_permissions() give the values of the caller, not of the id.
-
-    If a project access check found a per project role before in the
-    request, has_manager_permissions() reads that role. The only route that
-    calls this function finds no project role. Thus, the global role
-    applies and the result stays the same for each user. Do not add a
-    project scoped variant: the cache would give the result of the first
-    caller to the other callers for the full TTL. If you need a project
-    scope, give it as an argument.
+    A shared filter that has a department is only for its department, except
+    for the managers: is_manager is the role of the person.
     """
     result = {}
 
@@ -54,12 +47,10 @@ def get_user_filters(current_user_id):
         .outerjoin(ProjectStatus)
         .filter(
             or_(
-                SearchFilter.person_id == current_user_id,
+                SearchFilter.person_id == person_id,
                 and_(
                     SearchFilter.is_shared == True,
-                    _reaches_team_filter(
-                        SearchFilter.project_id, current_user_id
-                    ),
+                    _reaches_team_filter(SearchFilter.project_id, person_id),
                 ),
             )
         )
@@ -72,18 +63,16 @@ def get_user_filters(current_user_id):
         .all()
     )
 
-    current_user = persons_service.get_current_user(relations=True)
-    is_manager = permissions.has_manager_permissions()
+    departments = persons_service.get_person(person_id)["departments"]
 
     for search_filter in filters:
         department_id = search_filter.department_id
         is_in_departments = (
-            department_id is not None
-            and str(department_id) in current_user["departments"]
+            department_id is not None and str(department_id) in departments
         )
         # The department tells which other users see a row. The owner always
         # sees it, whatever the department.
-        is_own = str(search_filter.person_id) == str(current_user_id)
+        is_own = str(search_filter.person_id) == str(person_id)
 
         if is_own or department_id is None or is_manager or is_in_departments:
             if search_filter.list_type not in result:
@@ -248,20 +237,19 @@ def get_filter_groups():
     project_id is all.
     """
     current_user = persons_service.get_current_user()
-    return get_user_filter_groups(current_user["id"])
+    return get_user_filter_groups(
+        current_user["id"], permissions.has_manager_permissions()
+    )
 
 
 @cache.memoize_function(10)
-def get_user_filter_groups(current_user_id):
+def get_user_filter_groups(person_id, is_manager):
     """
     Return the search filter groups of the given user, grouped by list type
     and project_id. If a filter group is not related to a project, its
     project_id is all.
 
-    The warning of get_user_filters applies. The cache keys on
-    current_user_id alone, but the body gives the values of the caller.
-    Call this function only with the id of the current user. Call it only
-    from a route that finds no project role.
+    The departments apply as in get_user_filters.
     """
     result = {}
 
@@ -274,11 +262,11 @@ def get_user_filter_groups(current_user_id):
         )
         .filter(
             or_(
-                SearchFilterGroup.person_id == current_user_id,
+                SearchFilterGroup.person_id == person_id,
                 and_(
                     SearchFilterGroup.is_shared == True,
                     _reaches_team_filter(
-                        SearchFilterGroup.project_id, current_user_id
+                        SearchFilterGroup.project_id, person_id
                     ),
                 ),
             )
@@ -293,8 +281,7 @@ def get_user_filter_groups(current_user_id):
         .all()
     )
 
-    current_user = persons_service.get_current_user(relations=True)
-    is_manager = permissions.has_manager_permissions()
+    departments = persons_service.get_person(person_id)["departments"]
 
     for search_filter_group in filter_groups:
         if search_filter_group.list_type not in result:
@@ -302,10 +289,9 @@ def get_user_filter_groups(current_user_id):
 
         department_id = search_filter_group.department_id
         is_in_departments = (
-            department_id is not None
-            and str(department_id) in current_user["departments"]
+            department_id is not None and str(department_id) in departments
         )
-        is_own = str(search_filter_group.person_id) == str(current_user_id)
+        is_own = str(search_filter_group.person_id) == str(person_id)
         if is_own or department_id is None or is_manager or is_in_departments:
             subresult = result[search_filter_group.list_type]
 

@@ -125,7 +125,7 @@ class ConceptsServiceTestCase(ApiDBTestCase):
         concept, task = self.a_concept_with_a_task("Concept Tasks")
         bare = self.a_concept("Concept Bare")
 
-        result = concepts_service.get_concepts_and_tasks()
+        result = concepts_service.get_concepts_and_tasks(for_client=False)
 
         tasks_by_concept = {
             held["id"]: [entry["id"] for entry in held["tasks"]]
@@ -144,7 +144,7 @@ class ConceptsServiceTestCase(ApiDBTestCase):
         )
         Entity.get(concept["id"]).update({"preview_file_id": preview_file.id})
 
-        result = concepts_service.get_concepts_and_tasks()
+        result = concepts_service.get_concepts_and_tasks(for_client=False)
 
         statuses = {held["id"]: held["preview_file_status"] for held in result}
         self.assertEqual(
@@ -182,7 +182,7 @@ class ConceptsServiceTestCase(ApiDBTestCase):
         ):
             concepts = concepts_service.get_concepts({"assigned_to": True})
             concepts_and_tasks = concepts_service.get_concepts_and_tasks(
-                {"assigned_to": True}
+                {"assigned_to": True}, for_client=False
             )
 
         self.assertEqual([held["id"] for held in concepts], [concept["id"]])
@@ -205,9 +205,9 @@ class ConceptsServiceTestCase(ApiDBTestCase):
         )
 
         self.assertEqual(concept["data"], {"mood": "dark"})
-        held = concepts_service.get_concepts_and_tasks({"id": concept["id"]})[
-            0
-        ]
+        held = concepts_service.get_concepts_and_tasks(
+            {"id": concept["id"]}, for_client=False
+        )[0]
         self.assertEqual(held["entity_concept_links"], [str(self.asset.id)])
 
     def test_create_concept_refuses_a_malformed_link_id(self):

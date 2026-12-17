@@ -128,7 +128,7 @@ def get_edits(criterions=None, **paging):
         raise WrongIdFormatException
 
 
-def get_edits_and_tasks(criterions=None, for_client=None):
+def get_edits_and_tasks(criterions=None, *, for_client):
     """
     Return all edits that match the given criteria, as a list of dicts.
     Each edit has its related tasks. The tasks come from flat queries

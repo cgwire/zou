@@ -139,7 +139,9 @@ class ConceptsAndTasksResource(MethodView):
             or permissions.has_client_permissions()
         ):
             raise permissions.PermissionDenied
-        return concepts_service.get_concepts_and_tasks(criterions)
+        return concepts_service.get_concepts_and_tasks(
+            criterions, for_client=False
+        )
 
 
 class ProjectConceptsResource(MethodView, ArgsMixin):

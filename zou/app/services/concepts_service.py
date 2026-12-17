@@ -134,7 +134,7 @@ def get_concepts(criterions=None, **paging):
         raise WrongIdFormatException
 
 
-def get_concepts_and_tasks(criterions=None, for_client=None):
+def get_concepts_and_tasks(criterions=None, *, for_client):
     """
     Return all concepts for the given criteria with the related tasks of each
     concept, as a list of dicts. Use flat narrow queries through

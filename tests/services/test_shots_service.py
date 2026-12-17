@@ -263,7 +263,8 @@ class ListingTestCase(ShotsTestCase):
         self.generate_fixture_shot("P02")
 
         shots = sorted(
-            shots_service.get_shots_and_tasks(), key=lambda s: s["name"]
+            shots_service.get_shots_and_tasks(for_client=False),
+            key=lambda s: s["name"],
         )
 
         self.assertEqual(len(shots), 2)
