@@ -151,7 +151,11 @@ def get_last_events(
     ]
 
 
-@cache.memoize_function(3600)
+# The event names that this process stored.
+_stored_event_names = set()
+
+
+@cache.memoize_function_single_flight(3600)
 def get_event_names():
     """
     Return the sorted list of the event names in the log. The object and action
@@ -170,13 +174,15 @@ def invalidate_event_names_cache(name):
     """
     When a new event name is stored, remove the memoized list of names. The log
     filters use the list, so a new event type must show immediately, not after
-    the TTL. The function reads the cached list first. Thus the usual case
-    needs only one cache hit.
+    the TTL. Each write of an event calls this function: a name that this
+    process already stored costs nothing, and the list is never built here.
+    Return True if the list is removed.
     """
-    if name not in get_event_names():
-        cache.cache.delete_memoized(get_event_names)
-        return True
-    return False
+    if name in _stored_event_names:
+        return False
+    _stored_event_names.add(name)
+    cache.cache.delete_memoized(get_event_names)
+    return True
 
 
 # Register the hook here, and do not import it from the write path. The events
