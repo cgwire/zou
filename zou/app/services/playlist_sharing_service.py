@@ -5,6 +5,7 @@ import uuid
 from flask import session
 from sqlalchemy import or_
 
+from zou.app import config
 from zou.app.exceptions import (
     CommentNotFoundException,
     PersonNotFoundException,
@@ -190,21 +191,6 @@ def check_share_link_password(token, password):
             raise PlaylistShareLinkNotFoundException
 
 
-def get_shared_playlist(token):
-    """
-    Return the playlist data that a share token gives access to.
-
-    First, validate the token. The shots have the same preview-file data as
-    the public GET endpoint (``preview_file_task_id``,
-    ``preview_file_previews``…). For shots added through the playlist
-    builder, the raw ``playlist.shots`` JSON stores only ``entity_id`` and
-    ``preview_file_id``. Without this data, the guards that compare task
-    IDs or sub-revision IDs always fail for those playlists.
-    """
-    share_link = validate_share_token(token)
-    return get_share_link_playlist(share_link)
-
-
 def get_share_link_playlist(share_link):
     """
     Return the playlist of a validated share link as the link shares it.
@@ -212,9 +198,43 @@ def get_share_link_playlist(share_link):
     that the playlist positions (see hide_other_revisions).
     """
     playlist = playlists_service.get_playlist_with_preview_file_revisions(
-        share_link["playlist_id"]
+        share_link["playlist_id"], with_annotations=False
     )
-    return hide_other_revisions(playlist)
+    return _add_shown_annotations(hide_other_revisions(playlist))
+
+
+def _add_shown_annotations(playlist_dict):
+    """
+    Add their annotations to the previews that the shots of the playlist
+    show. The guest player reads them in the playlist. Those of the other
+    revisions are not loaded: they can have a size of many megabytes.
+    """
+    previews = [
+        preview
+        for shot in playlist_dict["shots"]
+        for preview in shot.get("preview_file_previews") or []
+    ]
+    preview_file_ids = {
+        shot["preview_file_id"]
+        for shot in playlist_dict["shots"]
+        if "preview_file_previews" in shot
+    } | {preview["id"] for preview in previews}
+    annotations = {
+        str(preview_file_id): preview_annotations
+        for preview_file_id, preview_annotations in (
+            PreviewFile.query.filter(
+                PreviewFile.id.in_(preview_file_ids)
+            ).with_entities(PreviewFile.id, PreviewFile.annotations)
+        )
+    }
+    for shot in playlist_dict["shots"]:
+        if "preview_file_previews" in shot:
+            shot["preview_file_annotations"] = annotations.get(
+                shot["preview_file_id"]
+            )
+    for preview in previews:
+        preview["annotations"] = annotations.get(preview["id"])
+    return playlist_dict
 
 
 def is_preview_file_in_shared_playlist(token, preview_file_id):
@@ -316,18 +336,7 @@ def _load_guest_comment(comment_id, guest_id, token):
     task_id = comment.get("object_id")
     if task_id is None:
         raise GuestCommentForbidden
-    # Use the enriched playlist, so that preview_file_task_id is set for
-    # the shots added through the playlist builder. At rest, these shots
-    # store only entity_id / preview_file_id.
-    playlist = playlists_service.get_playlist_with_preview_file_revisions(
-        share_link["playlist_id"]
-    )
-    playlist_task_ids = {
-        str(shot.get("preview_file_task_id"))
-        for shot in playlist.get("shots", []) or []
-        if shot.get("preview_file_task_id")
-    }
-    if str(task_id) not in playlist_task_ids:
+    if str(task_id) not in get_shown_task_ids(share_link):
         raise GuestCommentForbidden
     return comment
 
@@ -518,13 +527,7 @@ def download_shared_attachment(token, attachment_id):
 
     # The comment must belong to a task in the playlist that this token
     # shares. It must also be visible (guest or for_client).
-    playlist = get_shared_playlist(token)
-    task_ids = {
-        str(shot.get("preview_file_task_id"))
-        for shot in playlist.get("shots", [])
-        if shot.get("preview_file_task_id")
-    }
-    if str(task_id) not in task_ids:
+    if str(task_id) not in get_shown_task_ids(validate_share_token(token)):
         raise GuestCommentNotFound
 
     author_is_guest = False
@@ -610,7 +613,7 @@ def get_shared_task_comments(task_id):
     return visible
 
 
-def _get_shown_task_ids(share_link):
+def get_shown_task_ids(share_link):
     """
     Return the IDs of the tasks whose comments the page of a share link
     lists. The comment list gets them from the enriched shots:
@@ -659,7 +662,7 @@ def is_person_shown_by_share_link(share_link, person_id):
     flag, or from a guest), or of a reply to one. Each avatar of the page
     does this check.
     """
-    task_ids = _get_shown_task_ids(share_link)
+    task_ids = get_shown_task_ids(share_link)
     if not task_ids:
         return False
     rows = (
@@ -1066,7 +1069,6 @@ def send_share_invitations(
     manager who knows *some* token cannot use the URL of a different playlist
     to invite people to a link that the manager does not own.
     """
-    from zou.app import config
 
     share_link = get_share_link_by_token_raw(token)
     if str(share_link.playlist_id) != str(playlist_id):

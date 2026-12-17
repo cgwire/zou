@@ -63,6 +63,11 @@ class SharedPlaylistTestCase(ApiDBTestCase):
         """
         Playlist.get(self.playlist["id"]).update({"shots": list(shots)})
 
+    def read_shared_playlist(self, token):
+        return playlist_sharing_service.get_share_link_playlist(
+            playlist_sharing_service.validate_share_token(token)
+        )
+
     def preview(self, task=None, revision=1, position=1):
         # (name, task_id, revision) is unique, and the fixtures hold two
         # positions of one revision, so the position names the file too.
@@ -446,7 +451,7 @@ class SharedPlaylistReadTestCase(SharedPlaylistTestCase):
             }
         )
 
-    def test_get_shared_playlist(self):
+    def test_get_share_link_playlist(self):
         """
         Shots come back enriched with the task the positioned preview
         belongs to, which the raw playlist.shots JSON does not carry.
@@ -460,7 +465,7 @@ class SharedPlaylistReadTestCase(SharedPlaylistTestCase):
         )
         token = self.share()
 
-        playlist = playlist_sharing_service.get_shared_playlist(token)
+        playlist = self.read_shared_playlist(token)
         self.assertEqual(playlist["id"], self.playlist["id"])
         self.assertEqual(
             playlist["shots"][0]["preview_file_task_id"], str(self.task.id)
@@ -469,7 +474,7 @@ class SharedPlaylistReadTestCase(SharedPlaylistTestCase):
         playlist_sharing_service.revoke_share_link(token)
         self.assertRaises(
             PlaylistShareLinkNotFoundException,
-            playlist_sharing_service.get_shared_playlist,
+            playlist_sharing_service.validate_share_token,
             token,
         )
 
@@ -526,7 +531,7 @@ class SharedPlaylistReadTestCase(SharedPlaylistTestCase):
         self.position(*entries)
 
         playlist = playlist_sharing_service.enrich_shots_with_entity_info(
-            playlist_sharing_service.get_shared_playlist(self.share())
+            self.read_shared_playlist(self.share())
         )
         self.assertEqual(
             [shot["parent_name"] for shot in playlist["shots"]],
@@ -617,7 +622,7 @@ class SharedPlaylistReadTestCase(SharedPlaylistTestCase):
             }
         )
         playlist = playlist_sharing_service.enrich_shots_with_entity_info(
-            playlist_sharing_service.get_shared_playlist(self.share())
+            self.read_shared_playlist(self.share())
         )
         self.assertEqual(playlist["shots"][0]["name"], self.asset.name)
 
@@ -874,12 +879,14 @@ class SharedPlaylistRevisionsTestCase(BaseSharedRevisionTestCase):
     def test_the_other_guest_routes_read_the_same_revisions(self):
         """
         The guest routes that check a comment or an attachment against the
-        playlist of the link read it through get_shared_playlist, which
+        playlist of the link read it through get_share_link_playlist, which
         still returned every revision.
         """
         link = self.post(self.share_path(), {}, 201)
         payload = json.dumps(
-            playlist_sharing_service.get_shared_playlist(link["token"]),
+            playlist_sharing_service.get_share_link_playlist(
+                playlist_sharing_service.validate_share_token(link["token"])
+            ),
             default=str,
         )
 
