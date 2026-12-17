@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from tests.services.cases import NotificationsTestCase
+from zou.app import db
 from zou.app.models.notification import Notification
 from zou.app.models.person import Person
 from zou.app.services import (
@@ -92,6 +93,21 @@ class CommentNotificationTestCase(NotificationsTestCase):
         self.assertEqual(
             str(Notification.get_all()[0].author_id), self.admin_id
         )
+
+    def test_the_notifications_of_a_comment_take_one_commit(self):
+        self.task.assignees.append(Person.get(self.outsider_id))
+        self.task.save()
+        task = self.task.serialize(relations=True)
+
+        with patch.object(
+            db.session, "commit", wraps=db.session.commit
+        ) as commit:
+            notifications_service.create_notifications_for_task_and_comment(
+                task, self.comment
+            )
+
+        self.assertEqual(len(self.kinds()), 2)
+        self.assertEqual(commit.call_count, 1)
 
     def test_the_author_of_a_comment_is_not_notified_of_it(self):
         """
