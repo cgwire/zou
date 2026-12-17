@@ -1083,9 +1083,11 @@ def save_preview_background_file(
 ):
     """
     Save the uploaded preview background file and, for an HDR file, its
-    thumbnail in the file storage and clear their cached copies. Return its
-    size in a dict. On a failure, raise WrongParameterException, and remove the
-    preview background file if it had no file before.
+    thumbnail in the file storage and clear their cached copies. Store the
+    file last: until then, a failure leaves the stored one as it is, with
+    the size its row holds. Return its size in a dict. On a failure, raise
+    WrongParameterException, and remove the preview background file if it
+    had no file before.
     """
     instance_id = preview_background_file_id
     thumbnail_path = None
@@ -1095,16 +1097,16 @@ def save_preview_background_file(
         preview_background_path = os.path.join(tmp_folder, file_name)
         uploaded_file.save(preview_background_path)
         file_size = fs.get_file_size(preview_background_path)
-        file_store.add_picture(
-            "preview-backgrounds", instance_id, preview_background_path
-        )
-        clear_variant_from_cache(instance_id, "preview-backgrounds", extension)
         if extension == "hdr":
             thumbnail_path = thumbnail_utils.turn_hdr_into_thumbnail(
                 preview_background_path
             )
             file_store.add_picture("thumbnails", instance_id, thumbnail_path)
             clear_variant_from_cache(instance_id, "thumbnails")
+        file_store.add_picture(
+            "preview-backgrounds", instance_id, preview_background_path
+        )
+        clear_variant_from_cache(instance_id, "preview-backgrounds", extension)
 
         return {
             "preview_file_id": instance_id,

@@ -13,6 +13,7 @@ import datetime
 import logging
 
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
 
 from zou.app import db
@@ -467,8 +468,9 @@ def _restore_entity_main_preview(entity):
 def remove_empty_preview_background_file(preview_background_file_id):
     """
     Remove the preview background file that has the given ID if it never got a
-    file. After a refused upload, a background that already has a valid file
-    keeps it.
+    file, and its cached copies. After a refused upload, a background that
+    already has a valid file keeps it, and so does one that a production or a
+    project template uses, without the files the upload stored.
     """
     preview_background_file = PreviewBackgroundFile.get(
         preview_background_file_id
@@ -477,7 +479,22 @@ def remove_empty_preview_background_file(preview_background_file_id):
         preview_background_file is not None
         and not preview_background_file.extension
     ):
-        remove_preview_background_file(preview_background_file, force=True)
+        try:
+            remove_preview_background_file(preview_background_file, force=True)
+        except IntegrityError:
+            logger.info(
+                "Preview background file %s kept: a production or a project "
+                "template uses it.",
+                preview_background_file_id,
+            )
+            # It has no file: what the failed upload stored is a leftover.
+            clear_preview_background_files(
+                preview_background_file_id, force=True
+            )
+        else:
+            files_service.clear_preview_background_file_cache(
+                preview_background_file_id
+            )
 
 
 def remove_preview_background_file(preview_background_file, force=False):

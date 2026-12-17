@@ -1479,6 +1479,9 @@ class CreatePreviewBackgroundFileResource(MethodView):
             metadata = preview_files_service.save_preview_background_file(
                 instance_id, uploaded_file, extension
             )
+            has_file = files_service.has_preview_background_file_content(
+                instance_id
+            )
             preview_background_file = (
                 files_service.update_preview_background_file(
                     instance_id,
@@ -1492,7 +1495,7 @@ class CreatePreviewBackgroundFileResource(MethodView):
             files_service.clear_preview_background_file_cache(instance_id)
             if preview_background_file["is_default"]:
                 files_service.reset_default_preview_background_files(
-                    instance_id
+                    instance_id, keep_waiting=has_file
                 )
             self.emit_preview_background_file_event(preview_background_file)
             return preview_background_file, 201
