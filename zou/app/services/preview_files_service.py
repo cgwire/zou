@@ -1233,15 +1233,16 @@ def get_running_preview_files(cursor_preview_file_id=None, limit=None):
         query = query.limit(limit)
 
     entries = query.all()
+    full_names = entities_service.get_full_entity_names(
+        [entity_id for _, _, _, entity_id in entries]
+    )
 
     results = []
     for preview_file, project_id, task_type_id, entity_id in entries:
         result = preview_file.serialize()
         result["project_id"] = fields.serialize_value(project_id)
         result["task_type_id"] = fields.serialize_value(task_type_id)
-        result["full_entity_name"], _, _ = (
-            entities_service.get_full_entity_name(entity_id)
-        )
+        result["full_entity_name"], _, _ = full_names[str(entity_id)]
         results.append(result)
     return results
 
