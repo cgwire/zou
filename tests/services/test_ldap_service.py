@@ -899,6 +899,53 @@ class LdapServiceTestCase(LdapDirectoryMixin, ApiDBTestCase):
         self.assertIn("erin", errors)
         self.assertIn("PROTECTED_ACCOUNTS", errors)
 
+    def test_plan_sync_changes_nothing(self):
+        settings = self.role_directory()
+        bob = self.ldap_person_with_role("bob", "user")
+        persons_service.create_person(
+            "dave@studio.local", b"", "Dave", "Doe", desktop_login="dave"
+        )
+        zed = self.ldap_person("zed")
+        with mock.patch.object(
+            ldap_service, "get_settings", return_value=settings
+        ):
+            conn = ldap_service.open_service_connection(settings)
+            users = ldap_service.search_users(conn, settings)
+            plan = ldap_service.plan_sync(users, [])
+
+        self.assertEqual(
+            sorted(user["desktop_login"] for user in plan["create"]),
+            ["alice", "carol"],
+        )
+        self.assertEqual(len(plan["update"]), 1)
+        self.assertEqual(plan["update"][0]["person"]["id"], bob["id"])
+        self.assertEqual(plan["update"][0]["fields"]["role"], "manager")
+        self.assertEqual([p["id"] for p in plan["disable"]], [zed])
+        self.assertEqual(len(plan["left"]), 1)
+        self.assertIn("dave", plan["left"][0])
+        self.assertIn("local account", plan["left"][0])
+        self.assertEqual(plan["ignored"], [])
+
+        self.assertTrue(Person.get(zed).active)
+        self.assertEqual(Person.get(bob["id"]).role.code, "user")
+        self.assertIsNone(Person.get_by(desktop_login="alice"))
+
+    def test_describe_sync_error(self):
+        settings = self.directory([])
+        self.assertIn(
+            "Check LDAP_GROUP",
+            ldap_service.describe_sync_error(
+                settings, LdapGroupNotFoundException("LDAP group not found")
+            ),
+        )
+        self.assertIn(
+            "did not answer within LDAP_TIMEOUT",
+            ldap_service.describe_sync_error(
+                settings,
+                ldap3.core.exceptions.LDAPSocketReceiveError("timed out"),
+            ),
+        )
+
     def ldap_person(self, login, ldap_uid=None):
         """
         Create an active LDAP person and return its id.
