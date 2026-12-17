@@ -828,6 +828,7 @@ class ProjectCommentsResource(MethodView, ArgsMixin):
         return comments_service.get_comments_for_project(
             project_id,
             with_clients=permissions.has_at_least_supervisor_permissions(),
+            with_drafts=permissions.has_at_least_supervisor_permissions(),
             **self.get_paging(),
         )
 

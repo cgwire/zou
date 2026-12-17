@@ -580,7 +580,8 @@ def is_person_mentioned_on_task(person_id, task_id):
     Comments and replies store their mentions differently. A comment links
     them with comment_mentions and comment_department_mentions. A reply
     keeps them in the replies JSONB. Both count: a person named in a reply
-    is also part of the conversation.
+    is also part of the conversation. The mentions of a draft count only for
+    a person who can read it.
     """
     person = persons_service.get_person(person_id, relations=True)
     department_ids = person.get("departments") or []
@@ -588,6 +589,13 @@ def is_person_mentioned_on_task(person_id, task_id):
     query = Comment.query.filter(Comment.object_id == task_id).outerjoin(
         mentions_table, mentions_table.c.comment == Comment.id
     )
+    project_id = tasks_service.get_task(task_id)["project_id"]
+    if get_project_role(person_id, project_id) not in (
+        "admin",
+        "manager",
+        "supervisor",
+    ):
+        query = query.filter(Comment.is_draft.isnot(True))
     conditions = [
         mentions_table.c.person == person_id,
         # Containment on a JSONB array is a subset test. Thus this matches
@@ -677,6 +685,8 @@ def can_read_comment(person_id, comment, project_id):
     if persons_service.get_person(person_id)["role"] == "admin":
         return True
     role = get_project_role(person_id, project_id)
+    if comment.get("is_draft", False):
+        return role in ("manager", "supervisor")
     if role in ("manager", "supervisor"):
         return True
     is_author_client = (
@@ -785,7 +795,7 @@ def check_comment_field_changes(comment, data, task):
     """
     Raise PermissionDenied if a user below manager changes a field of the
     comment that their role does not allow:
-    - for_client: never.
+    - for_client and is_draft: never.
     - pinned: only a supervisor of the task department.
     - checklist: the author, an assignee of the task or a supervisor of the
       task department.
@@ -796,10 +806,9 @@ def check_comment_field_changes(comment, data, task):
     """
     task_type = task_types_service.get_task_type(task["task_type_id"])
     current_user = persons_service.get_current_user(relations=True)
-    if "for_client" in data.keys() and data["for_client"] != comment.get(
-        "for_client", False
-    ):
-        raise permissions.PermissionDenied
+    for flag in ("for_client", "is_draft"):
+        if flag in data.keys() and data[flag] != comment.get(flag, False):
+            raise permissions.PermissionDenied
 
     is_task_supervisor = permissions.has_supervisor_permissions() and (
         current_user["departments"] == []

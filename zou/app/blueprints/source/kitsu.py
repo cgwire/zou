@@ -156,7 +156,7 @@ class ImportKitsuCommentsResource(BaseImportKitsuResource):
 
     def emit_event(self, event_type, entry):
         task = tasks_service.get_task(str(entry["object_id"]))
-        # As stored: an imported update may leave the client flag out.
+        # As stored: an imported update may leave the flags out.
         comment = comments_service.get_comment_raw(entry["id"]).serialize()
         events.emit(
             f"comment:{event_type}",
@@ -165,6 +165,7 @@ class ImportKitsuCommentsResource(BaseImportKitsuResource):
                 "task_id": task["id"],
                 "person_id": comment["person_id"],
                 "for_client": comment["for_client"],
+                "is_draft": comment["is_draft"],
             },
             project_id=task["project_id"],
         )

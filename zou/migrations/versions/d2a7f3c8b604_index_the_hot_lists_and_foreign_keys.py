@@ -7,7 +7,7 @@ the lists and the counts that sorted or read all the rows of their filter.
 The two dropped indexes hold the first column of a wider index.
 
 Revision ID: d2a7f3c8b604
-Revises: c9d4f1a7e2b8
+Revises: b7d4f2a91c63
 Create Date: 2026-12-17 14:00:00.000000
 
 """
@@ -17,7 +17,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "d2a7f3c8b604"
-down_revision = "c9d4f1a7e2b8"
+down_revision = "b7d4f2a91c63"
 branch_labels = None
 depends_on = None
 

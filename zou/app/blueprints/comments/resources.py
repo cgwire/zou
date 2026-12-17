@@ -89,6 +89,7 @@ class CommentTaskResource(MethodView):
         person_id = body.person_id
         created_at = body.created_at
         for_client = body.for_client
+        is_draft = body.is_draft
 
         try:
             permissions_service.check_task_action_access(task_id)
@@ -104,7 +105,8 @@ class CommentTaskResource(MethodView):
                 != str(task["task_status_id"]).lower()
             ):
                 raise
-        project_id = tasks_service.get_task(task_id)["project_id"]
+        task = tasks_service.get_task(task_id)
+        project_id = task["project_id"]
         permissions_service.resolve_project_role(project_id)
         permissions_service.check_task_status_access(
             task_status_id, project_id
@@ -115,6 +117,19 @@ class CommentTaskResource(MethodView):
             person_id = None
             created_at = None
             for_client = False
+            if is_draft:
+                # Do not publish it: the author thinks that it stays hidden.
+                raise permissions.PermissionDenied
+        if (
+            is_draft
+            and str(task_status_id).lower()
+            != str(task["task_status_id"]).lower()
+        ):
+            # A hidden comment must not move the task: the move would tell
+            # the team about it.
+            raise WrongParameterException(
+                "A draft comment cannot change the task status."
+            )
         comment = comments_service.create_comment(
             person_id,
             task_id,
@@ -125,6 +140,7 @@ class CommentTaskResource(MethodView):
             created_at,
             body.links,
             for_client=for_client,
+            is_draft=is_draft,
         )
         return comment, 201
 
@@ -315,6 +331,10 @@ class ReplyCommentResource(MethodView):
         comment = comments_service.get_comment(comment_id)
         if comment["object_id"] != task_id:
             raise permissions.PermissionDenied()
+        if comment.get("is_draft", False):
+            permissions_service.check_comment_access(
+                comment["id"], comment=comment
+            )
         # If the author is still on the project, they can answer their own
         # thread.
         permissions_service.check_task_access(task_id)
