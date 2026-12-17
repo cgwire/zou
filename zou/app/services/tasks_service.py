@@ -682,6 +682,7 @@ def get_last_comment_map(task_ids, for_client=False):
             ),
         )
         .filter(func.coalesce(ProjectPersonLink.role, Person.role) != "client")
+        .filter(Comment.is_draft.isnot(True))
         .order_by(Comment.object_id, Comment.created_at)
     )
     if for_client:
@@ -1288,6 +1289,7 @@ def reset_task_data(task_id):
     comments = (
         Comment.query.join(TaskStatus)
         .filter(Comment.object_id == task_id)
+        .filter(Comment.is_draft.isnot(True))
         .order_by(Comment.created_at)
         .all()
     )
