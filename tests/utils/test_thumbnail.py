@@ -333,6 +333,22 @@ class ThumbnailTestCase(unittest.TestCase):
         self.assertEqual(result.getpixel((5, 5))[3], 0)
         self.assertEqual(result.getpixel((200, 200))[3], 255)
 
+    def test_thumbnail_crops_a_one_pixel_wide_picture(self):
+        # The float ratio math rounded the crop of these pictures down to
+        # 0 pixels, and Pillow resized that empty crop to a blank box.
+        for index, source_size in enumerate([(1, 8), (1, 197), (36, 1)]):
+            file_path = os.path.join(TEST_FOLDER, f"crop-thin-{index}.png")
+            Image.new("RGB", source_size, (30, 120, 200)).save(file_path)
+            thumbnail.turn_into_thumbnail(
+                file_path, thumbnail.BIG_SQUARE_SIZE, crop=True
+            )
+
+            result = Image.open(file_path).convert("RGBA")
+            self.assertEqual(result.size, thumbnail.BIG_SQUARE_SIZE)
+            self.assertEqual(
+                result.getpixel((200, 200)), (30, 120, 200, 255), source_size
+            )
+
     def test_thumbnail_scales_a_16_bit_greyscale_picture(self):
         # A greyscale PNG at depth 16 reads as mode I;16, which
         # Image.convert() clamps at 255 instead of scaling: the picture used

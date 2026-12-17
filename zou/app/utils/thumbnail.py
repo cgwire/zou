@@ -244,20 +244,18 @@ def turn_into_thumbnail(file_path, size=None, crop=False):
         size = im.size
 
     if crop:
-        im = prepare_image_for_thumbnail(im, size)
-        if im.size != size:
-            im = im.resize(size, Image.Resampling.LANCZOS)
-        im.save(file_path, "PNG")
-        return file_path
-
-    im = make_im_bigger_if_needed(im, size)
-    im = fit_to_target_size(im, size)
-
-    im.thumbnail(size, Image.Resampling.LANCZOS)
-    final = Image.new("RGBA", size, (0, 0, 0, 0))
-    final.paste(
-        im, (int((size[0] - im.size[0]) / 2), int((size[1] - im.size[1]) / 2))
-    )
+        final = prepare_image_for_thumbnail(im, size).resize(
+            size, Image.Resampling.LANCZOS
+        )
+    else:
+        im = make_im_bigger_if_needed(im, size)
+        im = fit_to_target_size(im, size)
+        im.thumbnail(size, Image.Resampling.LANCZOS)
+        final = Image.new("RGBA", size, (0, 0, 0, 0))
+        final.paste(
+            im,
+            (int((size[0] - im.size[0]) / 2), int((size[1] - im.size[1]) / 2)),
+        )
     final.save(file_path, "PNG")
     return file_path
 
@@ -288,8 +286,11 @@ def prepare_image_for_thumbnail(im, size):
         # The image is too tall: remove some of the top and bottom
         scale_factor = float(target_ratio) / float(original_ratio)
         crop_width = im_width
-        crop_height = math.floor(float(im_height) / scale_factor)
-        top_cut_line = (im_height - crop_height) / 2
+        # On a 1 pixel wide picture, the float division can land just
+        # under 1, and Pillow rounds both edges of a half pixel cut line to
+        # the same row: either one gives an empty crop.
+        crop_height = max(1, math.floor(float(im_height) / scale_factor))
+        top_cut_line = (im_height - crop_height) // 2
         im = im.crop(
             flat(0, top_cut_line, crop_width, top_cut_line + crop_height)
         )
