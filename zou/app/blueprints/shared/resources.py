@@ -2,12 +2,12 @@ from flask import g, request
 from flask.views import MethodView
 from flask_fs.errors import FileNotFound
 
-from zou.app.blueprints.playlists.resources import send_playlist_zip
-from zou.app.blueprints.previews.resources import (
+from zou.app.blueprints.file_responses import (
     ALLOWED_FILE_EXTENSION,
     ALLOWED_PICTURE_EXTENSION,
     send_movie_file,
     send_picture_file,
+    send_playlist_zip,
     send_preview_picture_file,
     send_preview_standard_file,
 )

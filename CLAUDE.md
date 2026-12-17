@@ -332,7 +332,7 @@ prefix when the second argument is absolute. Use a generated UUID for the
 stem, and validate any extension against an allowlist.
 
 **Sanitize DB errors before returning them.** Use
-`crud.base.build_db_error_message`; raw SQLAlchemy text carries constraint
+`utils/dbhelpers.build_db_error_message`; raw SQLAlchemy text carries constraint
 names, column names and bound values.
 
 **Escape values interpolated into email templates.**

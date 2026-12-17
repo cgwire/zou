@@ -1,8 +1,5 @@
-import os
-
 import slugify
 from flask import (
-    after_this_request,
     request,
     send_file as flask_send_file,
 )
@@ -11,6 +8,7 @@ from flask_jwt_extended import jwt_required
 from rq.exceptions import DuplicateJobError
 
 from zou.app import config
+from zou.app.blueprints.file_responses import send_playlist_zip
 from zou.app.blueprints.playlists.schemas import (
     AddEntitiesToPlaylistSchema,
     AddEntityToPlaylistSchema,
@@ -42,38 +40,6 @@ from zou.app.utils.openapi import load_specs, swag_from
 from zou.utils.movie import EncodingParameters
 
 SPECS = load_specs(__file__, "openapi.yml")
-
-
-def send_playlist_zip(playlist):
-    """
-    Build the ZIP file of a playlist, send it as an attachment and remove
-    it after the send.
-    """
-    project = projects_service.get_project(playlist["project_id"])
-    zip_file_path = playlist_builds_service.build_playlist_zip_file(playlist)
-    context_name = playlist_builds_service.get_playlist_download_context_name(
-        project, playlist
-    )
-    download_name = (
-        f"{context_name}_"
-        f"{slugify.slugify(playlist['name'], separator='_')}.zip"
-    )
-
-    @after_this_request
-    def cleanup(response):
-        try:
-            os.remove(zip_file_path)
-        except OSError:
-            pass
-        return response
-
-    return flask_send_file(
-        zip_file_path,
-        conditional=True,
-        mimetype="application/zip",
-        as_attachment=True,
-        download_name=download_name,
-    )
 
 
 class ProjectPlaylistsResource(MethodView, ArgsMixin):

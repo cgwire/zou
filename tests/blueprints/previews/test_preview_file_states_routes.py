@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from tests.base import ApiDBTestCase
 from zou.app import config, db
-from zou.app.blueprints.previews import resources as preview_resources
+from zou.app.blueprints import file_responses
 from zou.app.models.preview_file_storage_state import (
     PreviewFileStorageState,
 )
@@ -86,7 +86,7 @@ class PreviewFileStatesRoutesTestCase(ApiDBTestCase):
         self.assertEqual(self.state("pictures", "thumbnails"), "missing")
 
         with patch.object(
-            preview_resources.fs,
+            file_responses.fs,
             "get_file_path_and_file",
             wraps=fs.get_file_path_and_file,
         ) as get_file:
@@ -136,7 +136,7 @@ class PreviewFileStatesRoutesTestCase(ApiDBTestCase):
 
     def test_transient_error_leaves_the_state(self):
         with patch.object(
-            preview_resources.fs,
+            file_responses.fs,
             "get_file_path_and_file",
             side_effect=fs.FileNotFound("503"),
         ):
@@ -157,7 +157,7 @@ class PreviewFileStatesRoutesTestCase(ApiDBTestCase):
             self.preview_file_id, "movies", "previews", "missing"
         )
         with patch.object(
-            preview_resources.fs,
+            file_responses.fs,
             "get_file_path_and_file",
             wraps=fs.get_file_path_and_file,
         ) as get_file:
@@ -179,7 +179,7 @@ class PreviewFileStatesRoutesTestCase(ApiDBTestCase):
             },
         )
         with patch.object(
-            preview_resources.fs,
+            file_responses.fs,
             "get_file_path_and_file",
             wraps=fs.get_file_path_and_file,
         ) as get_file:
@@ -317,7 +317,7 @@ class PreviewFileStatesRoutesTestCase(ApiDBTestCase):
             headers={"Accept": "application/json, */*;q=0.1"}
         ):
             # What the shared playlist routes call, without a JWT.
-            response = preview_resources.send_preview_picture_file(
+            response = file_responses.send_preview_picture_file(
                 "thumbnails", self.preview_file_id
             )
         self.assertEqual(response.status_code, 202)

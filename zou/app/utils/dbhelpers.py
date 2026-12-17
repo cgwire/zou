@@ -1,6 +1,11 @@
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.orm import close_all_sessions
 from sqlalchemy_utils import create_database, database_exists
+
+UNIQUE_VIOLATION_MESSAGE = (
+    "A record with the same unique values already exists."
+)
 
 
 def create_all():
@@ -53,3 +58,24 @@ def ping():
     from zou.app import db
 
     db.session.execute(text("SELECT 1"))
+
+
+def build_db_error_message(exception):
+    """
+    Return a message about the database error that is safe for the client.
+    The raw text of the exception contains SQL statements and bound
+    parameter values. These must stay in the server logs and never reach
+    the client.
+    """
+    if isinstance(exception, IntegrityError):
+        origin = str(getattr(exception, "orig", exception)).lower()
+        if "duplicate key" in origin or "unique constraint" in origin:
+            return UNIQUE_VIOLATION_MESSAGE
+        if "foreign key" in origin:
+            return "The change conflicts with records referencing this one."
+        if "not-null" in origin or "null value" in origin:
+            return "A required field is missing."
+        return "The data conflicts with database integrity rules."
+    if isinstance(exception, StatementError):
+        return "One of the provided values has an invalid format."
+    return str(exception)

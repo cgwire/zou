@@ -3,9 +3,6 @@ from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import IntegrityError, StatementError
 
-from zou.app.blueprints.crud.base import build_db_error_message
-from zou.app.blueprints.crud.milestone import check_milestone_fields
-from zou.app.blueprints.crud.playlist import emit_playlist_event
 from zou.app.exceptions import (
     CommentNotFoundException,
     PlaylistNotFoundException,
@@ -33,9 +30,11 @@ from zou.app.services import (
     entity_types_service,
     index_service,
     playlists_service,
+    schedule_service,
     tasks_service,
 )
 from zou.app.utils import events, fields, permissions
+from zou.app.utils.dbhelpers import build_db_error_message
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
@@ -347,7 +346,7 @@ class ImportKitsuPlaylistsResource(_ProjectScopedImportResource):
 
     def emit_event(self, event_type, entry):
         # As stored: an imported update may leave the client flag out.
-        emit_playlist_event(
+        playlists_service.emit_playlist_event(
             f"{self.event_name}:{event_type}",
             playlists_service.get_playlist(entry["id"]),
         )
@@ -377,7 +376,7 @@ class ImportKitsuMilestonesResource(_ProjectScopedImportResource):
         BaseImportKitsuResource.__init__(self, Milestone)
 
     def check_entry(self, entry):
-        check_milestone_fields(entry)
+        schedule_service.check_milestone_fields(entry)
 
 
 class ImportKitsuBuildJobsResource(BaseImportKitsuResource):

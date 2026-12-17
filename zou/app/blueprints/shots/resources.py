@@ -3,7 +3,6 @@ from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import IntegrityError
 
-from zou.app.blueprints.crud.base import build_db_error_message
 from zou.app.blueprints.shots.schemas import (
     AddShotToSceneSchema,
     NewEpisodeSchema,
@@ -40,6 +39,7 @@ from zou.app.utils import (
     query,
     validation,
 )
+from zou.app.utils.dbhelpers import build_db_error_message
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")

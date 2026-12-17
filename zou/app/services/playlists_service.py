@@ -66,6 +66,24 @@ _PLAYLIST_LIST_ATTRS = (
 )
 
 
+def emit_playlist_event(event, playlist):
+    """
+    Every user connected to the event stream hears of the event, while a
+    client can read only the playlists shared with clients: with the flag,
+    as it stands after the change, Kitsu skips reloading the others. A
+    playlist without the flag is internal, as for
+    check_playlist_read_access.
+    """
+    return events.emit(
+        event,
+        {
+            "playlist_id": playlist["id"],
+            "for_client": bool(playlist.get("for_client")),
+        },
+        project_id=playlist.get("project_id"),
+    )
+
+
 def _apply_playlist_pagination(query, page, sort_by):
     """
     Apply the sort to the query, normalize the page, and apply the limit

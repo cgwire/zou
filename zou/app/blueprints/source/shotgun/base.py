@@ -3,7 +3,6 @@ from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import DataError, IntegrityError
 
-from zou.app.blueprints.crud.base import build_db_error_message
 from zou.app.blueprints.source.shotgun.exception import (
     ShotgunEntryImportFailed,
 )
@@ -24,6 +23,7 @@ from zou.app.services import (
     tasks_service,
 )
 from zou.app.utils import fields, permissions
+from zou.app.utils.dbhelpers import build_db_error_message
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
