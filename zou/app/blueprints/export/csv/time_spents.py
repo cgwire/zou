@@ -43,6 +43,16 @@ class TimeSpentsCsvExport(BaseCsvExport):
             user_service.get_managed_open_project_ids()
         )
 
+    def build_rows(self, results):
+        self.shot_names = entities_service.get_full_entity_names(
+            [
+                entity_id
+                for _, _, entity_type_name, entity_id, *_ in results
+                if entity_type_name == "Shot"
+            ]
+        )
+        return super().build_rows(results)
+
     def build_row(self, time_spent_row):
         (
             time_spent,
@@ -55,9 +65,7 @@ class TimeSpentsCsvExport(BaseCsvExport):
             person_last_name,
         ) = time_spent_row
         if entity_type_name == "Shot":
-            entity_name, _, _ = entities_service.get_full_entity_name(
-                entity_id
-            )
+            entity_name, _, _ = self.shot_names[str(entity_id)]
 
         date = ""
         if time_spent.date is not None:
