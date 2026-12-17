@@ -623,20 +623,18 @@ class BaseNewPreviewFilePicture:
     def save_picture_preview(self, instance_id, uploaded_file):
         """
         Get the uploaded picture, read the metadata that the response
-        carries, and give the variants to the job queue.
+        carries, and give the conversion and the variants to the job queue.
         """
         tmp_folder = config.TMP_DIR
         original_tmp_path = thumbnail_utils.save_file(
-            tmp_folder, instance_id, uploaded_file
+            tmp_folder, instance_id, uploaded_file, convert=False
         )
-        file_size = fs.get_file_size(original_tmp_path)
         width, height = thumbnail_utils.get_dimensions(original_tmp_path)
         queued = preview_files_service.dispatch_picture_processing(
             instance_id, original_tmp_path, no_job=self.get_no_job()
         )
         return {
             "preview_file_id": instance_id,
-            "file_size": file_size,
             "extension": "png",
             "width": width,
             "height": height,
@@ -760,7 +758,6 @@ class BaseNewPreviewFilePicture:
                 "original_name": original_file_name,
                 "width": metadata["width"],
                 "height": metadata["height"],
-                "file_size": metadata["file_size"],
             }
             if not metadata["queued"]:
                 data["status"] = "ready"

@@ -524,8 +524,8 @@ def dispatch_picture_processing(
 
 def prepare_and_store_picture(preview_file_id, original_picture_path):
     """
-    Build the variants of an uploaded picture, store them and mark the
-    preview file as ready. This runs from a job and from a request: it
+    Convert an uploaded picture to PNG, build its variants, store them and
+    mark the preview file as ready. This runs from a job and from a request: it
     creates its own app context if there is none. If it fails, mark the
     preview file as broken and raise the error again.
     """
@@ -538,12 +538,14 @@ def prepare_and_store_picture(preview_file_id, original_picture_path):
     def run():
         keep_original = False
         try:
+            thumbnail_utils.convert_to_png(original_picture_path)
+            file_size = fs.get_file_size(original_picture_path)
             # Keep it if a failure occurs: a job queued again uploads it again.
             save_variants(
                 preview_file_id, original_picture_path, remove_original=False
             )
             preview_file = update_preview_file(
-                preview_file_id, {"status": "ready"}
+                preview_file_id, {"status": "ready", "file_size": file_size}
             )
             tasks_service.update_preview_file_info(preview_file)
         except PreviewFileNotFoundException:

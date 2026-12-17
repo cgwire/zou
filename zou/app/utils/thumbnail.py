@@ -1,7 +1,6 @@
 import logging
 import math
 import os
-import shutil
 from io import BytesIO
 from pathlib import Path
 
@@ -82,13 +81,16 @@ def to_srgb(im, mode="RGB"):
     return im.convert(mode) if im.mode != mode else im
 
 
-def save_file(tmp_folder, instance_id, file_to_save, max_pixels=None):
+def save_file(
+    tmp_folder, instance_id, file_to_save, max_pixels=None, convert=True
+):
     """
     Save the uploaded picture in the given folder. The function converts
     it to sRGB and writes it as PNG data under the extension of the
-    upload. Use this function only for a temporary save of the file. If
-    the upload is not a readable picture, or if it has more pixels than
-    max_pixels, raise WrongParameterException.
+    upload. If convert is False, the caller does it later with
+    convert_to_png. Use this function only for a temporary save of the
+    file. If the upload is not a readable picture, or if it has more pixels
+    than max_pixels, raise WrongParameterException.
     On any failure, remove the file.
     """
     extension = "." + file_to_save.filename.split(".")[-1].lower()
@@ -106,7 +108,8 @@ def save_file(tmp_folder, instance_id, file_to_save, max_pixels=None):
             # Decode the pixels now, so that a broken picture fails here and
             # not at save() below.
             im.load()
-            im = to_srgb(im)
+            if convert:
+                im = to_srgb(im)
         except (
             UnidentifiedImageError,
             Image.DecompressionBombError,
@@ -130,13 +133,23 @@ def save_file(tmp_folder, instance_id, file_to_save, max_pixels=None):
             raise WrongParameterException(
                 "Uploaded file is not a readable picture."
             )
-        im.save(file_path, "PNG")
+        if convert:
+            im.save(file_path, "PNG")
     except Exception:
         # A failed write of the upload or of the converted picture stays
         # a server failure and keeps its 500. But no path leaves a
         # temporary file behind.
         fs.rm_file(file_path)
         raise
+    return file_path
+
+
+def convert_to_png(file_path):
+    """
+    Turn the given picture into sRGB PNG data, in place.
+    """
+    im = to_srgb(Image.open(file_path, formats=PICTURE_FORMATS))
+    im.save(file_path, "PNG")
     return file_path
 
 
@@ -235,7 +248,14 @@ def turn_into_thumbnail(file_path, size=None, crop=False):
     cut. Return file_path.
     """
     im = to_srgb(Image.open(file_path), "RGBA")
+    return _save_thumbnail(im, file_path, size, crop)
 
+
+def _save_thumbnail(im, file_path, size=None, crop=False):
+    """
+    Write the thumbnail of the given RGBA picture at the given path (see
+    turn_into_thumbnail). Return file_path.
+    """
     if size is not None:
         width, height = size
         if height == 0:
@@ -322,6 +342,9 @@ def generate_preview_variants(original_path, instance_id):
     ]
 
     result = []
+    # Decode the original one time for the three variants.
+    im = to_srgb(Image.open(original_path), "RGBA")
+    im.load()
     # The paths come from the original path, which has its own unique
     # suffix. Two concurrent generations for the same preview (a double
     # click on "set as thumbnail", a CLI pass during an upload) must not
@@ -333,8 +356,8 @@ def generate_preview_variants(original_path, instance_id):
         picture_path = os.path.join(
             folder_path, f"{picture_type}-{original_name}"
         )
-        shutil.copyfile(original_path, picture_path)
-        turn_into_thumbnail(picture_path, size)
+        # The copy: Image.thumbnail() changes its picture.
+        _save_thumbnail(im.copy(), picture_path, size)
         result.append((picture_type, picture_path))
     return result
 
