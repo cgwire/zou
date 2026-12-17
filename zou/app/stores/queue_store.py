@@ -32,6 +32,20 @@ if config.ENABLE_JOB_QUEUE:
     job_queue = Queue(connection=queue_store)
 
 
+def dispatch(func, *args, no_job=False, **job_options):
+    """
+    Run the function on the job queue if one is enabled, else run it now, in
+    the calling thread. The job options are the ones of RQ: they have no
+    effect without a queue. If no_job is set, do not use the queue. Return
+    True if a job was queued.
+    """
+    if not config.ENABLE_JOB_QUEUE or no_job:
+        func(*args)
+        return False
+    job_queue.enqueue(func, args=args, **job_options)
+    return True
+
+
 def count_workers():
     """
     Return the number of rq workers that listen to the job queue database.

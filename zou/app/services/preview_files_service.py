@@ -403,25 +403,16 @@ def dispatch_movie_processing(
     request thread.
     """
     needs_job = normalize or is_remote_normalization_enabled()
-    if needs_job and config.ENABLE_JOB_QUEUE and not no_job:
-        queue_store.job_queue.enqueue(
-            prepare_and_store_movie,
-            args=(
-                preview_file_id,
-                uploaded_movie_path,
-                normalize,
-                add_source_to_file_store,
-            ),
-            job_timeout=config.JOB_QUEUE_TIMEOUT,
-            on_failure=mark_broken_on_job_failure,
-        )
-    else:
-        prepare_and_store_movie(
-            preview_file_id,
-            uploaded_movie_path,
-            normalize=normalize,
-            add_source_to_file_store=add_source_to_file_store,
-        )
+    queue_store.dispatch(
+        prepare_and_store_movie,
+        preview_file_id,
+        uploaded_movie_path,
+        normalize,
+        add_source_to_file_store,
+        no_job=no_job or not needs_job,
+        job_timeout=config.JOB_QUEUE_TIMEOUT,
+        on_failure=mark_broken_on_job_failure,
+    )
 
 
 def prepare_and_store_movie(
@@ -501,16 +492,14 @@ def dispatch_picture_processing(
     As in the movie pipeline, the job receives a local path: the workers run
     on the API host, or share TMP_DIR with it.
     """
-    if config.ENABLE_JOB_QUEUE and not no_job:
-        queue_store.job_queue.enqueue(
-            prepare_and_store_picture,
-            args=(preview_file_id, original_picture_path),
-            job_timeout=config.JOB_QUEUE_TIMEOUT,
-            on_failure=mark_broken_on_job_failure,
-        )
-        return True
-    prepare_and_store_picture(preview_file_id, original_picture_path)
-    return False
+    return queue_store.dispatch(
+        prepare_and_store_picture,
+        preview_file_id,
+        original_picture_path,
+        no_job=no_job,
+        job_timeout=config.JOB_QUEUE_TIMEOUT,
+        on_failure=mark_broken_on_job_failure,
+    )
 
 
 def prepare_and_store_picture(preview_file_id, original_picture_path):
@@ -1321,15 +1310,13 @@ def dispatch_frame_extraction(preview_file, frame_number, no_job=False):
     Rebuild the variants of a movie preview from one of its frames, on the
     job queue if one is enabled. Return True if it was queued.
     """
-    if config.ENABLE_JOB_QUEUE and not no_job:
-        queue_store.job_queue.enqueue(
-            replace_extracted_frame_for_preview_file,
-            args=(preview_file, frame_number),
-            job_timeout=config.JOB_QUEUE_TIMEOUT,
-        )
-        return True
-    replace_extracted_frame_for_preview_file(preview_file, frame_number)
-    return False
+    return queue_store.dispatch(
+        replace_extracted_frame_for_preview_file,
+        preview_file,
+        frame_number,
+        no_job=no_job,
+        job_timeout=config.JOB_QUEUE_TIMEOUT,
+    )
 
 
 def replace_extracted_frame_for_preview_file(preview_file, frame_number):

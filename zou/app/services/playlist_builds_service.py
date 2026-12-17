@@ -10,10 +10,15 @@ from shutil import copyfile
 from zipfile import ZipFile
 
 import meteorjson as json
+from rq.exceptions import DuplicateJobError
 from slugify import slugify
 
 from zou.app import config
-from zou.app.exceptions import BuildJobNotFoundException
+from zou.app.exceptions import (
+    BuildJobNotFoundException,
+    PlaylistBuildInProgressException,
+    WrongParameterException,
+)
 from zou.app.models.build_job import BuildJob
 from zou.app.models.playlist import Playlist
 from zou.app.services import (
@@ -23,13 +28,15 @@ from zou.app.services import (
     persons_service,
     playlists_service,
     preview_files_service,
+    projects_service,
     shots_service,
     stored_files_service,
     templates_service,
 )
-from zou.app.stores import config_store, file_store
+from zou.app.stores import config_store, file_store, queue_store
 from zou.app.utils import emails, events, fields, flask_utils, fs, remote_job
 from zou.utils import movie
+from zou.utils.movie import EncodingParameters
 
 logger = logging.getLogger(__name__)
 
@@ -326,6 +333,61 @@ def _run_remote_job_build_playlist(job, previews, params, movie_file_path):
         raise exception
 
     return movie_file_path
+
+
+def build_playlist_movie(playlist, person_id):
+    """
+    Build the movie of the given playlist with the size and the fps of its
+    project, on the job queue if one is enabled: the person gets an email when
+    it is ready. Return the build job. If the playlist has no movie, raise
+    WrongParameterException. If a build of this playlist is in the queue,
+    raise PlaylistBuildInProgressException.
+    """
+    shots = [
+        {"preview_file_id": entry.get("preview_file_id")}
+        for entry in playlist["shots"] or []
+    ]
+    if not playlists_service.playlist_previews(shots, only_movies=True):
+        raise WrongParameterException(
+            "No movie preview to build in this playlist"
+        )
+    remote = config.ENABLE_JOB_QUEUE and config.ENABLE_JOB_QUEUE_REMOTE
+    # The remote worker cannot access the local files of the web app.
+    if remote and config.FS_BACKEND not in ["s3", "swift"]:
+        raise WrongParameterException(
+            "Remote job queue requires s3 or swift backend"
+        )
+    project = projects_service.get_project(playlist["project_id"])
+    width, height = preview_files_service.get_preview_file_dimensions(project)
+    params = EncodingParameters(
+        width=width,
+        height=height,
+        fps=preview_files_service.get_preview_file_fps(project),
+    )
+
+    job = start_build_job(playlist)
+    if not config.ENABLE_JOB_QUEUE:
+        return build_playlist_movie_file(
+            playlist, job, shots, params, remote=False
+        )
+    try:
+        queue_store.job_queue.enqueue(
+            build_playlist_job,
+            args=(playlist, job, shots, params, person_id, False, remote),
+            job_timeout=config.JOB_QUEUE_TIMEOUT,
+            unique=True,
+            job_id=f"build_playlist_{playlist['id']}",
+            result_ttl=60,
+            failure_ttl=60,
+            on_failure=end_build_on_job_failure,
+        )
+    except DuplicateJobError:
+        remove_build_job(playlist, job["id"])
+        raise PlaylistBuildInProgressException()
+    except Exception:
+        remove_build_job(playlist, job["id"])
+        raise
+    return job
 
 
 def start_build_job(playlist):
