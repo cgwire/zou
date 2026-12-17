@@ -669,9 +669,14 @@ def get_last_comment_map(task_ids, for_client=False):
     comments that clients wrote. With for_client, read only the comments
     that the studio published to the clients.
     """
-    task_comment_map = {}
     query = (
-        Comment.query.filter(Comment.object_id.in_(task_ids))
+        db.session.query(
+            Comment.object_id,
+            Comment.text,
+            Comment.created_at,
+            Comment.person_id,
+        )
+        .filter(Comment.object_id.in_(task_ids))
         .join(Person, Comment.person_id == Person.id)
         .join(Task, Comment.object_id == Task.id)
         .outerjoin(
@@ -682,18 +687,19 @@ def get_last_comment_map(task_ids, for_client=False):
             ),
         )
         .filter(func.coalesce(ProjectPersonLink.role, Person.role) != "client")
-        .order_by(Comment.object_id, Comment.created_at)
+        .distinct(Comment.object_id)
+        .order_by(Comment.object_id, Comment.created_at.desc())
     )
     if for_client:
         query = query.filter(Comment.for_client)
-    for comment in query.all():
-        task_id = fields.serialize_value(comment.object_id)
-        task_comment_map[task_id] = {
+    return {
+        str(comment.object_id): {
             "text": comment.text,
             "date": fields.serialize_value(comment.created_at),
             "person_id": fields.serialize_value(comment.person_id),
         }
-    return task_comment_map
+        for comment in query.all()
+    }
 
 
 def _build_task_no_commit(task_type, task_status, entity, current_user_id):
