@@ -1153,13 +1153,16 @@ def normalize_annotation_times(project_id=None, dry_run=False):
         ).order_by(PreviewFile.created_at.asc())
         if project_id is not None:
             query = query.join(Task).filter(Task.project_id == project_id)
+        # Load the previews one at a time: their annotations can have a size
+        # of many megabytes.
+        preview_file_ids = query.with_entities(PreviewFile.id).all()
         changed_count = 0
         scanned_count = 0
-        for preview_file in query:
-            if not preview_file.annotations:
+        for (preview_file_id,) in preview_file_ids:
+            preview_file = PreviewFile.get(preview_file_id)
+            if preview_file is None or not preview_file.annotations:
                 continue
             scanned_count += 1
-            preview_file_id = str(preview_file.id)
             try:
                 if dry_run:
                     task = Task.get(preview_file.task_id)
