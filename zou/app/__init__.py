@@ -35,7 +35,7 @@ from zou.app.utils import cache, media_slots, monitoring
 from zou.app.utils.fido import get_fido_server
 from zou.app.utils.flask_utils import (
     ORJSONProvider,
-    ParsedUserAgent,
+    ZouRequest,
     wrong_auth_handler,
 )
 from zou.app.utils.oidc import oidc_client_for
@@ -412,7 +412,7 @@ def create_app(config_object=config, with_plugins=True):
     monitoring.configure_logging()
     app = Flask(__name__)
     app.json = ORJSONProvider(app)
-    app.request_class.user_agent_class = ParsedUserAgent
+    app.request_class = ZouRequest
     app.config.from_object(config_object)
 
     monitoring.init_monitoring(app)

@@ -117,6 +117,19 @@ def save_file(tmp_folder, instance_id, file_to_save):
     # Two uploads for the same instance must not write to the same file.
     file_name = f"{instance_id}_{uuid.uuid4().hex}{extension}.tmp"
     file_path = os.path.join(tmp_folder, file_name)
+    # ZouRequest wrote a large upload in this folder: link it, a copy of some
+    # gigabytes blocks the worker and takes the disk space two times.
+    upload_path = getattr(file_to_save.stream, "name", None)
+    if isinstance(upload_path, str) and os.path.dirname(
+        upload_path
+    ) == os.path.abspath(tmp_folder):
+        file_to_save.stream.flush()
+        try:
+            os.link(upload_path, file_path)
+            return file_path
+        except OSError:
+            # The file system has no hard links.
+            pass
     file_to_save.save(file_path)
     return file_path
 
