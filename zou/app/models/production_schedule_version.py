@@ -45,6 +45,7 @@ class ProductionScheduleVersionTaskLinkPersonLink(db.Model):
         UUIDType(binary=False),
         db.ForeignKey("person.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
 
 

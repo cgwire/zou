@@ -1160,9 +1160,7 @@ def get_project_tasks_fingerprint(project_id, episode_filter=False):
     the open projects.
     """
     max_updated_at, task_count = (
-        Task.query.with_entities(
-            func.max(Task.updated_at), func.count(Task.id)
-        )
+        Task.query.with_entities(func.max(Task.updated_at), func.count())
         .filter(Task.project_id == project_id)
         .one()
     )

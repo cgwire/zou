@@ -35,6 +35,7 @@ class AssetInstanceLink(db.Model):
         UUIDType(binary=False),
         db.ForeignKey("asset_instance.id"),
         primary_key=True,
+        index=True,
     )
 
 
@@ -91,6 +92,7 @@ class EntityConceptLink(db.Model, BaseMixin, SerializerMixin):
         UUIDType(binary=False),
         db.ForeignKey("entity.id"),
         primary_key=True,
+        index=True,
     )
 
 
@@ -148,12 +150,14 @@ class Entity(db.Model, BaseMixin, SerializerMixin):
     preview_file_id = db.Column(
         UUIDType(binary=False),
         db.ForeignKey("preview_file.id", name="fk_main_preview"),
+        index=True,
     )
     data = db.Column(JSONB)
 
     ready_for = db.Column(
         UUIDType(binary=False),
         db.ForeignKey("task_type.id", name="fk_ready_for"),
+        index=True,
     )
 
     created_by = db.Column(

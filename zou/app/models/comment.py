@@ -35,6 +35,7 @@ mentions_table = db.Table(
         UUIDType(binary=False),
         db.ForeignKey("person.id"),
         primary_key=True,
+        index=True,
     ),
 )
 
@@ -52,6 +53,7 @@ department_mentions_table = db.Table(
         UUIDType(binary=False),
         db.ForeignKey("department.id"),
         primary_key=True,
+        index=True,
     ),
 )
 
@@ -69,6 +71,7 @@ acknowledgements_table = db.Table(
         UUIDType(binary=False),
         db.ForeignKey("person.id"),
         primary_key=True,
+        index=True,
     ),
 )
 
