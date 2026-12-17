@@ -513,7 +513,9 @@ def send_storage_file(
                     preview_file_id
                 )
             else:
-                preview_file = files_service.get_preview_file(preview_file_id)
+                preview_file = files_service.get_preview_file_for_access(
+                    preview_file_id
+                )
             if (
                 preview_file.get("file_size") is not None
                 and preview_file["file_size"] > 0
