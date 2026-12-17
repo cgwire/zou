@@ -2,6 +2,7 @@ import os
 from unittest.mock import MagicMock, patch
 
 from tests.base import ApiDBTestCase
+from zou.app import db
 from zou.app.blueprints.previews import resources as preview_resources
 from zou.app.services import files_service, preview_files_service
 from zou.app.stores import file_store, queue_store
@@ -370,6 +371,27 @@ class MovieStreamingRoutesTestCase(ApiDBTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data, movie_content)
         self.assertIn("ETag", response.headers)
+
+    def test_a_cold_read_of_the_storage_holds_no_connection(self):
+        preview_file_id = self.upload_movie_preview()
+        held = []
+
+        def read_storage(*args, **kwargs):
+            held.append(db.session().in_transaction())
+            return self.movie_path
+
+        with (
+            patch.object(preview_resources.config, "FS_BACKEND", "s3"),
+            patch.object(
+                preview_resources.fs, "get_file_path_and_file", read_storage
+            ),
+        ):
+            response = self.app.get(
+                f"/movies/originals/preview-files/{preview_file_id}.mp4",
+                headers=self.base_headers,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(held, [False])
 
     def test_cold_cache_fills_only_a_prefix_the_storage_holds(self):
         # The prefix fallback tries prefixes the storage may not hold: a

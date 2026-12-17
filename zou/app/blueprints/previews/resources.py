@@ -55,6 +55,7 @@ from zou.app.services import (
 from zou.app.stores import file_store
 from zou.app.utils import (
     date_helpers,
+    dbhelpers,
     events,
     fields,
     fs,
@@ -540,6 +541,11 @@ def send_storage_file(
         download_name = preview_files_service.get_preview_file_name(
             preview_file_id
         )
+
+    if config.FS_BACKEND != "local":
+        # The read of the storage can take seconds. Do not hold a connection
+        # of the pool for that time: a burst of cold thumbnails uses them all.
+        dbhelpers.release_connection()
 
     # Werkzeug never starts the body generator of a HEAD response: if
     # the code opens a storage stream for it, only the refcount closes it.
