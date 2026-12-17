@@ -1146,7 +1146,6 @@ class PreviewFileServiceTestCase(PreviewFileTestCase):
             return_value="zou-normalize",
         ):
             preview_files_service._run_remote_normalize_movie(
-                None,
                 "preview-id",
                 "24.000",
                 1920,
@@ -1155,10 +1154,10 @@ class PreviewFileServiceTestCase(PreviewFileTestCase):
                 skip_high_def=True,
             )
             preview_files_service._run_remote_normalize_movie(
-                None, "preview-id", "24.000", None, 1080
+                "preview-id", "24.000", None, 1080
             )
 
-        nomad_job, params = mock_run_job.call_args_list[0].args[2:]
+        nomad_job, params = mock_run_job.call_args_list[0].args[1:]
         self.assertEqual(nomad_job, "zou-normalize")
         self.assertEqual(
             {
@@ -1179,7 +1178,7 @@ class PreviewFileServiceTestCase(PreviewFileTestCase):
             },
         )
         # Without bitrates, the runner keeps its own defaults.
-        params = mock_run_job.call_args_list[1].args[3]
+        params = mock_run_job.call_args_list[1].args[2]
         self.assertNotIn("highdef_bitrate", params)
         self.assertNotIn("lowdef_bitrate", params)
 
@@ -1670,6 +1669,23 @@ class PreviewFileNameTestCase(ApiDBTestCase):
         )
         name = preview_files_service.get_preview_file_name(preview_file["id"])
         self.assertEqual(name, "my_render.mp4")
+
+        # The name becomes a path, a zip entry and a line of a script.
+        for original_name, expected in [
+            ("../../etc/passwd", ".._.._etc_passwd.mp4"),
+            ("it's\na shot", "it_s_a shot.mp4"),
+            ("é" * 250, f"{'é' * 100}.mp4"),
+        ]:
+            with self.subTest(original_name=original_name):
+                preview_files_service.update_preview_file(
+                    preview_file["id"], {"original_name": original_name}
+                )
+                self.assertEqual(
+                    preview_files_service.get_preview_file_name(
+                        preview_file["id"]
+                    ),
+                    expected,
+                )
 
 
 class BasePreviewDispatchTestCase(ApiDBTestCase):

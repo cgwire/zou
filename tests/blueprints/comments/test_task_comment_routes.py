@@ -1,7 +1,6 @@
 from tests.blueprints.tasks.test_tasks import TaskTestCase
 from zou.app.services import (
     news_service,
-    notifications_service,
     persons_service,
     projects_service,
 )
@@ -47,13 +46,9 @@ class TaskCommentTestCase(TaskTestCase):
         self.assertEqual(comments[0]["text"], data["comment"])
         self.assertEqual(comments[0]["person_id"], self.user["id"])
 
-        notifications = notifications_service.get_recent_notifications(
-            "comment"
-        )
+        notifications = self.get_notifications("comment")
         self.assertEqual(len(notifications), 1)
-        notifications = notifications_service.get_recent_notifications(
-            "mention"
-        )
+        notifications = self.get_notifications("mention")
         self.assertEqual(notifications, [])
 
         data = {
@@ -61,13 +56,9 @@ class TaskCommentTestCase(TaskTestCase):
             "comment": "comment test @John Did2",
         }
         comment = self.post(path, data)
-        notifications = notifications_service.get_recent_notifications(
-            "comment"
-        )
+        notifications = self.get_notifications("comment")
         self.assertEqual(len(notifications), 2)
-        notifications = notifications_service.get_recent_notifications(
-            "mention"
-        )
+        notifications = self.get_notifications("mention")
         self.assertEqual(len(notifications), 1)
 
         news_list = news_service.get_last_news_for_project(
@@ -120,17 +111,13 @@ class TaskCommentTestCase(TaskTestCase):
             "comment": "comment test @John Doe",
         }
         comment = self.post(path, data)
-        notifications = notifications_service.get_recent_notifications(
-            "mention"
-        )
+        notifications = self.get_notifications("mention")
         self.assertEqual(len(notifications), 1)
 
         path = f"/data/comments/{comment['id']}"
         data = {"text": "comment test @John Did2 @John Did3"}
         comment = self.put(path, data)
-        notifications = notifications_service.get_recent_notifications(
-            "mention"
-        )
+        notifications = self.get_notifications("mention")
         self.assertEqual(len(notifications), 2)
 
     def test_comment_task_with_retake(self):

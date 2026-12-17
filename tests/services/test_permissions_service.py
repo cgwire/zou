@@ -1178,6 +1178,16 @@ class DepartmentAccessTestCase(PermissionsTestCase):
                 )
             )
 
+    def test_a_vendor_or_a_client_does_not_assign_themselves(self):
+        for role in ["vendor", "client"]:
+            user = self.join_team(self.a_user(role))
+            persons_service.add_to_department(self.own_department, user["id"])
+            with self.as_role(role):
+                with self.denied():
+                    permissions_service.check_task_department_access(
+                        self.task_id, user["id"]
+                    )
+
     def test_an_artist_does_not_assign_somebody_else(self):
         artist = self.join_team(self.a_user("artist"))
         persons_service.add_to_department(self.own_department, artist["id"])

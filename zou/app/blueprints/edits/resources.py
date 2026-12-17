@@ -31,7 +31,9 @@ class EditResource(MethodView, ArgsMixin):
         edit = edits_service.get_full_edit(edit_id)
         permissions_service.check_project_access(edit["project_id"])
         permissions_service.check_entity_access(edit["id"])
-        return entities_service.blank_entity_tasks_for_current_user(edit)
+        return permissions_service.mask_entity_metadata(
+            "Edit", entities_service.blank_entity_tasks_for_current_user(edit)
+        )
 
     @jwt_required()
     @swag_from(SPECS["EditResource_delete"])
@@ -57,7 +59,7 @@ class AllEditsResource(MethodView, ArgsMixin):
         permissions_service.check_project_access(
             criterions.get("project_id", None)
         )
-        permissions_service.scope_criterions_to_vendor(criterions)
+        permissions_service.scope_criterions_to_role(criterions)
         return edits_service.get_edits(criterions, **self.get_paging())
 
 
@@ -117,7 +119,7 @@ class EpisodeEditsResource(MethodView, ArgsMixin):
         permissions_service.check_project_access(episode["project_id"])
         permissions_service.check_entity_access(episode["id"])
         relations = self.get_relations()
-        return permissions_service.mask_metadata_for_vendor(
+        return permissions_service.mask_metadata(
             "Edit",
             edits_service.get_edits_for_episode(
                 episode_id, relations=relations
@@ -135,7 +137,9 @@ class EditPreviewsResource(MethodView):
         edit = edits_service.get_edit(edit_id)
         permissions_service.check_project_access(edit["project_id"])
         permissions_service.check_entity_access(edit["id"])
-        return playlists_service.get_entity_previews_by_task_type(edit_id)
+        return playlists_service.get_entity_previews_by_task_type(
+            edit_id, for_client=permissions.has_client_permissions()
+        )
 
 
 class EditsAndTasksResource(MethodView):
@@ -150,8 +154,10 @@ class EditsAndTasksResource(MethodView):
         permissions_service.check_project_access(
             criterions.get("project_id", None)
         )
-        permissions_service.scope_criterions_to_vendor(criterions)
-        return edits_service.get_edits_and_tasks(criterions)
+        permissions_service.scope_criterions_to_role(criterions)
+        return edits_service.get_edits_and_tasks(
+            criterions, for_client=permissions.has_client_permissions()
+        )
 
 
 class ProjectEditsResource(MethodView, ArgsMixin):
@@ -163,7 +169,7 @@ class ProjectEditsResource(MethodView, ArgsMixin):
         """
         projects_service.get_project(project_id)
         permissions_service.check_project_access(project_id)
-        return permissions_service.mask_metadata_for_vendor(
+        return permissions_service.mask_metadata(
             "Edit",
             edits_service.get_edits_for_project(
                 project_id,
@@ -208,4 +214,8 @@ class EditVersionsResource(MethodView):
         edit = edits_service.get_edit(edit_id)
         permissions_service.check_project_access(edit["project_id"])
         permissions_service.check_entity_access(edit["id"])
-        return edits_service.get_edit_versions(edit_id)
+        return permissions_service.mask_metadata(
+            "Edit",
+            edits_service.get_edit_versions(edit_id),
+            project_id=edit["project_id"],
+        )

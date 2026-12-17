@@ -10,7 +10,7 @@ from zou.app.exceptions import (
 )
 from zou.app.models.entity import Entity, EntityConceptLink, EntityLink
 from zou.app.models.entity_type import EntityType
-from zou.app.models.project import Project
+from zou.app.models.project import Project, ProjectTaskTypeLink
 from zou.app.models.subscription import Subscription
 from zou.app.models.task import Task, TaskPersonLink
 from zou.app.services import (
@@ -417,13 +417,24 @@ def build_assigned_task_filter():
     )
 
 
-def filter_entities_by_projects(query, projects_filter, vendor_project_ids):
+def filter_entities_by_projects(
+    query, projects_filter, vendor_project_ids, client_project_ids
+):
     """
     Return the given entity query limited by the given project filter. On
     the given vendor projects, keep only the entities with a task assigned
-    to the current user.
+    to the current user. On the given client projects, remove the concepts.
     """
     query = query.join(Project).filter(projects_filter)
+    if client_project_ids:
+        query = query.filter(
+            or_(
+                Entity.project_id.not_in(client_project_ids),
+                Entity.entity_type_id.not_in(
+                    entity_types_service.get_concept_item_type_ids()
+                ),
+            )
+        )
     if vendor_project_ids:
         assigned_entity_ids = Task.query.with_entities(Task.entity_id).filter(
             persons_service.build_assignee_filter()
@@ -554,26 +565,59 @@ def blank_task_for_client(task):
     }
 
 
-def blank_tasks_for_current_user(tasks):
+def build_client_visible_task_filter():
     """
-    If the current user is a client on the resolved project, make the studio
-    fields of the given task dicts blank. Otherwise, return them as they are.
+    Return the query filter that removes the tasks whose type the project
+    hides from its clients. Only an explicit false hides a type.
+    """
+    return ~(
+        ProjectTaskTypeLink.query.filter(
+            ProjectTaskTypeLink.project_id == Task.project_id,
+            ProjectTaskTypeLink.task_type_id == Task.task_type_id,
+            ProjectTaskTypeLink.is_client_visible.is_(False),
+        ).exists()
+    )
+
+
+def get_client_hidden_task_type_ids(project_id):
+    """
+    Return the IDs of the task types that the project hides from its clients.
+    """
+    links = ProjectTaskTypeLink.query.filter(
+        ProjectTaskTypeLink.project_id == project_id,
+        ProjectTaskTypeLink.is_client_visible.is_(False),
+    )
+    return {str(link.task_type_id) for link in links}
+
+
+def blank_tasks_for_current_user(tasks, project_id):
+    """
+    If the current user is a client on the given project, which the caller
+    resolved, make the studio fields of the given task dicts blank, and remove
+    the tasks whose type is hidden from the clients. Otherwise, return them as
+    they are.
     """
     if not permissions.has_client_permissions():
         return tasks
-    return [blank_task_for_client(task) for task in tasks]
+    hidden_task_type_ids = get_client_hidden_task_type_ids(project_id)
+    return [
+        blank_task_for_client(task)
+        for task in tasks
+        if task["task_type_id"] not in hidden_task_type_ids
+    ]
 
 
 def blank_entity_tasks_for_current_user(entity):
     """
     Return the given entity dict. If the current user is a client on the
-    resolved project, the studio fields of its tasks are blank. The entity dict
+    resolved project, its tasks follow blank_tasks_for_current_user. The dict
     can come from a memoized getter, so the function copies it and never
     changes it.
     """
     if not permissions.has_client_permissions():
         return entity
-    return {**entity, "tasks": blank_tasks_for_current_user(entity["tasks"])}
+    tasks = blank_tasks_for_current_user(entity["tasks"], entity["project_id"])
+    return {**entity, "tasks": tasks}
 
 
 def _blank_builder(name):
@@ -590,7 +634,8 @@ def fetch_entity_task_map(
     task_fields,
     assigned_to=False,
     compact=False,
-    for_client=None,
+    *,
+    for_client,
 ):
     """
     Get the tasks and the assignee links of the entities that apply_filters
@@ -607,10 +652,10 @@ def fetch_entity_task_map(
     With compact=True, the builder makes a list of values in the order of
     task_fields. With assigned_to=True, the function gets only the tasks
     assigned to the current user. With for_client=True, the studio fields are
-    blank, as CLIENT_BLANK_TASK_VALUES lists them. If for_client is None, the
-    function reads the role, so the caller must resolve the project before. A
-    memoized caller gives False, and its route makes the fields blank after the
-    access check.
+    blank, as CLIENT_BLANK_TASK_VALUES lists them, and the tasks whose type is
+    hidden from the clients are not in the result. A route gives the role of
+    the caller after its access check. A memoized caller gives False, and its
+    route makes the fields blank.
     """
     task_query = apply_filters(
         Task.query.join(Entity, Task.entity_id == Entity.id)
@@ -637,6 +682,8 @@ def fetch_entity_task_map(
         Task.nb_drawings,
         Task.data,
     )
+    if for_client:
+        task_query = task_query.filter(build_client_visible_task_filter())
     if assigned_to:
         task_query = task_query.filter(persons_service.build_assignee_filter())
     task_rows = task_query.all()
@@ -652,8 +699,6 @@ def fetch_entity_task_map(
     if assigned_to:
         link_query = link_query.filter(persons_service.build_assignee_filter())
 
-    if for_client is None:
-        for_client = permissions.has_client_permissions()
     # The views without assignees in task_fields still add them below. A client
     # gets no links, so no assignee comes back.
     assignees_by_task = {}
@@ -769,7 +814,7 @@ def get_project_board_etag(criterions):
     )
 
 
-def get_entities_and_tasks(criterions=None):
+def get_entities_and_tasks(criterions=None, *, for_client):
     """
     Return all entities for the given criterions, with the related tasks of
     each entity, as a list of dicts.
@@ -817,7 +862,10 @@ def get_entities_and_tasks(criterions=None):
     )
 
     tasks_by_entity, build_task = fetch_entity_task_map(
-        apply_filters, subscription_map, ENTITIES_AND_TASKS_TASK_FIELDS
+        apply_filters,
+        subscription_map,
+        ENTITIES_AND_TASKS_TASK_FIELDS,
+        for_client=for_client,
     )
 
     assigned_to = criterions.get("assigned_to")
@@ -1000,3 +1048,23 @@ def get_linked_entities_with_tasks(entity_id, only_assigned=False):
                 task_map[task_id]["assignees"].append(str(person_id))
 
     return list(entity_map.values())
+
+
+def has_entities_out_of_project(entity_ids, project_id):
+    """
+    Tell if one of the given entities is part of another project and is not a
+    shared asset. Ignore the unknown IDs.
+    """
+    return db.session.query(
+        Entity.query.filter(
+            Entity.id.in_(
+                [
+                    entity_id
+                    for entity_id in entity_ids
+                    if fields.is_valid_id(entity_id)
+                ]
+            ),
+            Entity.project_id != project_id,
+            Entity.is_shared.isnot(True),
+        ).exists()
+    ).scalar()

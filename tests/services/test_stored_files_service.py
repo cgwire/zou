@@ -351,7 +351,6 @@ class StoredFilesServiceTestCase(ApiDBTestCase):
         ):
             with self.assertRaises(RuntimeError):
                 playlist_builds_service._run_remote_job_build_playlist(
-                    None,
                     {"id": self.file_id},
                     [],
                     SimpleNamespace(width=1920, height=1080, fps=25),
@@ -375,7 +374,7 @@ class StoredFilesServiceTestCase(ApiDBTestCase):
         ):
             with self.assertRaises(RuntimeError):
                 preview_maintenance_service._run_remote_tile_job(
-                    None, self.preview_file
+                    self.preview_file
                 )
         self.assertIsNotNone(
             self.get_row(prefix="tiles", file_id=str(self.preview_file.id))

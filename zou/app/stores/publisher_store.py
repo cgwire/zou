@@ -6,6 +6,7 @@ from flask_socketio import SocketIO
 
 from zou.app import config
 from zou.app.exceptions import ProjectNotFoundException
+from zou.app.stores import redis_client
 from zou.app.utils.redis import get_redis_url
 
 logger = logging.getLogger(__name__)
@@ -79,15 +80,7 @@ def init():
     last_attempt = time.monotonic()
 
     try:
-        publisher_store = redis.StrictRedis(
-            host=config.KEY_VALUE_STORE["host"],
-            port=config.KEY_VALUE_STORE["port"],
-            db=config.KV_EVENTS_DB_INDEX,
-            password=config.KEY_VALUE_STORE["password"],
-            decode_responses=True,
-            socket_timeout=None,
-        )
-        publisher_store.get("test")
+        redis_client.get_client(config.KV_EVENTS_DB_INDEX).ping()
         socketio = SocketIO(
             message_queue=get_redis_url(config.KV_EVENTS_DB_INDEX),
             cors_allowed_origins=[],

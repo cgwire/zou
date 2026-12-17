@@ -43,8 +43,8 @@ class VendorMetadataTestCase(ApiDBTestCase):
         self.a_descriptor("Contractor")
 
         self.assertEqual(
-            metadata_descriptors_service.get_not_allowed_descriptors_fields_for_vendor(
-                departments=[], projects_ids=[self.project_id]
+            metadata_descriptors_service.get_hidden_metadata_fields(
+                "Asset", (False, []), [self.project_id]
             ),
             {self.project_id: []},
         )
@@ -53,9 +53,8 @@ class VendorMetadataTestCase(ApiDBTestCase):
         self.a_descriptor("Rig Notes", departments=[self.other_department])
 
         self.assertEqual(
-            metadata_descriptors_service.get_not_allowed_descriptors_fields_for_vendor(
-                departments=[self.own_department],
-                projects_ids=[self.project_id],
+            metadata_descriptors_service.get_hidden_metadata_fields(
+                "Asset", (False, [self.own_department]), [self.project_id]
             ),
             {self.project_id: ["rig_notes"]},
         )
@@ -64,9 +63,8 @@ class VendorMetadataTestCase(ApiDBTestCase):
         self.a_descriptor("Rig Notes", departments=[self.own_department])
 
         self.assertEqual(
-            metadata_descriptors_service.get_not_allowed_descriptors_fields_for_vendor(
-                departments=[self.own_department],
-                projects_ids=[self.project_id],
+            metadata_descriptors_service.get_hidden_metadata_fields(
+                "Asset", (False, [self.own_department]), [self.project_id]
             ),
             {self.project_id: []},
         )
@@ -79,31 +77,27 @@ class VendorMetadataTestCase(ApiDBTestCase):
         )
 
         self.assertEqual(
-            metadata_descriptors_service.get_not_allowed_descriptors_fields_for_vendor(
-                entity_type="Asset",
-                departments=[self.own_department],
-                projects_ids=[self.project_id],
+            metadata_descriptors_service.get_hidden_metadata_fields(
+                "Asset", (False, [self.own_department]), [self.project_id]
             ),
             {self.project_id: []},
         )
 
-    def test_remove_not_allowed_fields_from_metadata(self):
+    def test_remove_metadata_fields(self):
         data = {"rig_notes": "secret", "contractor": "Acme"}
 
         self.assertEqual(
-            metadata_descriptors_service.remove_not_allowed_fields_from_metadata(
+            metadata_descriptors_service.remove_metadata_fields(
                 ["rig_notes"], data
             ),
             {"contractor": "Acme"},
         )
         self.assertEqual(
-            metadata_descriptors_service.remove_not_allowed_fields_from_metadata(
-                [], data
-            ),
+            metadata_descriptors_service.remove_metadata_fields([], data),
             data,
         )
         self.assertEqual(
-            metadata_descriptors_service.remove_not_allowed_fields_from_metadata(),
+            metadata_descriptors_service.remove_metadata_fields([], None),
             {},
         )
 

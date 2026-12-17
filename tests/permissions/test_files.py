@@ -28,6 +28,27 @@ class PreviewThumbnailRoleTestCase(DemotedRoleTestCase):
             403,
         )
 
+    def test_a_client_of_another_project_gets_no_original(self):
+        """
+        The studio members open the picture of an asset that another project
+        shares (404: the test has no stored file). A client gets the
+        thumbnail only.
+        """
+        self.generate_fixture_user_client()
+        for log_in, picture_type, code in [
+            (self.log_in_manager, "thumbnails", 404),
+            (self.log_in_manager, "originals", 404),
+            (self.log_in_client, "thumbnails", 404),
+            (self.log_in_client, "originals", 403),
+        ]:
+            with self.subTest(log_in=log_in.__name__, type=picture_type):
+                log_in()
+                self.get(
+                    f"/pictures/{picture_type}/preview-files/"
+                    f"{self.preview_file.id}.png",
+                    code,
+                )
+
 
 class PreviewFileReadRoleTestCase(DemotedRoleTestCase):
     """

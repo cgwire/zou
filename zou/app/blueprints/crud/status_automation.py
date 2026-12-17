@@ -2,16 +2,13 @@ from flask import current_app
 from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import IntegrityError, StatementError
 
-from zou.app.blueprints.crud.base import (
-    BaseModelResource,
-    BaseModelsResource,
-    build_db_error_message,
-)
+from zou.app.blueprints.crud.base import BaseModelResource, BaseModelsResource
 from zou.app.models.status_automation import StatusAutomation
 from zou.app.services import (
     permissions_service,
     status_automations_service,
 )
+from zou.app.utils.dbhelpers import build_db_error_message
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/status_automation.yml")

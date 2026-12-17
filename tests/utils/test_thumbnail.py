@@ -1,6 +1,8 @@
 import math
 import os
+import shutil
 import unittest
+from io import BytesIO
 
 from PIL import Image, ImageCms
 from werkzeug.datastructures import FileStorage
@@ -20,16 +22,16 @@ class ThumbnailTestCase(unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        fs.mkdir_p(TEST_FOLDER)
+        os.makedirs(TEST_FOLDER, exist_ok=True)
         self.folder_name = os.path.join(TEST_FOLDER, "persons")
 
     def tearDown(self):
         super().tearDown()
-        fs.rm_rf(self.folder_name)
+        shutil.rmtree(self.folder_name, ignore_errors=True)
         # Only remove what these tests create (everything lives in
         # TEST_FOLDER). Never touch PREVIEW_FOLDER: outside CI it can
         # resolve to a live development preview store.
-        fs.rm_rf(TEST_FOLDER)
+        shutil.rmtree(TEST_FOLDER, ignore_errors=True)
 
     def test_turn_into_thumbnail(self):
         file_path_fixture = self.get_fixture_file_path("thumbnails/th01.png")
@@ -97,6 +99,26 @@ class ThumbnailTestCase(unittest.TestCase):
         self.assertFalse(
             os.path.exists(os.path.join(TEST_FOLDER, "instance-id.png"))
         )
+
+    def test_save_file_rejects_too_many_pixels_and_other_formats(self):
+        picture = Image.new("RGB", (20, 10))
+        for picture_format, max_pixels in [("PNG", 199), ("EPS", None)]:
+            with self.subTest(picture_format=picture_format):
+                stream = BytesIO()
+                picture.save(stream, picture_format)
+                stream.seek(0)
+                with self.assertRaises(WrongParameterException):
+                    thumbnail.save_file(
+                        TEST_FOLDER,
+                        "instance-id",
+                        FileStorage(stream=stream, filename="avatar.png"),
+                        max_pixels=max_pixels,
+                    )
+                self.assertFalse(
+                    os.path.exists(
+                        os.path.join(TEST_FOLDER, "instance-id.png")
+                    )
+                )
 
     def test_url_path(self):
         url_path = thumbnail.url_path("shots", "instance-id")
@@ -311,6 +333,22 @@ class ThumbnailTestCase(unittest.TestCase):
         result = Image.open(file_path).convert("RGBA")
         self.assertEqual(result.getpixel((5, 5))[3], 0)
         self.assertEqual(result.getpixel((200, 200))[3], 255)
+
+    def test_thumbnail_crops_a_one_pixel_wide_picture(self):
+        # The float ratio math rounded the crop of these pictures down to
+        # 0 pixels, and Pillow resized that empty crop to a blank box.
+        for index, source_size in enumerate([(1, 8), (1, 197), (36, 1)]):
+            file_path = os.path.join(TEST_FOLDER, f"crop-thin-{index}.png")
+            Image.new("RGB", source_size, (30, 120, 200)).save(file_path)
+            thumbnail.turn_into_thumbnail(
+                file_path, thumbnail.BIG_SQUARE_SIZE, crop=True
+            )
+
+            result = Image.open(file_path).convert("RGBA")
+            self.assertEqual(result.size, thumbnail.BIG_SQUARE_SIZE)
+            self.assertEqual(
+                result.getpixel((200, 200)), (30, 120, 200, 255), source_size
+            )
 
     def test_thumbnail_scales_a_16_bit_greyscale_picture(self):
         # A greyscale PNG at depth 16 reads as mode I;16, which

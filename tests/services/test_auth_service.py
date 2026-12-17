@@ -1087,11 +1087,22 @@ class TwoFactorCheckTestCase(AuthTestCase):
 
         for typed in (f"{code[:3]} {code[3:]}", f" {code}\t"):
             self.assertTrue(
-                auth_service.check_totp(self.person.serialize(), typed)
+                auth_service.check_totp(
+                    self.person.serialize(), typed, consume=False
+                )
             )
         self.assertFalse(
             auth_service.check_totp(self.person.serialize(), "  ")
         )
+
+    def test_a_totp_works_one_time_only(self):
+        secret = pyotp.random_base32()
+        self.person.update({"totp_enabled": True, "totp_secret": secret})
+        person = self.person.serialize()
+        code = pyotp.TOTP(secret).now()
+
+        self.assertTrue(auth_service.check_totp(person, code))
+        self.assertFalse(auth_service.check_totp(person, f" {code}"))
 
     def test_a_recovery_code_typed_with_spaces_is_accepted(self):
         self.person.update(

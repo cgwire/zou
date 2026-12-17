@@ -83,8 +83,12 @@ PreviewBackgroundFileResource_put:
     - Crud
   description: Update the fields of a preview background file. Send only the
     fields to change. You must be an administrator. You cannot change id,
-    created_at, updated_at. The name must be unique. If is_default is true,
-    the other files stop being the default. Dates use the ISO 8601 format.
+    created_at, updated_at. The name must be unique. If is_default is true
+    after the update, the other backgrounds stop being the default, with
+    two exceptions. If this one was already the default, the other
+    backgrounds whose file is not uploaded yet keep the flag. If this one
+    has no file yet, the others stop only once its file is uploaded. Dates
+    use the ISO 8601 format.
   parameters:
     - in: path
       name: instance_id

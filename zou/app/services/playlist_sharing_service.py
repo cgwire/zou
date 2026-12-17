@@ -1,6 +1,8 @@
 import datetime
+import os
 import uuid
 
+from flask import session
 from sqlalchemy import or_
 
 from zou.app.exceptions import (
@@ -34,9 +36,11 @@ from zou.app.services import (
     task_types_service,
     tasks_service,
 )
-from zou.app.utils import auth, events, fields
+from zou.app.utils import auth, events, fields, permissions
 
 MAX_GUESTS_PER_SHARE_LINK = 20
+MAX_ATTACHMENTS_PER_GUEST_COMMENT = 10
+MAX_GUEST_ATTACHMENT_SIZE = 100 * 1024**2
 
 # Entity types for which "parent" is a parent record (shot/seq/episode/…).
 # For other types, the entity type name is the logical parent (for
@@ -468,23 +472,38 @@ def add_guest_comment_attachments(comment_id, guest_id, files, token):
     """
     Attach uploaded files to a comment that the given guest wrote. The
     ``token`` limits the function to the playlist of the share link. Return
-    the updated comment dict (with relations).
+    the updated comment dict (with relations). A link is enough to upload,
+    without an account: refuse too many files or a file that is too large.
     """
 
     comment = _load_guest_comment(comment_id, guest_id, token)
+    attachments = attachment_files_service.build_attachment_map_for_comments(
+        [comment["id"]]
+    ).get(comment["id"], [])
+    if len(attachments) + len(files) > MAX_ATTACHMENTS_PER_GUEST_COMMENT:
+        raise WrongParameterException(
+            "A comment can have "
+            f"{MAX_ATTACHMENTS_PER_GUEST_COMMENT} attachments at most."
+        )
+    for uploaded_file in files.values():
+        size = uploaded_file.stream.seek(0, os.SEEK_END)
+        uploaded_file.stream.seek(0)
+        if size > MAX_GUEST_ATTACHMENT_SIZE:
+            raise WrongParameterException(
+                "An attachment can have "
+                f"{MAX_GUEST_ATTACHMENT_SIZE // 1024**2} MB at most."
+            )
     comments_service.add_attachments_to_comment(comment, files)
     return _serialize_enriched_comment(comment_id)
 
 
-def download_shared_attachment(token, attachment_id):
+def get_shared_attachment(token, attachment_id):
     """
-    Serve an attachment file of a comment that this share link shows. The
+    Return an attachment file of a comment that this share link shows. The
     comment is a guest comment, or has for_client=True, on a task of the
     playlist. If this link does not serve the attachment, raise
     ``GuestCommentNotFound``.
     """
-    from flask import send_file as flask_send_file
-
     attachment = attachment_files_service.get_attachment_file(attachment_id)
     comment_id = attachment.get("comment_id")
     if not comment_id:
@@ -513,20 +532,7 @@ def download_shared_attachment(token, attachment_id):
     if not (comment.get("for_client") or author_is_guest):
         raise GuestCommentNotFound
 
-    file_path = attachment_files_service.get_attachment_file_path(attachment)
-    return flask_send_file(
-        file_path,
-        conditional=True,
-        mimetype=attachment["mimetype"],
-        # Serve safe raster images inline. Force a download for all other
-        # files. This path has no authentication (share link) and the attacker
-        # controls the mimetype. Because of this, an inline HTML/SVG file can
-        # cause a stored XSS in the origin of Kitsu.
-        as_attachment=not comments_service.is_inline_safe_mimetype(
-            attachment["mimetype"]
-        ),
-        download_name=attachment["name"],
-    )
+    return attachment
 
 
 def remove_guest_comment_attachment(
@@ -906,6 +912,21 @@ def create_guest(token, first_name, last_name=""):
     return guest.serialize()
 
 
+def bind_guest_to_browser(guest_id):
+    """
+    Accept this guest only from the browser that makes the current request.
+    The comments show the IDs of the guests to all the holders of the link:
+    the ID alone must not be enough to write as another reviewer. The signed
+    session cookie holds the proof, for as long as the browser comes back
+    every month.
+    """
+    guest = persons_service.get_person_raw(guest_id)
+    guest.update({"data": {**guest.data, "is_bound_to_browser": True}})
+    session.permanent = True
+    # The cookie has a maximum size: keep the most recent guests.
+    session["guest_ids"] = [*session.get("guest_ids", []), guest_id][-50:]
+
+
 def get_guest(guest_id):
     """
     Return a guest person. If the person is not found or is not a guest,
@@ -924,11 +945,17 @@ def get_guest_for_share_link(guest_id, share_link):
     Because of this, an attacker with one share token cannot use the guest UUID
     of another reviewer (leaked from a different link) to impersonate them. If
     the guest does not match, raise
-    :class:`PlaylistShareLinkNotFoundException`.
+    :class:`PlaylistShareLinkNotFoundException`. If the guest is bound to
+    another browser, raise PermissionDenied. A guest from before this rule is
+    not bound.
     """
     person = get_guest(guest_id)
     if person.get("data", {}).get("share_link_id") != str(share_link["id"]):
         raise PlaylistShareLinkNotFoundException
+    if person["data"].get(
+        "is_bound_to_browser"
+    ) and guest_id not in session.get("guest_ids", []):
+        raise permissions.PermissionDenied
     return person
 
 

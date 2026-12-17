@@ -55,6 +55,33 @@ class AttachmentTestCase(CommentsTestCase):
         self.assertEqual(AttachmentFile.query.count(), 0)
         self.assertEqual(set(os.listdir(config.TMP_DIR)), tmp_files_before)
 
+    def test_a_full_disk_leaves_no_entry(self):
+        comment = self.comment()
+        with patch(
+            "zou.app.services.attachment_files_service.fs.save_file",
+            side_effect=OSError("no space left"),
+        ):
+            with self.assertRaises(OSError):
+                self.attach(comment, "notes.txt")
+        self.assertEqual(AttachmentFile.query.count(), 0)
+
+    def test_the_name_of_the_client_gives_a_safe_extension(self):
+        for filename, extension in [
+            ("render.EXR", "exr"),
+            ("setup.torrent", "torren"),
+            ("notes.a/b", ""),
+            ("notes.t/../x", ""),
+            ("README", ""),
+            (f"{'long' * 100}.txt", "txt"),
+        ]:
+            with self.subTest(filename=filename[:20]):
+                attachment = self.attach(self.comment(), filename)
+                self.assertEqual(attachment["extension"], extension)
+                path = attachment_files_service.get_attachment_file_path(
+                    attachment
+                )
+                self.assertTrue(os.path.isfile(path))
+
     def test_an_attachment_named_after_an_unknown_reply_stays_on_the_comment(
         self,
     ):

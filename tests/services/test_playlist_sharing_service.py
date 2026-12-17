@@ -19,7 +19,6 @@ from zou.app.models.preview_file import PreviewFile
 from zou.app.models.task import Task
 from zou.app.models.task_status import TaskStatus
 from zou.app.services import (
-    attachment_files_service,
     comments_service,
     playlist_sharing_service,
 )
@@ -712,35 +711,12 @@ class SharedCommentTestCase(SharedPlaylistTestCase):
         )
         return self.share(), str(attachment.id)
 
-    def download(self, token, attachment_id):
-        # comments_service is imported inside the function, so the patch
-        # lands on the source module rather than on a local alias.
-        with patch.object(
-            attachment_files_service,
-            "get_attachment_file_path",
-            return_value="/tmp/note.png",
-        ), patch("flask.send_file") as send_file:
-            playlist_sharing_service.download_shared_attachment(
-                token, attachment_id
-            )
-        return send_file
-
-    def test_download_shared_attachment(self):
+    def test_get_shared_attachment(self):
         token, attachment_id = self.share_a_comment_attachment(for_client=True)
-        send_file = self.download(token, attachment_id)
-        # A png is safe to render in the browser, so it is served inline.
-        self.assertFalse(send_file.call_args.kwargs["as_attachment"])
-
-    def test_download_forces_an_unsafe_mimetype(self):
-        """
-        The share link is unauthenticated and the mimetype comes from the
-        uploader, so anything the browser would execute in Kitsu's origin
-        is served as a download.
-        """
-        token, attachment_id = self.share_a_comment_attachment(for_client=True)
-        AttachmentFile.get(attachment_id).update({"mimetype": "text/html"})
-        send_file = self.download(token, attachment_id)
-        self.assertTrue(send_file.call_args.kwargs["as_attachment"])
+        attachment = playlist_sharing_service.get_shared_attachment(
+            token, attachment_id
+        )
+        self.assertEqual(attachment["id"], attachment_id)
 
     def test_download_refused_on_a_comment_hidden_from_the_client(self):
         token, attachment_id = self.share_a_comment_attachment(
@@ -748,7 +724,7 @@ class SharedCommentTestCase(SharedPlaylistTestCase):
         )
         self.assertRaises(
             GuestCommentNotFound,
-            playlist_sharing_service.download_shared_attachment,
+            playlist_sharing_service.get_shared_attachment,
             token,
             attachment_id,
         )
@@ -760,7 +736,7 @@ class SharedCommentTestCase(SharedPlaylistTestCase):
         )
         self.assertRaises(
             GuestCommentNotFound,
-            playlist_sharing_service.download_shared_attachment,
+            playlist_sharing_service.get_shared_attachment,
             token,
             str(attachment.id),
         )
@@ -770,7 +746,7 @@ class SharedCommentTestCase(SharedPlaylistTestCase):
         self.position()
         self.assertRaises(
             GuestCommentNotFound,
-            playlist_sharing_service.download_shared_attachment,
+            playlist_sharing_service.get_shared_attachment,
             token,
             attachment_id,
         )

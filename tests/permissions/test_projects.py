@@ -138,3 +138,11 @@ class ProductionTimeSpentsRoleTestCase(DemotedRoleTestCase):
         )
         self.log_in_vendor()
         self.get(f"data/projects/{self.project.id}/time-spents", 403)
+
+    def test_an_artist_is_refused_the_production_time_spents(self):
+        self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(
+            str(self.project.id), self.user_cg_artist["id"]
+        )
+        self.log_in_cg_artist()
+        self.get(f"data/projects/{self.project.id}/time-spents", 403)

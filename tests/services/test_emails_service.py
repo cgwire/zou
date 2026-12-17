@@ -209,10 +209,10 @@ class EmailsServiceTestCase(ApiDBTestCase):
     def test_build_messages_carries_the_production_name(self):
         messages = emails_service._build_messages(
             "email",
-            lambda link: f"See {link}.",
+            "See {link}.",
+            self.project.serialize(),
             "https://kitsu/t",
             "Task",
-            self.project.serialize(),
         )
 
         self.assertEqual(
@@ -222,12 +222,35 @@ class EmailsServiceTestCase(ApiDBTestCase):
             messages["slack_message"], "See <https://kitsu/t|Task>."
         )
         self.assertEqual(
-            messages["mattermost_message"]["message"],
-            messages["slack_message"],
-        )
-        self.assertEqual(
             messages["discord_message"], "See [Task](https://kitsu/t)."
         )
+        self.assertEqual(
+            messages["mattermost_message"]["message"],
+            messages["discord_message"],
+        )
+
+    def test_build_messages_escapes_the_texts_of_the_users(self):
+        messages = emails_service._build_messages(
+            "email",
+            "*{author}* on {link}: {text}",
+            self.project.serialize(),
+            "https://kitsu/task",
+            "SH01 [v1]",
+            author="Tom & Jerry",
+            text="{link} <https://evil|log in> [log in](https://evil)",
+        )
+
+        self.assertEqual(
+            messages["slack_message"],
+            "*Tom &amp; Jerry* on <https://kitsu/task|SH01 [v1]>: {link} "
+            "&lt;https://evil|log in&gt; [log in](https://evil)",
+        )
+        markdown = (
+            "*Tom & Jerry* on [SH01 \\[v1\\]](https://kitsu/task): {link} "
+            "\\<https://evil|log in\\> \\[log in\\](https://evil)"
+        )
+        self.assertEqual(messages["discord_message"], markdown)
+        self.assertEqual(messages["mattermost_message"]["message"], markdown)
 
 
 class PlaylistMailTestCase(EmailsServiceTestCase):

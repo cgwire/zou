@@ -210,7 +210,8 @@ EntityTaskCreationResource_post:
     one of the project when set, else the studio one) must also have each task
     type. If the list is empty, the route uses all the
     task types that are valid for the entity. If a task with the same task
-    type exists, it is skipped. Clients and vendors cannot use this route.
+    type exists, it is skipped. Only a supervisor, a manager or an admin can
+    use this route.
   tags:
     - Entities
   parameters:

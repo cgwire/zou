@@ -185,7 +185,10 @@ class EntityCsvExportMixin:
         descriptors = [
             descriptor
             for descriptor in metadata_descriptors_service.get_metadata_descriptors(
-                project_id
+                project_id,
+                *permissions_service.get_descriptor_visibility(
+                    permissions.get_effective_role()
+                ),
             )
             if descriptor["entity_type"] == self.entity_type
         ]

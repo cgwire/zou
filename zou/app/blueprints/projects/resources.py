@@ -901,9 +901,7 @@ class ProductionTimeSpentsResource(MethodView, ArgsMixin):
         """
         Get production time spents
         """
-        permissions_service.check_project_access(project_id)
-        permissions_service.block_access_to_client()
-        permissions_service.block_access_to_vendor()
+        permissions_service.check_manager_project_access(project_id)
         return time_spents_service.get_time_spents_for_project(
             project_id, **self.get_paging()
         )
@@ -954,6 +952,7 @@ class ProductionTaskTypeScheduleItemsResource(MethodView):
         Get production task type schedule items
         """
         permissions_service.check_project_access(project_id)
+        permissions_service.block_access_to_client()
         permissions_service.block_access_to_vendor()
         return schedule_service.get_task_types_schedule_items(project_id)
 
@@ -970,6 +969,7 @@ class ProductionAssetTypesScheduleItemsResource(MethodView, ArgsMixin):
         Get asset types schedule items
         """
         permissions_service.check_project_access(project_id)
+        permissions_service.block_access_to_client()
         permissions_service.block_access_to_vendor()
         self.check_id_parameter(project_id)
         self.check_id_parameter(task_type_id)
@@ -991,6 +991,7 @@ class ProductionEpisodesScheduleItemsResource(MethodView, ArgsMixin):
         Get episodes schedule items
         """
         permissions_service.check_project_access(project_id)
+        permissions_service.block_access_to_client()
         permissions_service.block_access_to_vendor()
         self.check_id_parameter(project_id)
         self.check_id_parameter(task_type_id)
@@ -1012,6 +1013,7 @@ class ProductionSequencesScheduleItemsResource(MethodView, ArgsMixin):
         Get sequences schedule items
         """
         permissions_service.check_project_access(project_id)
+        permissions_service.block_access_to_client()
         permissions_service.block_access_to_vendor()
         self.check_id_parameter(project_id)
         self.check_id_parameter(task_type_id)
@@ -1033,6 +1035,7 @@ class ProductionEditsScheduleItemsResource(MethodView, ArgsMixin):
         Get edits schedule items
         """
         permissions_service.check_project_access(project_id)
+        permissions_service.block_access_to_client()
         permissions_service.block_access_to_vendor()
         self.check_id_parameter(project_id)
         self.check_id_parameter(task_type_id)

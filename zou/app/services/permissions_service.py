@@ -210,57 +210,60 @@ def block_access_to_client():
     return True
 
 
-def scope_criterions_to_vendor(criterions):
+def scope_criterions_to_role(criterions):
     """
-    Limit a listing, in place, to the data that a vendor can see. For all
-    other users, do not change the listing.
+    Limit a listing, in place, to the data that a vendor or a client can
+    see. For all other users, do not change the listing.
 
-    A vendor lists only the items assigned to them. The departments go
-    with the assignee. Thus the query can keep the tasks of their own
-    departments on the entities that they can access.
+    A vendor lists only the items assigned to them. The visibility of the
+    metadata goes with the criterions, because the listings with the tasks
+    mask the metadata while they build their rows.
     """
     if permissions.has_vendor_permissions():
         criterions["assigned_to"] = persons_service.get_current_user()["id"]
-        criterions["vendor_departments"] = get_vendor_departments()
+    criterions["descriptor_visibility"] = get_descriptor_visibility(
+        permissions.get_effective_role()
+    )
     return criterions
 
 
-def get_vendor_departments():
+def mask_metadata(entity_type, entities, project_id=None):
     """
-    Return the departments of the current user. If the user is not a
-    vendor, there is nothing to limit: return None.
-    """
-    if not permissions.has_vendor_permissions():
-        return None
-    return [
-        str(department.id)
-        for department in persons_service.get_current_user_raw().departments
-    ]
+    Hide, in place, the metadata that a vendor or a client must not see in
+    a listing or in a page of a listing. For all other users, do not change
+    it.
 
-
-def mask_metadata_for_vendor(entity_type, entities, project_id=None):
-    """
-    Hide, in place, the metadata that a vendor must not see in a listing
-    or in a page of a listing. For all other users, do not change it.
-
-    The listings built from criterions contain the departments. These
+    The listings built from criterions contain the visibility. These
     listings take no criterions. Thus read the scope here, in the layer
     that still knows the caller.
     """
     rows = entities["data"] if isinstance(entities, dict) else entities
-    metadata_descriptors_service.remove_not_allowed_metadata_for_vendor(
-        entity_type, get_vendor_departments(), rows, project_id
+    metadata_descriptors_service.remove_hidden_metadata(
+        entity_type,
+        get_descriptor_visibility(permissions.get_effective_role()),
+        rows,
+        project_id,
     )
     return entities
 
 
+def mask_entity_metadata(entity_type, entity):
+    """
+    Return a copy of the given entity without the metadata that a vendor or
+    a client must not see.
+    """
+    return mask_metadata(entity_type, [{**entity}])[0]
+
+
 def check_entity_access(entity_id):
     """
-    Return True if the current user is not a vendor, or has an assigned
-    task on the given entity. If not, raise PermissionDenied. This check
-    filters vendors only and does not check the project. Call
-    check_project_access first.
+    If the current user is a vendor without an assigned task on the given
+    entity, or a client and the entity is a concept, raise PermissionDenied.
+    If not, return True. This check filters vendors and clients only and
+    does not check the project. Call check_project_access first.
     """
+    if permissions.has_client_permissions() and is_concept_item(entity_id):
+        raise permissions.PermissionDenied
     is_allowed = not permissions.has_vendor_permissions()
     if not is_allowed:
         nb_tasks = (
@@ -272,6 +275,18 @@ def check_entity_access(entity_id):
             raise permissions.PermissionDenied
         is_allowed = True
     return is_allowed
+
+
+def is_concept_item(entity_id):
+    """
+    Return True if the given entity is a concept or a concept folder. The
+    clients see neither of them.
+    """
+    entity = entities_service.get_entity(str(entity_id))
+    return (
+        entity["entity_type_id"]
+        in entity_types_service.get_concept_item_type_ids()
+    )
 
 
 def check_vendor_asset_instance_access(asset_instance, temporal_entity_id):
@@ -363,6 +378,13 @@ def keep_entities_a_vendor_reaches(entities):
     """
     if not entities or not permissions.has_vendor_permissions():
         return entities
+    return keep_assigned_entities(entities)
+
+
+def keep_assigned_entities(entities):
+    """
+    Return the given entities that have a task of the current user.
+    """
     assigned = {
         str(entity_id)
         for (entity_id,) in Task.query.with_entities(Task.entity_id)
@@ -371,6 +393,28 @@ def keep_entities_a_vendor_reaches(entities):
         .all()
     }
     return [entity for entity in entities if entity["id"] in assigned]
+
+
+def keep_previews_a_client_sees(preview_files):
+    """
+    Remove from a listing the preview files that the studio rejected and the
+    ones of the tasks that are not open to the clients, if the current user
+    is a client. For all other users, keep them all. Resolve the project
+    first.
+    """
+    if not permissions.has_client_permissions():
+        return preview_files
+    open_task_ids = {
+        task_id
+        for task_id in {file["task_id"] for file in preview_files}
+        if is_task_open_to_clients(tasks_service.get_task(task_id))
+    }
+    return [
+        preview_file
+        for preview_file in preview_files
+        if preview_file["validation_status"] != "rejected"
+        and preview_file["task_id"] in open_task_ids
+    ]
 
 
 def check_task_status_access(task_status_id, project_id):
@@ -413,16 +457,35 @@ def check_chat_access(entity_id):
     return True
 
 
+def is_task_open_to_clients(task):
+    """
+    Return True if the clients of the project can open the given task dict.
+    If the project hides its task type from them, they open the task only if
+    the studio sent them a preview of it in a playlist.
+    """
+    hidden_ids = entities_service.get_client_hidden_task_type_ids(
+        task["project_id"]
+    )
+    return str(
+        task["task_type_id"]
+    ) not in hidden_ids or playlists_service.is_task_in_client_playlist(task)
+
+
 def check_task_access(task_id):
     """
     Return True if the current user can access a task. The user must have
-    project access. A vendor must also have a task on its entity. If not,
+    project access. A vendor must also have a task on its entity. The task
+    must be open to the clients if the user is one. If not,
     raise PermissionDenied. Resolve the project role as a side effect (see
     check_project_access).
     """
     task = tasks_service.get_task(task_id)
     check_project_access(task["project_id"])
     check_entity_access(task["entity_id"])
+    if permissions.has_client_permissions() and not is_task_open_to_clients(
+        task
+    ):
+        raise permissions.PermissionDenied
     return True
 
 
@@ -432,14 +495,20 @@ def can_access_task(person_id, task):
     the rule of check_task_access for all persons, not only for the
     current user. An admin can access all tasks. All other persons must
     be in the team of the project. A vendor must also have a task on the
-    entity.
+    entity. A client cannot access the task of a concept, or a task that is
+    not open to the clients.
     """
     if persons_service.get_person(person_id)["role"] == "admin":
         return True
     project_id = str(task["project_id"])
     if str(person_id) not in projects_service.get_team_person_ids(project_id):
         return False
-    if get_project_role(person_id, project_id) != "vendor":
+    role = get_project_role(person_id, project_id)
+    if role == "client":
+        return not is_concept_item(
+            task["entity_id"]
+        ) and is_task_open_to_clients(task)
+    if role != "vendor":
         return True
     return (
         Task.query.filter(Task.entity_id == task["entity_id"])
@@ -454,7 +523,7 @@ def check_task_action_access(task_id):
     Return True if the current user can access a task action. This applies
     to an admin, or to a member of the project team who is one of these:
     - a manager
-    - a client
+    - a client, if the task is open to the clients
     - an assignee of the task
     - a supervisor of its department
     - the creator of its entity.
@@ -466,11 +535,10 @@ def check_task_action_access(task_id):
     if permissions.has_admin_permissions():
         is_allowed = True
     elif check_belong_to_project(task["project_id"]):
-        if (
-            permissions.has_manager_permissions()
-            or permissions.has_client_permissions()
-        ):
+        if permissions.has_manager_permissions():
             is_allowed = True
+        elif permissions.has_client_permissions():
+            is_allowed = is_task_open_to_clients(task)
         else:
             user = persons_service.get_current_user(relations=True)
             is_allowed = user["id"] in task["assignees"]
@@ -655,8 +723,7 @@ def check_comment_access(comment_id, comment=None):
             ).serialize()
         task_id = comment["object_id"]
         task = tasks_service.get_task(task_id)
-        check_project_access(task["project_id"])
-        check_entity_access(task["entity_id"])
+        check_task_access(task_id)
 
         current_user = persons_service.get_current_user()
         if not can_read_comment(
@@ -664,6 +731,28 @@ def check_comment_access(comment_id, comment=None):
         ):
             raise permissions.PermissionDenied
         return True
+
+
+def check_comment_attachment_access(attachment_file):
+    """
+    Return True if the current user can access the given attachment of a
+    comment: they can read the comment, and the reply if the attachment
+    belongs to a reply. If not, raise PermissionDenied.
+    """
+    comment = base_service.get_instance(
+        Comment, attachment_file["comment_id"], CommentNotFoundException
+    ).serialize()
+    check_comment_access(comment["id"], comment=comment)
+    if permissions.has_admin_permissions():
+        return True
+    person_id = persons_service.get_current_user()["id"]
+    project_id = tasks_service.get_task(comment["object_id"])["project_id"]
+    for reply in comment["replies"] or []:
+        if reply["id"] == attachment_file["reply_id"] and not can_read_reply(
+            person_id, comment, reply["person_id"], project_id
+        ):
+            raise permissions.PermissionDenied
+    return True
 
 
 def check_comment_update_access(comment, data):
@@ -793,6 +882,29 @@ def check_entities_belong_to_project(entity_ids, project_id):
     if any(entity["project_id"] != project_id for entity in entities):
         raise permissions.PermissionDenied
     return entities
+
+
+def check_playlist_entities(shots, playlist):
+    """
+    Raise a PermissionDenied exception if one of the given entries adds an
+    entity of another project to the playlist: the members of the playlist
+    project would read its previews and its comments. An asset shared
+    between the projects is accepted, and so are the entities that the
+    playlist already has. Entries are dicts that hold an entity_id (or id).
+    """
+    known_ids = {
+        str(shot.get("entity_id") or shot.get("id"))
+        for shot in playlist.get("shots") or []
+    }
+    entity_ids = {
+        str(shot.get("entity_id") or shot.get("id"))
+        for shot in shots
+        if isinstance(shot, dict)
+    } - known_ids
+    if entities_service.has_entities_out_of_project(
+        entity_ids, playlist["project_id"]
+    ):
+        raise permissions.PermissionDenied
 
 
 def check_metadata_descriptor_access(descriptor):
@@ -1038,8 +1150,9 @@ def check_task_department_access(task_id, person_id):
     - a supervisor in the team, in the department of the task, who shares
       a department with the given person
     - a supervisor in the team with no department
-    - a member of the team who assigns themselves to a task of their
-      department.
+    - an artist in the team who assigns themselves to a task of their
+      department. A vendor or a client cannot: the assignment would give
+      them the access to the entity.
     If not, raise PermissionDenied. Resolve the project role as a side
     effect (see check_belong_to_project).
     """
@@ -1071,7 +1184,8 @@ def check_task_department_access(task_id, person_id):
                 )
             )
             or (
-                task_type["department_id"] in user["departments"]
+                permissions.has_artist_permissions()
+                and task_type["department_id"] in user["departments"]
                 and person_id == user["id"]
             )
         )

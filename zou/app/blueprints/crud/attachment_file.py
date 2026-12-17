@@ -4,7 +4,6 @@ from zou.app.blueprints.crud.base import BaseModelResource, BaseModelsResource
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.services import (
     chats_service,
-    comments_service,
     permissions_service,
 )
 from zou.app.utils.openapi import load_specs, swag_from
@@ -65,11 +64,8 @@ class AttachmentFileResource(BaseModelResource):
     def check_read_permissions(self, instance):
         attachment_file = instance
         if attachment_file["comment_id"] is not None:
-            comment = comments_service.get_comment(
-                attachment_file["comment_id"]
-            )
-            permissions_service.check_comment_access(
-                comment["id"], comment=comment
+            permissions_service.check_comment_attachment_access(
+                attachment_file
             )
         elif attachment_file["chat_message_id"] is not None:
             message = chats_service.get_chat_message(

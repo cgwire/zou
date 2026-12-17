@@ -1,5 +1,6 @@
 import email
 import smtplib
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -130,3 +131,20 @@ class EmailsContentLanguageTestCase(unittest.TestCase):
     def test_no_locale_sends_no_content_language(self):
         message = self._sent_message()
         self.assertIsNone(message["Content-Language"])
+
+
+class SendEmailInBackgroundTestCase(unittest.TestCase):
+    def test_the_caller_does_not_wait_for_the_smtp_server(self):
+        is_released = threading.Event()
+        is_sent = threading.Event()
+
+        def send(*args, **kwargs):
+            is_released.wait(5)
+            is_sent.set()
+
+        with patch.object(emails, "send_email", side_effect=send) as mocked:
+            emails.send_email_in_background("subject", "html", "a@b.c")
+            self.assertFalse(is_sent.is_set())
+            is_released.set()
+            self.assertTrue(is_sent.wait(5))
+        mocked.assert_called_once_with("subject", "html", "a@b.c")

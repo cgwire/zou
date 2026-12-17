@@ -44,6 +44,7 @@ from zou.app.utils import (
     date_helpers,
     events,
     fields,
+    flask_utils,
     fs,
     query as query_utils,
 )
@@ -167,16 +168,22 @@ def get_default_file_status():
     return default_status.serialize()
 
 
-def filter_working_files_by_projects(query, projects_filter):
+def filter_working_files_by_projects(
+    query, projects_filter, excluded_project_ids
+):
     """
     Return the given working file query limited by the given project filter,
-    applied to the projects of the working file entities.
+    applied to the projects of the working file entities. Remove the working
+    files of the given excluded projects.
     """
-    return (
+    query = (
         query.join(Entity, WorkingFile.entity_id == Entity.id)
         .join(Project)
         .filter(projects_filter)
     )
+    if excluded_project_ids:
+        query = query.filter(Entity.project_id.not_in(excluded_project_ids))
+    return query
 
 
 def get_working_file_raw(working_file_id):
@@ -1016,31 +1023,27 @@ def record_movie_prefixes_later(
     preview file. If there is a job queue, do it on the queue. The probe
     costs one round trip for each version, and the first byte of a cold
     movie must not wait for it. If there is no queue, do it inline.
-    A failure of the queue must not fail the request that serves the movie.
+    A failure must not fail the request that serves the movie.
     """
-    if config.ENABLE_JOB_QUEUE:
-        try:
-            # One job for each movie: a player sends many Range requests
-            # before the record is written.
-            queue_store.job_queue.enqueue(
-                probe_and_record_movie_prefixes,
-                args=(preview_file_id, served_prefix, recorded_prefixes),
-                job_timeout=60,
-                unique=True,
-                job_id=f"probe_movie_{preview_file_id}",
-                result_ttl=0,
-                failure_ttl=60,
-            )
-        except DuplicateJobError:
-            pass
-        except Exception:
-            logger.warning(
-                f"Unable to queue the probe of the movie {preview_file_id}.",
-                exc_info=True,
-            )
-    else:
-        probe_and_record_movie_prefixes(
-            preview_file_id, served_prefix, recorded_prefixes
+    try:
+        # One job for each movie: a player sends many Range requests before
+        # the record is written.
+        queue_store.dispatch(
+            probe_and_record_movie_prefixes,
+            preview_file_id,
+            served_prefix,
+            recorded_prefixes,
+            job_timeout=60,
+            unique=True,
+            job_id=f"probe_movie_{preview_file_id}",
+            result_ttl=0,
+            failure_ttl=60,
+        )
+    except DuplicateJobError:
+        pass
+    except Exception:
+        logger.warning(
+            f"Unable to probe the movie {preview_file_id}.", exc_info=True
         )
 
 
@@ -1054,22 +1057,12 @@ def probe_and_record_movie_prefixes(
     failed: do not record it. This function runs from a job or from a
     request. If there is no app context, it makes its own.
     """
-    from flask import has_app_context
-
-    from zou.app import app
-
-    def run():
+    with flask_utils.app_context():
         stored_prefixes = probe_movie_prefixes(preview_file_id)
         if served_prefix in stored_prefixes and set(stored_prefixes) != set(
             recorded_prefixes or []
         ):
             record_movie_prefixes(preview_file_id, stored_prefixes)
-
-    if has_app_context():
-        run()
-    else:
-        with app.app_context():
-            run()
 
 
 def record_movie_prefixes(preview_file_id, prefixes):
@@ -1304,15 +1297,39 @@ def get_preview_background_files():
     return fields.serialize_models(PreviewBackgroundFile.get_all())
 
 
-def reset_default_preview_background_files(preview_background_file_id):
+def has_preview_background_file_content(preview_background_file_id):
+    """
+    Tell whether the file of the given preview background file is uploaded.
+    Read the database, not the cached copy: the answer decides which other
+    backgrounds keep the default flag.
+    """
+    extension = (
+        PreviewBackgroundFile.query.with_entities(
+            PreviewBackgroundFile.extension
+        )
+        .filter_by(id=preview_background_file_id)
+        .scalar()
+    )
+    return bool(extension)
+
+
+def reset_default_preview_background_files(
+    preview_background_file_id, keep_waiting=False
+):
     """
     Set is_default=False on all the preview background files, except the
-    file that has the given ID.
+    file that has the given ID. If keep_waiting is true, leave the flag of
+    those whose file is not uploaded yet.
     """
     query = PreviewBackgroundFile.query.filter(
         PreviewBackgroundFile.id != preview_background_file_id,
         PreviewBackgroundFile.is_default == True,
     )
+    if keep_waiting:
+        query = query.filter(
+            PreviewBackgroundFile.extension != None,
+            PreviewBackgroundFile.extension != "",
+        )
     unseated = [
         str(preview_background.id) for preview_background in query.all()
     ]

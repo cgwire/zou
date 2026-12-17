@@ -56,6 +56,20 @@ class SendToDiscordTestCase(unittest.TestCase):
             chats.send_to_discord("token", "john", "hello")
         self.assertEqual(closed, [True])
 
+    def test_a_silent_gateway_does_not_hold_the_job(self):
+        import asyncio
+
+        import discord
+
+        async def start(client, token):
+            await asyncio.sleep(60)
+
+        with mock.patch.object(discord.Client, "start", start), mock.patch(
+            "zou.app.utils.chats.DISCORD_TIMEOUT", 0.01
+        ), mock.patch.object(chats.logger, "error") as error:
+            chats.send_to_discord("token", "john", "hello")
+        error.assert_called_once()
+
     def test_a_loop_that_cannot_start_is_logged(self):
         with mock.patch(
             "zou.app.utils.chats.asyncio.new_event_loop",
@@ -99,6 +113,18 @@ class SendToMattermostTestCase(unittest.TestCase):
         output = "\n".join(logs.output)
         self.assertIn("ConnectionError", output)
         self.assertNotIn("abcdef123", output)
+
+    def test_a_redirect_is_an_error(self):
+        with mock.patch("requests.post") as post:
+            post.return_value.is_redirect = True
+            with self.assertLogs(chats.logger, "ERROR") as logs:
+                chats.send_to_mattermost(
+                    "https://mattermost.example.com/hooks/abcdef123",
+                    "john.doe",
+                    {"message": "m", "project_name": "p"},
+                )
+        self.assertFalse(post.call_args.kwargs["allow_redirects"])
+        self.assertIn("redirect", logs.output[0])
 
     def test_missing_webhook_or_userid_does_not_post(self):
         with mock.patch("requests.post") as post:

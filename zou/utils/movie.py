@@ -26,6 +26,14 @@ DEFAULT_VBV_BUFSIZE_FACTOR = 2
 ENCODING_TIMEOUT = int(os.getenv("JOB_QUEUE_TIMEOUT", 3600))
 PROBE_TIMEOUT = 120
 
+# The containers of the movies that the API accepts. ffmpeg finds the container
+# from the content, not from the extension. Without this list, a text file
+# named .mov can be a playlist that makes ffmpeg read other files of the host.
+MOVIE_FORMATS = (
+    "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,asf,ogg,mpeg,mpegts,"
+    "mpegvideo,m4v,flv,mxf"
+)
+
 EncodingParameters = namedtuple(
     "EncodingParameters", ["width", "height", "fps"]
 )
@@ -71,12 +79,21 @@ def run_stream(stream, timeout=ENCODING_TIMEOUT, **kwargs):
         raise ffmpeg.Error("ffmpeg", out, error)
 
 
+def open_movie(movie_path, **kwargs):
+    """
+    Return the ffmpeg input of a movie, as ffmpeg.input does, but refuse all
+    the formats that are not movie containers.
+    """
+    return ffmpeg.input(movie_path, format_whitelist=MOVIE_FORMATS, **kwargs)
+
+
 def probe(movie_path, select_streams=None):
     """
     Return the ffprobe description of a movie, as ffmpeg.probe does, but with
-    a timeout.
+    a timeout and for the movie containers only.
     """
     args = ["ffprobe", "-show_format", "-show_streams", "-of", "json"]
+    args += ["-format_whitelist", MOVIE_FORMATS]
     if select_streams is not None:
         args += ["-select_streams", select_streams]
     process = subprocess.Popen(
@@ -117,7 +134,7 @@ def generate_thumbnail(movie_path):
 
     try:
         run_stream(
-            ffmpeg.input(movie_path, ss="00:00:00").output(
+            open_movie(movie_path, ss="00:00:00").output(
                 file_target_path, vframes=1, update=1
             ),
             timeout=PROBE_TIMEOUT,
@@ -158,7 +175,7 @@ def extract_frame_from_movie(movie_path, frame_number, movie_fps):
         # not always write the frame. `update=1` makes the single PNG path
         # explicit. It also works on older ffmpeg versions.
         run_stream(
-            ffmpeg.input(movie_path, ss=frame_time).output(
+            open_movie(movie_path, ss=frame_time).output(
                 file_target_path, vframes=1, update=1
             ),
             timeout=PROBE_TIMEOUT,
@@ -202,7 +219,7 @@ def generate_tile(movie_path):
         # partial sheet. Keep only the first sheet: the muxer refuses to
         # write two frames to a plain filename.
         run_stream(
-            ffmpeg.input(movie_path, threads=1).output(
+            open_movie(movie_path, threads=1).output(
                 file_target_path,
                 vf=f"{select}scale={width}:{height},tile=8x{rows}",
                 vframes=1,
@@ -340,7 +357,7 @@ def normalize_encoding(
         video_duration = 0
     if video_duration > 0:
         audio_filters["af"] = f"apad=whole_dur={video_duration}"
-    stream = ffmpeg.input(movie_path)
+    stream = open_movie(movie_path)
     stream = ffmpeg.output(
         stream.video,
         stream.audio,
@@ -513,6 +530,8 @@ def add_empty_soundtrack(file_path, try_count=1):
         "lavfi",
         "-i",
         "anullsrc",
+        "-format_whitelist",
+        MOVIE_FORMATS,
         "-i",
         file_path,
         "-c:v",
@@ -550,7 +569,7 @@ def add_empty_soundtrack(file_path, try_count=1):
                 width = width + 1
             if height % 2 == 1:
                 height = height + 1
-            stream = ffmpeg.input(file_path)
+            stream = open_movie(file_path)
             stream = ffmpeg.output(
                 stream.video,
                 tmp_file_path,
@@ -706,7 +725,7 @@ def _align_streams(input_path, time_bases):
     Returns a (run_ffmpeg dict, copy path) tuple.
     """
     aligned_path = f"{input_path}.aligned.mp4"
-    source = ffmpeg.input(input_path)
+    source = open_movie(input_path)
     stream = ffmpeg.output(
         source["v:0"],
         source["a:0"],

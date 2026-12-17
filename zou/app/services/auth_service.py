@@ -14,7 +14,7 @@ from fido2.webauthn import (
     AttestedCredentialData,
     PublicKeyCredentialUserEntity,
 )
-from flask import current_app, request, session
+from flask import current_app, session
 from flask_jwt_extended import (
     create_access_token,
     create_refresh_token,
@@ -60,6 +60,7 @@ from zou.app.services import (
 from zou.app.stores import auth_tokens_store
 from zou.app.utils import auth, date_helpers, emails, events
 from zou.app.utils.email_i18n import get_email_translation
+from zou.app.utils.flask_utils import get_client_network, get_forwarded_ip
 
 MAX_LOGIN_FAILED_ATTEMPS = 5
 LOGIN_LOCKOUT_DELAY = timedelta(minutes=1)
@@ -69,6 +70,12 @@ MAX_LOGIN_LOCKOUT_DELAY = timedelta(minutes=15)
 LOGIN_LOCKOUT_STEP = 1000
 APP_LOGIN_CODE_TTL = 60
 EMAIL_OTP_COOLDOWN = 60
+# In seconds. AUTH_RATE_LIMIT applies to each period.
+RATE_LIMIT_PERIOD = 600
+# In seconds. A TOTP is valid during its own period of 30 seconds, the previous
+# one and the next one.
+TOTP_VALIDITY = 90
+FIDO_CHALLENGE_TTL = 300
 
 # The methods that replace the preferred method if it is disabled, in
 # order of preference.
@@ -512,6 +519,23 @@ def check_two_factor_authentication(
         )
 
 
+def recheck_two_factor_authentication(person, **codes):
+    """
+    Check a second factor again for a person who is logged in: same codes
+    and same result as check_two_factor_authentication. The failures count
+    as failed logins. Without this, the holder of an open session can try
+    all the codes, then remove the second factor. If the account is in a
+    lockout window, raise TooManyLoginFailedAttempts.
+    """
+    login_failed_attemps = check_login_failed_attempts(person)
+    if not check_two_factor_authentication(person, **codes):
+        add_login_failed_attempt(person["id"])
+        return False
+    if login_failed_attemps > 0:
+        update_login_failed_attempts(person["id"], 0)
+    return True
+
+
 def person_two_factor_authentication_enabled(person):
     """
     Return True if the given person has one or more enabled 2FA methods.
@@ -566,6 +590,24 @@ def is_user_exempt_from_2fa(person, app):
         return True
     exempt_users = app.config.get("TWO_FA_EXEMPT_USERS", [])
     return person.get("email", "") in exempt_users
+
+
+def is_two_factor_setup_missing(person, app):
+    """
+    Return True if the instance enforces the 2FA and the given active record
+    must still configure it.
+    """
+    return (
+        app.config["ENFORCE_2FA"]
+        and not person_two_factor_authentication_enabled_raw(person)
+        and not is_user_exempt_from_2fa(
+            {
+                "preview_project_id": person.preview_project_id,
+                "email": person.email,
+            },
+            app,
+        )
+    )
 
 
 def person_two_factor_authentication_enabled_raw(person):
@@ -624,12 +666,16 @@ def _remove_spaces(code):
     return "".join(str(code).split())
 
 
-def check_totp(person, totp):
+def check_totp(person, totp, consume=True):
     """
-    Check the TOTP of a person. The spaces typed in the code are ignored.
+    Check the TOTP of a person. A correct code works one time only, unless
+    consume is False. The spaces typed in the code are ignored.
     """
-    return pyotp.TOTP(person["totp_secret"]).verify(
-        _remove_spaces(totp), valid_window=1
+    code = _remove_spaces(totp)
+    if not pyotp.TOTP(person["totp_secret"]).verify(code, valid_window=1):
+        return False
+    return not consume or auth_tokens_store.add_once(
+        f"totp-used-{person['id']}-{code}", "true", TOTP_VALIDITY
     )
 
 
@@ -664,11 +710,15 @@ def check_recovery_code(person, recovery_code):
 
 def check_fido(person, authentication_response):
     """
-    Check the FIDO authentication of a person.
+    Check the FIDO authentication of a person. A challenge works one time
+    only. The session is a signed cookie: a copy of it keeps the state after
+    the login, so the store tells whether the challenge is still valid.
     """
     try:
         state = session.pop(f"fido-state-{person['id']}")
     except KeyError:
+        return False
+    if auth_tokens_store.delete(f"fido-challenge-{state['challenge']}") != 1:
         return False
     try:
         # Get fido_credentials from the database: the serialized person
@@ -717,7 +767,7 @@ def enable_totp(person_id, totp, check_existing_factor=None):
     person = Person.get(person_id)
     if person.totp_enabled:
         raise TOTPAlreadyEnabledException()
-    if not check_totp(person.serialize(), totp):
+    if not check_totp(person.serialize(), totp, consume=False):
         raise WrongOTPException
     if check_existing_factor is not None:
         check_existing_factor()
@@ -824,7 +874,7 @@ def send_email_otp(person):
     """
     count_key = f"email-otp-count-{person['email']}"
     count = int(
-        auth_tokens_store.get(count_key) or random.randint(1, 999999999999)
+        auth_tokens_store.get(count_key) or 1 + secrets.randbelow(10**12)
     )
     otp = pyotp.HOTP(person["email_otp_secret"]).at(count)
     auth_tokens_store.add(count_key, count, ttl=60 * 5)
@@ -837,7 +887,7 @@ def send_email_otp(person):
         tzinfo=person["timezone"],
         locale=locale,
     )
-    person_IP = request.headers.get("X-Forwarded-For", None) or ""
+    person_IP = get_forwarded_ip() or ""
     subject = get_email_translation(
         locale,
         "auth_otp_subject",
@@ -855,7 +905,9 @@ def send_email_otp(person):
     email_html_body = templates_service.generate_html_body(
         title, html, locale=locale
     )
-    emails.send_email(subject, email_html_body, person["email"], locale=locale)
+    emails.send_email_in_background(
+        subject, email_html_body, person["email"], locale=locale
+    )
     return True
 
 
@@ -1006,6 +1058,9 @@ def get_challenge_fido(person_id):
         ),
     )
     session[f"fido-state-{person.id}"] = state
+    auth_tokens_store.add(
+        f"fido-challenge-{state['challenge']}", "true", ttl=FIDO_CHALLENGE_TTL
+    )
     return dict(options.public_key)
 
 
@@ -1184,6 +1239,33 @@ def get_login_lockout_delay(nb_lockouts):
         LOGIN_LOCKOUT_DELAY * 2 ** min(nb_lockouts, 4),
         MAX_LOGIN_LOCKOUT_DELAY,
     )
+
+
+def count_request_of_client(name):
+    """
+    Count one more request of the given kind for the address of the client.
+    Return True if the address stays below AUTH_RATE_LIMIT.
+    """
+    network = get_client_network()
+    if not config.AUTH_RATE_LIMIT or network is None:
+        return True
+    nb_requests = auth_tokens_store.count_hit(
+        f"rate-{name}-{network}", RATE_LIMIT_PERIOD
+    )
+    return nb_requests <= config.AUTH_RATE_LIMIT
+
+
+def has_client_too_many_failed_logins():
+    """
+    Return True if the address of the client reached AUTH_RATE_LIMIT failed
+    logins. The limit of each account does not stop a client that tries the
+    same password on all the accounts.
+    """
+    network = get_client_network()
+    if not config.AUTH_RATE_LIMIT or network is None:
+        return False
+    nb_failures = int(auth_tokens_store.get(f"rate-login-{network}") or 0)
+    return nb_failures >= config.AUTH_RATE_LIMIT
 
 
 def check_login_failed_attempts(person):

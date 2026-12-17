@@ -1071,6 +1071,10 @@ def get_comments(task_id, is_client=False, is_manager=False):
                 comment["id"], []
             )
         embed_reply_authors(comments)
+        if not is_client and not is_manager:
+            remove_client_replies(
+                comments, tasks_service.get_task(task_id)["project_id"]
+            )
 
     if is_client:
         tmp_comments = []
@@ -1078,16 +1082,12 @@ def get_comments(task_id, is_client=False, is_manager=False):
         project = projects_service.get_project(task["project_id"])
         current_user = persons_service.get_current_user()
         is_clients_isolated = project.get("is_clients_isolated", False)
-        person_ids = list(
-            {c["person_id"] for c in comments if c.get("person_id")}
+        client_ids = get_client_author_ids(
+            [comment["person_id"] for comment in comments], project["id"]
         )
-        persons_map = {
-            p["id"]: p for p in persons_service.get_persons_by_ids(person_ids)
-        }
         for comment in comments:
-            person = persons_map.get(comment["person_id"], {})
             is_author = comment["person_id"] == current_user["id"]
-            is_author_client = person.get("role") == "client"
+            is_author_client = comment["person_id"] in client_ids
             is_for_client = comment.get("for_client", False)
             is_allowed = (
                 is_for_client
@@ -1114,7 +1114,7 @@ def prepare_query(task_id, is_client, is_manager):
     """
     Build the comment query of a task. If the caller is not a manager and not a
     client, the caller does not get the comments of clients. get_comments does
-    the scoping of a client after this query.
+    the scoping of a client after this query, and removes the client replies.
     """
     Editor = aliased(Person, name="editor_id")
     query = (
@@ -1140,16 +1140,73 @@ def prepare_query(task_id, is_client, is_manager):
     )
     if not is_manager and not is_client:
         task = tasks_service.get_task(task_id)
-        query = query.outerjoin(
-            ProjectPersonLink,
-            and_(
-                ProjectPersonLink.person_id == Person.id,
-                ProjectPersonLink.project_id == task["project_id"],
-            ),
-        ).filter(
-            func.coalesce(ProjectPersonLink.role, Person.role) != "client"
-        )
+        query = _filter_out_client_authors(query, task["project_id"])
     return query
+
+
+def _filter_out_client_authors(query, project_id):
+    """
+    Remove the comments of the clients of the given project from a comment
+    query that joins the author.
+    """
+    return query.outerjoin(
+        ProjectPersonLink,
+        and_(
+            ProjectPersonLink.person_id == Person.id,
+            ProjectPersonLink.project_id == project_id,
+        ),
+    ).filter(func.coalesce(ProjectPersonLink.role, Person.role) != "client")
+
+
+def get_client_author_ids(person_ids, project_id):
+    """
+    Return the IDs of the given persons who are clients of the given project,
+    with one read of the persons. The rule is the one of
+    permissions_service.get_project_role.
+    """
+    team_roles = projects_service.get_team_roles(str(project_id))
+    # A deleted author is not in the map.
+    persons_map = persons_service.get_short_persons_map(person_ids)
+    return {
+        person_id
+        for person_id, person in persons_map.items()
+        if (team_roles.get(person_id) or person["role"]) == "client"
+    }
+
+
+def remove_client_replies(comments, project_id):
+    """
+    Remove, in place, the replies of the clients of the given project and the
+    attachments of these replies. An artist and a vendor do not read what a
+    client writes (see permissions_service.can_read_reply).
+    """
+    client_ids = get_client_author_ids(
+        [
+            reply["person_id"]
+            for comment in comments
+            for reply in comment.get("replies") or []
+            if reply.get("person_id")
+        ],
+        project_id,
+    )
+
+    for comment in comments:
+        replies = comment.get("replies") or []
+        hidden_ids = {
+            reply["id"]
+            for reply in replies
+            if reply.get("person_id") in client_ids
+        }
+        if not hidden_ids:
+            continue
+        comment["replies"] = [
+            reply for reply in replies if reply["id"] not in hidden_ids
+        ]
+        comment["attachment_files"] = [
+            attachment_file
+            for attachment_file in comment.get("attachment_files") or []
+            if str(attachment_file["reply_id"]) not in hidden_ids
+        ]
 
 
 def embed_reply_authors(comments):
@@ -1366,21 +1423,44 @@ def get_comment_preview_file(task_id, comment_id, preview_file_id):
     return preview_file.serialize()
 
 
-def get_comments_for_project(project_id, page=0, limit=None, cursor_id=None):
+def get_comments_for_project(
+    project_id, page=0, limit=None, cursor_id=None, with_clients=True
+):
     """
     Return all comments of the given project, a page of them, or the comments
-    after a cursor (see query_utils.get_paginated_results).
+    after a cursor (see query_utils.get_paginated_results). If with_clients is
+    False, remove the comments and the replies that the clients write.
     """
     query = (
         Comment.query.join(Task, Task.id == Comment.object_id)
         .filter(Task.project_id == project_id)
         .order_by(Comment.updated_at.desc())
     )
+    if not with_clients:
+        query = _filter_out_client_authors(
+            query.join(Person, Comment.person_id == Person.id), project_id
+        )
     result = query_utils.get_paginated_results(
         query, page, limit, cursor_id=cursor_id
     )
     comments = result["data"] if isinstance(result, dict) else result
     _add_relation_ids_to_comments(comments)
+    if not with_clients:
+        attachment_file_map = (
+            attachment_files_service.build_attachment_map_for_comments(
+                [comment["id"] for comment in comments]
+            )
+        )
+        for comment in comments:
+            comment["attachment_files"] = attachment_file_map.get(
+                comment["id"], []
+            )
+        remove_client_replies(comments, project_id)
+        for comment in comments:
+            comment["attachment_files"] = [
+                attachment_file["id"]
+                for attachment_file in comment["attachment_files"]
+            ]
     return result
 
 

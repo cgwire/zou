@@ -1,4 +1,4 @@
-from flask import current_app, request, send_file as flask_send_file
+from flask import current_app, request
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
@@ -10,6 +10,7 @@ from zou.app.blueprints.comments.schemas import (
     CopyClientCommentsSchema,
     MoveCommentSchema,
 )
+from zou.app.blueprints.file_responses import send_attachment_file
 from zou.app.exceptions import (
     AttachmentFileNotFoundException,
     WrongParameterException,
@@ -23,7 +24,7 @@ from zou.app.services import (
     task_types_service,
     tasks_service,
 )
-from zou.app.utils import date_helpers, permissions, validation
+from zou.app.utils import permissions, validation
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
@@ -41,10 +42,9 @@ class DownloadAttachmentResource(MethodView):
             attachment_file_id
         )
         if attachment_file["comment_id"] is not None:
-            comment = comments_service.get_comment(
-                attachment_file["comment_id"]
+            permissions_service.check_comment_attachment_access(
+                attachment_file
             )
-            permissions_service.check_task_access(comment["object_id"])
         elif attachment_file["chat_message_id"] is not None:
             message = chats_service.get_chat_message(
                 attachment_file["chat_message_id"]
@@ -54,27 +54,7 @@ class DownloadAttachmentResource(MethodView):
         else:
             raise permissions.PermissionDenied()
         try:
-            file_path = attachment_files_service.get_attachment_file_path(
-                attachment_file
-            )
-            return flask_send_file(
-                file_path,
-                conditional=True,
-                mimetype=attachment_file["mimetype"],
-                # Serve the safe raster images inline, so that the
-                # browser shows them. Send all other files as downloads.
-                # The mimetype comes unchanged from the uploader. If the
-                # route served an HTML or SVG file inline, an attacker
-                # could run code in the origin of Kitsu (stored XSS).
-                as_attachment=not comments_service.is_inline_safe_mimetype(
-                    attachment_file["mimetype"]
-                ),
-                download_name=attachment_file["name"],
-                max_age=config.CLIENT_CACHE_MAX_AGE,
-                last_modified=date_helpers.get_datetime_from_string(
-                    attachment_file["updated_at"]
-                ),
-            )
+            return send_attachment_file(attachment_file)
         except Exception:
             if config.LOG_FILE_NOT_FOUND:
                 current_app.logger.error(
@@ -91,8 +71,8 @@ class AckCommentResource(MethodView):
         """
         Acknowledge comment
         """
-        comments_service.get_task_comment(task_id, comment_id)
-        permissions_service.check_task_access(task_id)
+        comment = comments_service.get_task_comment(task_id, comment_id)
+        permissions_service.check_comment_access(comment_id, comment=comment)
         return comments_service.acknowledge_comment(comment_id)
 
 
@@ -346,6 +326,9 @@ class ReplyCommentResource(MethodView):
                 # A reply has no status and no preview, so a mention must
                 # give only the right to answer here.
                 permissions_service.check_task_mention_access(task_id)
+            permissions_service.check_comment_access(
+                comment_id, comment=comment
+            )
             if permissions.has_client_permissions():
                 author = persons_service.get_person(comment["person_id"])
                 task = tasks_service.get_task(task_id)

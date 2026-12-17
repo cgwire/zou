@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+from rq.exceptions import DuplicateJobError
+
 from tests.base import ApiDBTestCase
 from zou.app import config
 from zou.app.models.build_job import BuildJob
@@ -638,7 +640,7 @@ class PlaylistRoutesTestCase(ApiDBTestCase):
             self.get(f"/data/playlists/{self.playlist.id}/build/mp4", 400)
         self.assertEqual(BuildJob.query.count(), 0)
 
-    def test_a_queue_out_of_reach_leaves_no_build_job(self):
+    def test_a_build_that_the_queue_refuses_leaves_no_build_job(self):
         self.generate_fixture_playlist("Playlist")
         self.generate_fixture_preview_file()
         self.playlist.update(
@@ -648,9 +650,14 @@ class PlaylistRoutesTestCase(ApiDBTestCase):
         with patch.object(config, "ENABLE_JOB_QUEUE", True), patch.object(
             queue_store, "job_queue"
         ) as job_queue:
-            job_queue.enqueue.side_effect = ConnectionError("redis")
-            self.get(path, 500)
-        self.assertEqual(BuildJob.query.count(), 0)
+            for error, code in (
+                (ConnectionError("redis"), 500),
+                (DuplicateJobError(), 409),
+            ):
+                with self.subTest(code):
+                    job_queue.enqueue.side_effect = error
+                    self.get(path, code)
+                    self.assertEqual(BuildJob.query.count(), 0)
 
     def test_a_playlist_without_movie_starts_no_build(self):
         self.generate_fixture_playlist("Playlist")

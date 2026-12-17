@@ -12,7 +12,6 @@ from zou.app.models.entity import (
 )
 from zou.app.models.entity_type import EntityType
 from zou.app.models.project import Project
-from zou.app.models.task import Task
 from zou.app.services import (
     entities_service,
     entity_types_service,
@@ -126,7 +125,9 @@ def get_assets(
         query = query.filter(entities_service.build_assigned_task_filter())
     if only_user_projects:
         query = query.filter(
-            persons_service.build_team_exists_filter(Entity.project_id)
+            persons_service.build_team_exists_filter(
+                Entity.project_id, with_effective_role=True
+            )
         )
     if not query_utils.is_whole_list(page, limit, cursor_id):
         query = query.order_by(Entity.name)
@@ -137,9 +138,9 @@ def get_assets(
         cursor_id=cursor_id,
         serialize=lambda rows: Entity.serialize_list(rows, obj_type="Asset"),
     )
-    metadata_descriptors_service.remove_not_allowed_metadata_for_vendor(
+    metadata_descriptors_service.remove_hidden_metadata(
         "Asset",
-        criterions.get("vendor_departments"),
+        criterions.get("descriptor_visibility"),
         result["data"] if isinstance(result, dict) else result,
     )
     return result
@@ -179,17 +180,13 @@ def _apply_asset_and_tasks_criterions(
             )
 
     if assigned_to:
-        has_assigned_task = (
-            db.session.query(Task.id)
-            .filter(Task.entity_id == Entity.id)
-            .filter(persons_service.build_assignee_filter())
-            .exists()
-        )
-        query = query.filter(has_assigned_task)
+        query = query.filter(entities_service.build_assigned_task_filter())
 
     if only_user_projects:
         query = query.filter(
-            persons_service.build_team_exists_filter(Entity.project_id)
+            persons_service.build_team_exists_filter(
+                Entity.project_id, with_effective_role=True
+            )
         )
 
     return query
@@ -200,7 +197,8 @@ def prepare_assets_and_tasks(
     with_episode_ids=False,
     compact=False,
     only_user_projects=False,
-    for_client=None,
+    *,
+    for_client,
 ):
     """
     Run the with-tasks queries. Return a generator that gives one asset at a
@@ -307,21 +305,19 @@ def prepare_assets_and_tasks(
                 str(link.entity_in_id)
             )
 
-    not_allowed_map = None
-    if "vendor_departments" in criterions:
-        not_allowed_map = metadata_descriptors_service.get_not_allowed_descriptors_fields_for_vendor(
-            "Asset",
-            criterions["vendor_departments"],
-            set(row.project_id for row in asset_rows),
-        )
+    hidden_fields = metadata_descriptors_service.get_hidden_metadata_fields(
+        "Asset",
+        criterions.get("descriptor_visibility"),
+        set(row.project_id for row in asset_rows),
+    )
 
     def iterate():
         for row in asset_rows:
             asset_id = str(row.id)
             data = fields.serialize_value(row.data or {})
-            if not_allowed_map is not None:
-                data = metadata_descriptors_service.remove_not_allowed_fields_from_metadata(
-                    not_allowed_map[row.project_id], data
+            if hidden_fields:
+                data = metadata_descriptors_service.remove_metadata_fields(
+                    hidden_fields[row.project_id], data
                 )
             tasks = [
                 build_task(task_row)
@@ -371,7 +367,8 @@ def get_assets_and_tasks(
     criterions=None,
     with_episode_ids=False,
     only_user_projects=False,
-    for_client=None,
+    *,
+    for_client,
 ):
     """
     Return all the assets for the given criterions, with the related tasks
@@ -569,7 +566,7 @@ def update_asset(asset_id, data, index=True):
         index_service.index_asset(asset)
     events.emit(
         "asset:update",
-        {"asset_id": asset_id, "data": data},
+        {"asset_id": asset_id},
         project_id=str(asset.project_id),
     )
     clear_asset_cache(asset_id)
@@ -619,12 +616,15 @@ def set_shared_assets(
     return Entity.serialize_list(assets, obj_type="Asset")
 
 
-def get_shared_assets_used_in_project(project_id, episode_id=None, **paging):
+def get_shared_assets_used_in_project(
+    project_id, episode_id=None, only_assigned=False, **paging
+):
     """
     Return the shared assets of other projects that are cast in the shots
     of the given project. If an episode is given, use only the shots of this
-    episode. Canceled assets are excluded. The paging options are the ones
-    of query_utils.get_paginated_results.
+    episode. If only_assigned is True, keep only the assets with a task
+    assigned to the current user. Canceled assets are excluded. The paging
+    options are the ones of query_utils.get_paginated_results.
     """
     Shot = aliased(Entity, name="shot")
     Sequence = aliased(Entity, name="sequence")
@@ -649,6 +649,8 @@ def get_shared_assets_used_in_project(project_id, episode_id=None, **paging):
         .filter(casting.exists())
         .order_by(Entity.name)
     )
+    if only_assigned:
+        assets = assets.filter(entities_service.build_assigned_task_filter())
     return query_utils.get_paginated_results(
         assets,
         serialize=lambda rows: Entity.serialize_list(rows, obj_type="Asset"),

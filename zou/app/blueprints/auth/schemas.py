@@ -15,7 +15,7 @@ class LoginSchema(BaseSchema):
     """
 
     email: str = Field(..., min_length=1, description="User email")
-    password: str = Field("default", description="User password")
+    password: str = Field("", description="User password")
     totp: Optional[str] = None
     email_otp: Optional[str] = None
     fido_authentication_response: Optional[dict] = None

@@ -40,7 +40,7 @@ class TimeSpentsCsvExport(BaseCsvExport):
 
     def build_query(self):
         return time_spents_service.get_open_projects_time_spents_query(
-            user_service.get_open_project_ids()
+            user_service.get_managed_open_project_ids()
         )
 
     def build_row(self, time_spent_row):

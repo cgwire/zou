@@ -142,6 +142,7 @@ PersonResource_put:
     two_factor_authentication, email and expiration_date. A new expiration
     date cannot be in the past. When you change the expiration_date of a bot,
     the response gives a new access_token, unless the date is in the past.
+    A null date gives an expiration one year from today.
     expiration_date uses the YYYY-MM-DD format.
   parameters:
     - in: path
@@ -374,7 +375,8 @@ PersonsResource_post:
     two_factor_authentication and expiration_date. The expiration date cannot
     be in the past. The email must be valid. Only one person who is not a bot
     can use an email. The route ignores the preview account fields. For a bot,
-    the response also gives its access_token.
+    the response also gives its access_token. The token stops at the end of
+    the expiration_date, one year after the creation by default.
   requestBody:
     required: true
     content:

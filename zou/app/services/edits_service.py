@@ -2,7 +2,6 @@ from sqlalchemy import Text, cast
 from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import aliased
 
-from zou.app import db
 from zou.app.exceptions import (
     EditNotFoundException,
     WrongIdFormatException,
@@ -12,13 +11,11 @@ from zou.app.models.entity import (
     EntityVersion,
 )
 from zou.app.models.project import Project
-from zou.app.models.task import Task
 from zou.app.services import (
     base_service,
     entities_service,
     entity_types_service,
     metadata_descriptors_service,
-    persons_service,
     subscriptions_service,
 )
 from zou.app.utils import (
@@ -119,8 +116,8 @@ def get_edits(criterions=None, **paging):
             edit = edit_model.serialize(obj_type="Edit")
             edit["project_name"] = project_name
             edits.append(edit)
-        return metadata_descriptors_service.remove_not_allowed_metadata_for_vendor(
-            "Edit", criterions.get("vendor_departments"), edits
+        return metadata_descriptors_service.remove_hidden_metadata(
+            "Edit", criterions.get("descriptor_visibility"), edits
         )
 
     try:
@@ -131,7 +128,7 @@ def get_edits(criterions=None, **paging):
         raise WrongIdFormatException
 
 
-def get_edits_and_tasks(criterions=None, for_client=None):
+def get_edits_and_tasks(criterions=None, *, for_client):
     """
     Return all edits that match the given criteria, as a list of dicts.
     Each edit has its related tasks. The tasks come from flat queries
@@ -163,13 +160,7 @@ def get_edits_and_tasks(criterions=None, for_client=None):
         elif episode_id is not None and episode_id != "all":
             query = query.filter(Entity.parent_id == episode_id)
         if assigned_to:
-            has_assigned_task = (
-                db.session.query(Task.id)
-                .filter(Task.entity_id == Entity.id)
-                .filter(persons_service.build_assignee_filter())
-                .exists()
-            )
-            query = query.filter(has_assigned_task)
+            query = query.filter(entities_service.build_assigned_task_filter())
         return query
 
     edit_rows = (
@@ -205,20 +196,18 @@ def get_edits_and_tasks(criterions=None, for_client=None):
         for_client=for_client,
     )
 
-    not_allowed_map = None
-    if "vendor_departments" in criterions:
-        not_allowed_map = metadata_descriptors_service.get_not_allowed_descriptors_fields_for_vendor(
-            "Edit",
-            criterions["vendor_departments"],
-            set(row.project_id for row in edit_rows),
-        )
+    hidden_fields = metadata_descriptors_service.get_hidden_metadata_fields(
+        "Edit",
+        criterions.get("descriptor_visibility"),
+        set(row.project_id for row in edit_rows),
+    )
 
     edits = []
     for row in edit_rows:
         data = fields.serialize_value(row.data or {})
-        if not_allowed_map is not None:
-            data = metadata_descriptors_service.remove_not_allowed_fields_from_metadata(
-                not_allowed_map[row.project_id], data
+        if hidden_fields:
+            data = metadata_descriptors_service.remove_metadata_fields(
+                hidden_fields[row.project_id], data
             )
         edits.append(
             {

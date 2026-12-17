@@ -1,16 +1,12 @@
-import os
-
 import slugify
 from flask import (
-    after_this_request,
     request,
     send_file as flask_send_file,
 )
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
-from rq.exceptions import DuplicateJobError
 
-from zou.app import config
+from zou.app.blueprints.file_responses import send_playlist_zip
 from zou.app.blueprints.playlists.schemas import (
     AddEntitiesToPlaylistSchema,
     AddEntityToPlaylistSchema,
@@ -21,6 +17,7 @@ from zou.app.blueprints.playlists.schemas import (
 )
 from zou.app.exceptions import (
     BuildJobNotFoundException,
+    PlaylistBuildInProgressException,
     PlaylistShareLinkNotFoundException,
 )
 from zou.app.mixin import ArgsMixin
@@ -36,44 +33,10 @@ from zou.app.services import (
     projects_service,
     shots_service,
 )
-from zou.app.stores import queue_store
 from zou.app.utils import permissions, validation
 from zou.app.utils.openapi import load_specs, swag_from
-from zou.utils.movie import EncodingParameters
 
 SPECS = load_specs(__file__, "openapi.yml")
-
-
-def send_playlist_zip(playlist):
-    """
-    Build the ZIP file of a playlist, send it as an attachment and remove
-    it after the send.
-    """
-    project = projects_service.get_project(playlist["project_id"])
-    zip_file_path = playlist_builds_service.build_playlist_zip_file(playlist)
-    context_name = playlist_builds_service.get_playlist_download_context_name(
-        project, playlist
-    )
-    download_name = (
-        f"{context_name}_"
-        f"{slugify.slugify(playlist['name'], separator='_')}.zip"
-    )
-
-    @after_this_request
-    def cleanup(response):
-        try:
-            os.remove(zip_file_path)
-        except OSError:
-            pass
-        return response
-
-    return flask_send_file(
-        zip_file_path,
-        conditional=True,
-        mimetype="application/zip",
-        as_attachment=True,
-        download_name=download_name,
-    )
 
 
 class ProjectPlaylistsResource(MethodView, ArgsMixin):
@@ -143,9 +106,12 @@ class ProjectPlaylistResource(MethodView):
         permissions_service.check_playlist_read_access(playlist)
         # The web client loads annotations on demand, so remove the large
         # annotation blobs from this payload.
-        return playlists_service.get_playlist_with_preview_file_revisions(
+        playlist = playlists_service.get_playlist_with_preview_file_revisions(
             playlist_id, with_annotations=False
         )
+        if permissions.has_client_permissions():
+            return playlists_service.remove_hidden_task_types(playlist)
+        return playlist
 
 
 class EntityPreviewsResource(MethodView):
@@ -159,7 +125,9 @@ class EntityPreviewsResource(MethodView):
         entity = entities_service.get_entity(entity_id)
         permissions_service.check_project_access(entity["project_id"])
         permissions_service.check_entity_access(entity_id)
-        return playlists_service.get_entity_previews_by_task_type(entity_id)
+        return playlists_service.get_entity_previews_by_task_type(
+            entity_id, for_client=permissions.has_client_permissions()
+        )
 
 
 class PlaylistAddEntityResource(MethodView):
@@ -174,6 +142,9 @@ class PlaylistAddEntityResource(MethodView):
         permissions_service.check_playlist_update_access(playlist)
 
         body = validation.validate_request_body(AddEntityToPlaylistSchema)
+        permissions_service.check_playlist_entities(
+            [{"entity_id": body.entity_id}], playlist
+        )
         [entity] = preview_files_service.unpin_foreign_preview_files(
             [
                 {
@@ -204,6 +175,10 @@ class PlaylistAddEntitiesResource(MethodView):
         permissions_service.check_playlist_update_access(playlist)
 
         body = validation.validate_request_body(AddEntitiesToPlaylistSchema)
+        permissions_service.check_playlist_entities(
+            [{"entity_id": entity.entity_id} for entity in body.entities],
+            playlist,
+        )
         # If a preview belongs to another entity, use the latest preview of
         # this entity.
         entities = preview_files_service.unpin_foreign_preview_files(
@@ -277,68 +252,15 @@ class BuildPlaylistMovieResource(MethodView):
             playlist["project_id"]
         )
 
-        project = projects_service.get_project(playlist["project_id"])
-        width, height = preview_files_service.get_preview_file_dimensions(
-            project
-        )
-        fps = preview_files_service.get_preview_file_fps(project)
-        params = EncodingParameters(width=width, height=height, fps=fps)
-
-        shots = [
-            {"preview_file_id": x.get("preview_file_id")}
-            for x in playlist["shots"] or []
-        ]
-        if not playlists_service.playlist_previews(shots, only_movies=True):
-            return {
-                "error": True,
-                "message": "No movie preview to build in this playlist",
-            }, 400
-
-        remote = config.ENABLE_JOB_QUEUE and config.ENABLE_JOB_QUEUE_REMOTE
-        # The remote worker cannot access the local files of the web app.
-        if remote and config.FS_BACKEND not in ["s3", "swift"]:
-            return {
-                "error": True,
-                "message": "Remote job queue requires s3 or swift backend",
-            }, 400
-
-        job = playlist_builds_service.start_build_job(playlist)
-        if config.ENABLE_JOB_QUEUE:
-            current_user = persons_service.get_current_user()
-            try:
-                queue_store.job_queue.enqueue(
-                    playlist_builds_service.build_playlist_job,
-                    args=(
-                        playlist,
-                        job,
-                        shots,
-                        params,
-                        current_user["id"],
-                        False,
-                        remote,
-                    ),
-                    job_timeout=config.JOB_QUEUE_TIMEOUT,
-                    unique=True,
-                    job_id=f"build_playlist_{playlist['id']}",
-                    result_ttl=60,
-                    failure_ttl=60,
-                    on_failure=playlist_builds_service.end_build_on_job_failure,
-                )
-            except DuplicateJobError:
-                playlist_builds_service.remove_build_job(playlist, job["id"])
-                return {
-                    "error": True,
-                    "message": "A build is already in progress for this playlist",
-                }, 409
-            except Exception:
-                playlist_builds_service.remove_build_job(playlist, job["id"])
-                raise
-            return job
-        else:
-            job = playlist_builds_service.build_playlist_movie_file(
-                playlist, job, shots, params, remote=False
+        try:
+            return playlist_builds_service.build_playlist_movie(
+                playlist, persons_service.get_current_user()["id"]
             )
-            return job
+        except PlaylistBuildInProgressException:
+            return {
+                "error": True,
+                "message": "A build is already in progress for this playlist",
+            }, 409
 
 
 class PlaylistZipDownloadResource(MethodView):

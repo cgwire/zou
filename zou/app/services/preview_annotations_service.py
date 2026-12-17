@@ -1,4 +1,5 @@
 import copy
+import json
 import math
 import os
 import tempfile
@@ -29,6 +30,9 @@ from zou.app.utils import (
 )
 
 ANNOTATED_PICTURE_EXTENSIONS = ("jpg", "jpeg", "jpe", "png")
+# The team loads all the annotations of a preview at the same time. In
+# characters of JSON. An annotation of a long shot takes a few MB.
+MAX_GUEST_ANNOTATIONS_SIZE = 20 * 1024**2
 _NO_FRAME_EXTRACTED_MSG = (
     "No annotated frame could be extracted from this preview"
 )
@@ -96,6 +100,14 @@ def update_preview_file_annotations(
         )
         annotations = _apply_annotation_updates(annotations, updates)
         annotations = _apply_annotation_deletions(annotations, deletions)
+        if (
+            only_own_objects
+            and (additions or updates)
+            and len(json.dumps(annotations)) > MAX_GUEST_ANNOTATIONS_SIZE
+        ):
+            raise WrongParameterException(
+                "This preview has too many annotations."
+            )
         preview_file.update({"annotations": annotations})
         files_service.clear_preview_file_cache(preview_file_id)
         preview_file = files_service.get_preview_file(preview_file_id)

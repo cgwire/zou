@@ -134,6 +134,13 @@ def clear_asset_type_cache(asset_type_id=None):
     cache.cache.delete_memoized(get_asset_type)
 
 
+def get_concept_item_type_ids():
+    """
+    Return the IDs of the types of the concepts and of their folders.
+    """
+    return [get_concept_type()["id"], get_concept_folder_type()["id"]]
+
+
 def get_temporal_type_ids():
     """
     Return the IDs of the entity types that are not asset types. These are

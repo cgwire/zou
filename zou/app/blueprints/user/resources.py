@@ -21,11 +21,13 @@ from zou.app.services import (
     chats_service,
     entities_service,
     entity_types_service,
+    notifications_service,
     permissions_service,
     persons_service,
     projects_service,
     search_filters_service,
     shots_service,
+    subscriptions_service,
     time_spents_service,
     todos_service,
     user_service,
@@ -439,7 +441,7 @@ class NotificationsResource(MethodView, ArgsMixin):
         watching = None
         if request.args.get("watching", None) is not None:
             watching = self.get_bool_parameter("watching")
-        notifications = user_service.get_last_notifications(
+        notifications = notifications_service.get_last_notifications(
             after=self.get_text_parameter("after"),
             before=self.get_text_parameter("before"),
             task_type_id=self.get_text_parameter("task_type_id"),
@@ -458,7 +460,7 @@ class NotificationResource(MethodView):
         """
         Get notification
         """
-        return user_service.get_notification(notification_id)
+        return notifications_service.get_notification(notification_id)
 
     @swag_from(SPECS["NotificationResource_put"])
     def put(self, notification_id):
@@ -466,7 +468,9 @@ class NotificationResource(MethodView):
         Update notification
         """
         body = validation.validate_request_body(NotificationUpdateSchema)
-        return user_service.update_notification(notification_id, body.read)
+        return notifications_service.update_notification(
+            notification_id, body.read
+        )
 
 
 class MarkAllNotificationsAsReadResource(MethodView):
@@ -476,7 +480,7 @@ class MarkAllNotificationsAsReadResource(MethodView):
         """
         Mark all notifications as read
         """
-        user_service.mark_notifications_as_read()
+        notifications_service.mark_notifications_as_read()
         return {"success": True}
 
 
@@ -487,7 +491,10 @@ class HasTaskSubscribedResource(MethodView):
         """
         Check task subscription
         """
-        return jsonify(user_service.has_task_subscription(task_id))
+        person_id = persons_service.get_current_user()["id"]
+        return jsonify(
+            subscriptions_service.has_task_subscription(person_id, task_id)
+        )
 
 
 class TaskSubscribeResource(MethodView):
@@ -497,8 +504,9 @@ class TaskSubscribeResource(MethodView):
         """
         Subscribe to task
         """
+        person_id = persons_service.get_current_user()["id"]
         permissions_service.check_task_access(task_id)
-        return user_service.subscribe_to_task(task_id), 201
+        return subscriptions_service.subscribe_to_task(person_id, task_id), 201
 
 
 class TaskUnsubscribeResource(MethodView):
@@ -508,7 +516,8 @@ class TaskUnsubscribeResource(MethodView):
         """
         Unsubscribe from task
         """
-        user_service.unsubscribe_from_task(task_id)
+        person_id = persons_service.get_current_user()["id"]
+        subscriptions_service.unsubscribe_from_task(person_id, task_id)
         return "", 204
 
 
@@ -519,11 +528,12 @@ class TasksSubscribeResource(MethodView):
         """
         Subscribe to several tasks
         """
+        person_id = persons_service.get_current_user()["id"]
         body = validation.validate_request_body(SubscribeTasksSchema)
         for task_id in body.task_ids:
             permissions_service.check_task_access(task_id)
         return [
-            user_service.subscribe_to_task(task_id)
+            subscriptions_service.subscribe_to_task(person_id, task_id)
             for task_id in body.task_ids
         ], 201
 
@@ -535,9 +545,10 @@ class TasksUnsubscribeResource(MethodView):
         """
         Unsubscribe from several tasks
         """
+        person_id = persons_service.get_current_user()["id"]
         body = validation.validate_request_body(SubscribeTasksSchema)
         for task_id in body.task_ids:
-            user_service.unsubscribe_from_task(task_id)
+            subscriptions_service.unsubscribe_from_task(person_id, task_id)
         return body.task_ids, 200
 
 
@@ -548,8 +559,11 @@ class HasSequenceSubscribedResource(MethodView):
         """
         Check sequence subscription
         """
+        person_id = persons_service.get_current_user()["id"]
         return jsonify(
-            user_service.has_sequence_subscription(sequence_id, task_type_id)
+            subscriptions_service.has_sequence_subscription(
+                person_id, sequence_id, task_type_id
+            )
         )
 
 
@@ -560,10 +574,11 @@ class SequenceSubscribeResource(MethodView):
         """
         Subscribe to sequence
         """
+        person_id = persons_service.get_current_user()["id"]
         sequence = shots_service.get_sequence(sequence_id)
         permissions_service.check_project_access(sequence["project_id"])
-        subscription = user_service.subscribe_to_sequence(
-            sequence_id, task_type_id
+        subscription = subscriptions_service.subscribe_to_sequence(
+            person_id, sequence_id, task_type_id
         )
         return subscription, 201
 
@@ -575,7 +590,10 @@ class SequenceUnsubscribeResource(MethodView):
         """
         Unsubscribe from sequence
         """
-        user_service.unsubscribe_from_sequence(sequence_id, task_type_id)
+        person_id = persons_service.get_current_user()["id"]
+        subscriptions_service.unsubscribe_from_sequence(
+            person_id, sequence_id, task_type_id
+        )
         return "", 204
 
 

@@ -45,7 +45,9 @@ class EntityPreviewFilesResource(MethodView):
         entity = entities_service.get_entity(entity_id)
         permissions_service.check_project_access(entity["project_id"])
         permissions_service.check_entity_access(entity_id)
-        return preview_files_service.get_preview_files_for_entity(entity_id)
+        return permissions_service.keep_previews_a_client_sees(
+            preview_files_service.get_preview_files_for_entity(entity_id)
+        )
 
 
 class EntityTimeSpentsResource(MethodView):
@@ -86,13 +88,9 @@ class EntityTaskCreationResource(MethodView):
         Create tasks for an entity
         """
         entity = entities_service.get_entity(entity_id)
-        permissions_service.check_project_access(entity["project_id"])
-        permissions_service.check_entity_access(entity_id)
-        if (
-            permissions.has_vendor_permissions()
-            or permissions.has_client_permissions()
-        ):
-            raise permissions.PermissionDenied
+        permissions_service.check_supervisor_project_access(
+            entity["project_id"]
+        )
         body = validation.validate_request_body(CreateEntityTasksSchema)
         task_types = [
             task_types_service.get_task_type(task_type_id)

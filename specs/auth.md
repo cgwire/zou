@@ -13,7 +13,7 @@
 
 - **Access token**: 7-day TTL, sent via cookie or `Authorization: Bearer` header
 - **Refresh token**: 15-day TTL, httpOnly cookie (browser) or header (API)
-- **Claims**: `sub` (user_id), `identity_type` (person/bot/person_api), `jti` (revocation ID)
+- **Claims**: `sub` (user_id), `identity_type` (person/bot), `jti` (revocation ID)
 - **Revocation**: Redis blocklist (DB 0), checked on every `@jwt_required()` call
 
 ## Two-factor authentication
@@ -56,7 +56,7 @@ Project/entity-level access is checked via `permissions_service`
 
 ```python
 permissions_service.check_project_access(project_id)         # team member
-permissions_service.check_entity_access(entity_id)           # vendor filter only
+permissions_service.check_entity_access(entity_id)           # vendor and client filter only
 permissions_service.check_manager_project_access(project_id) # manager of project
 ```
 

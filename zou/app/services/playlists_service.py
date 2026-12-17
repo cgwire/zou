@@ -5,6 +5,7 @@ from sqlalchemy import null, or_
 from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import aliased, defer, joinedload
 
+from zou.app import db
 from zou.app.exceptions import (
     PlaylistLockTimeoutException,
     PlaylistNotFoundException,
@@ -63,6 +64,24 @@ _PLAYLIST_LIST_ATTRS = (
     "updated_at",
     "created_by",
 )
+
+
+def emit_playlist_event(event, playlist):
+    """
+    Every user connected to the event stream hears of the event, while a
+    client can read only the playlists shared with clients: with the flag,
+    as it stands after the change, Kitsu skips reloading the others. A
+    playlist without the flag is internal, as for
+    check_playlist_read_access.
+    """
+    return events.emit(
+        event,
+        {
+            "playlist_id": playlist["id"],
+            "for_client": bool(playlist.get("for_client")),
+        },
+        project_id=playlist.get("project_id"),
+    )
 
 
 def _apply_playlist_pagination(query, page, sort_by):
@@ -275,6 +294,48 @@ def get_playlist_with_preview_file_revisions(
     return playlist_dict
 
 
+def is_task_in_client_playlist(task):
+    """
+    Return True if a playlist for the clients shows a preview of the given
+    task dict.
+    """
+    preview_file_ids = PreviewFile.query.with_entities(PreviewFile.id).filter(
+        PreviewFile.task_id == task["id"]
+    )
+    is_shown = [
+        Playlist.shots.contains([{"preview_file_id": str(preview_file_id)}])
+        for (preview_file_id,) in preview_file_ids
+    ]
+    if not is_shown:
+        return False
+    query = Playlist.query.filter(
+        Playlist.project_id == task["project_id"],
+        Playlist.for_client.is_(True),
+        or_(*is_shown),
+    )
+    return db.session.query(query.exists()).scalar()
+
+
+def remove_hidden_task_types(playlist_dict):
+    """
+    Remove from each entry of the playlist dict the previews of the task
+    types that are hidden from the clients. The task type that the entry
+    shows stays: the studio chose to send it. Return the playlist dict.
+    """
+    hidden_ids = entities_service.get_client_hidden_task_type_ids(
+        playlist_dict["project_id"]
+    )
+    for shot in playlist_dict["shots"] if hidden_ids else []:
+        task_id = shot.get("preview_file_task_id")
+        shot["preview_files"] = {
+            task_type_id: previews
+            for task_type_id, previews in dict(shot["preview_files"]).items()
+            if task_type_id not in hidden_ids
+            or any(preview["task_id"] == task_id for preview in previews)
+        }
+    return playlist_dict
+
+
 def _add_build_job_infos_to_playlist_dict(playlist, playlist_dict):
     """
     Add the build jobs of the playlist to a playlist dict, newest first.
@@ -396,18 +457,22 @@ def set_preview_files_for_entities(playlist_dict, with_annotations=True):
     return playlist_dict, preview_file_map
 
 
-def get_entity_previews_by_task_type(entity_id):
+def get_entity_previews_by_task_type(entity_id, for_client=False):
     """
     Return all the preview files of the given entity, with their
     annotations, as a dict. The keys are task type IDs. The values are
-    preview lists grouped by revision.
+    preview lists grouped by revision. If for_client is True, the previews
+    that the studio rejected and the task types that are hidden from the
+    clients are not in the dict.
     """
-    return get_entities_previews_by_task_type([entity_id]).get(
-        str(entity_id), {}
-    )
+    return get_entities_previews_by_task_type(
+        [entity_id], for_client=for_client
+    ).get(str(entity_id), {})
 
 
-def get_entities_previews_by_task_type(entity_ids, with_annotations=True):
+def get_entities_previews_by_task_type(
+    entity_ids, with_annotations=True, for_client=False
+):
     """
     Return the preview files of the given entities in one query, as a dict
     with entity IDs as keys. Each value has the shape that
@@ -449,6 +514,11 @@ def get_entities_previews_by_task_type(entity_ids, with_annotations=True):
         .order_by(PreviewFile.revision.desc())
         .order_by(PreviewFile.created_at)
     )
+    if for_client:
+        query = query.filter(
+            PreviewFile.validation_status != "rejected",
+            entities_service.build_client_visible_task_filter(),
+        )
 
     task_previews = {}
     for (

@@ -6,7 +6,6 @@ from zou.app.models.task_type import TaskType
 from zou.app.services import (
     comments_service,
     entity_types_service,
-    notifications_service,
     persons_service,
     projects_service,
     task_types_service,
@@ -379,6 +378,23 @@ class CreateTasksTestCase(TaskTestCase):
                 self.post(f"{base}/{route}", {}, 403)
         self.assertEqual(Task.query.count(), 0)
 
+    def test_create_tasks_of_an_entity_needs_a_supervisor(self):
+        ProjectTaskTypeLink.create(
+            project_id=self.project.id,
+            task_type_id=self.task_type_animation.id,
+        )
+        path = f"/data/entities/{self.shot_id}/tasks"
+        body = {"task_type_ids": [str(self.task_type_animation.id)]}
+        self.generate_fixture_user_cg_artist()
+        self.generate_fixture_user_supervisor()
+        for user in (self.user_cg_artist, self.user_supervisor):
+            projects_service.add_team_member(self.project_id, user["id"])
+        self.log_in_cg_artist()
+        self.post(path, body, 403)
+        self.assertEqual(Task.query.count(), 0)
+        self.log_in_supervisor()
+        self.assertEqual(len(self.post(path, body)), 1)
+
 
 class TaskAssignationTestCase(TaskTestCase):
     """
@@ -394,9 +410,7 @@ class TaskAssignationTestCase(TaskTestCase):
         self.put(f"/actions/tasks/{task_id}/assign", data, 200)
         task = self.get(f"data/tasks/{task_id}")
         self.assertEqual(task["assignees"][0], person_id)
-        notifications = notifications_service.get_recent_notifications(
-            "assignation"
-        )
+        notifications = self.get_notifications("assignation")
         self.assertEqual(len(notifications), 1)
         self.assertEqual(str(notifications[0]["person_id"]), person_id)
 
@@ -429,7 +443,7 @@ class TaskAssignationTestCase(TaskTestCase):
         for assigned_task_id in [task_id, shot_task_id]:
             task = tasks_service.get_task(assigned_task_id, relations=True)
             self.assertIn(person_id, task["assignees"])
-        notifications = notifications_service.get_recent_notifications()
+        notifications = self.get_notifications()
         self.assertEqual(len(notifications), 2)
 
     def test_multiple_task_assign_adds_person_to_each_team(self):
@@ -538,9 +552,7 @@ class TaskAssignationTestCase(TaskTestCase):
         self.assertEqual(task["assignees"], [person_id])
         # The generic update emits the same task:assign event as the assign
         # route, so the assignation notification is created too.
-        notifications = notifications_service.get_recent_notifications(
-            "assignation"
-        )
+        notifications = self.get_notifications("assignation")
         self.assertEqual(len(notifications), 1)
         self.assertEqual(str(notifications[0]["person_id"]), person_id)
 

@@ -705,7 +705,8 @@ def dump_database(store=False):
     now = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     filename = f"zou-db-backup-{now}.sql.gz"
     if store:
-        filename = os.path.join(tempfile.gettempdir(), filename)
+        # A private folder: the other accounts of the host can read /tmp.
+        filename = os.path.join(tempfile.mkdtemp(), filename)
 
     filename = backup_service.generate_db_backup(
         app.config["DATABASE"]["host"],
@@ -718,7 +719,7 @@ def dump_database(store=False):
 
     if store:
         backup_service.store_db_backup(os.path.basename(filename), filename)
-        os.remove(filename)
+        shutil.rmtree(os.path.dirname(filename))
         output.success(
             "The Postgres dump is in the store: "
             f"dbbackup/{os.path.basename(filename)}"

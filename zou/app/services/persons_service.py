@@ -8,7 +8,7 @@ from calendar import monthrange
 
 from dateutil import relativedelta
 from flask_jwt_extended import create_access_token, current_user, get_jti
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import selectinload
 
@@ -38,7 +38,14 @@ from zou.app.services import (
     templates_service,
 )
 from zou.app.stores import auth_tokens_store
-from zou.app.utils import cache, date_helpers, emails, events, fields
+from zou.app.utils import (
+    cache,
+    date_helpers,
+    emails,
+    events,
+    fields,
+    permissions,
+)
 from zou.app.utils.email_i18n import get_email_translation
 
 logger = logging.getLogger(__name__)
@@ -671,15 +678,19 @@ def create_person(
     return person.serialize(relations=True)
 
 
-def update_password(email, password):
+def update_password(email, password, kept_jtis=()):
     """
     Update the password field of the user that has the given email. The
-    pending reset links of that person stop working.
+    pending reset links of that person stop working. Their sessions end,
+    except the ones whose token IDs are in kept_jtis.
     """
     person = get_person_by_email_raw(email)
     # Do this first. Thus, if Redis is not available, the password does
     # not change.
     revoke_reset_tokens(person.email)
+    auth_tokens_store.revoke_sessions(
+        person.id, config.JWT_REFRESH_TOKEN_EXPIRES, kept_jtis
+    )
     person.update({"password": password})
     clear_person_cache()
     logger.info("Password updated", extra={"person_id": str(person.id)})
@@ -1097,29 +1108,32 @@ def clear_avatar(person_id):
 
 def is_jti_revoked(jti):
     """
-    If the given token id is revoked, return True.
+    If the given token id is not the current token of a bot, return True.
     """
-    return Person.query.filter_by(jti=jti).first() is None
+    return Person.query.filter_by(jti=jti, is_bot=True).first() is None
 
 
 def create_access_token_for_raw_person(person):
     """
-    Create an access token for the given raw person. Save its id on the
-    person. This revokes the previous token.
+    Create an access token for the given raw bot. Save its id on the bot.
+    This revokes the previous token. If the bot has no expiration date, set
+    it one year from today: a stolen token must not stay valid for ever.
     """
-    expires_delta = False
-    if person.expiration_date is not None:
-        expires_delta = (
-            datetime.datetime.combine(
-                person.expiration_date,
-                datetime.datetime.max.time(),
-            )
-            - date_helpers.get_utc_now_datetime()
+    if person.expiration_date is None:
+        person.expiration_date = datetime.date.today() + datetime.timedelta(
+            days=365
         )
+    expires_delta = (
+        datetime.datetime.combine(
+            person.expiration_date,
+            datetime.datetime.max.time(),
+        )
+        - date_helpers.get_utc_now_datetime()
+    )
     access_token = create_access_token(
         identity=person.id,
         additional_claims={
-            "identity_type": "bot" if person.is_bot else "person_api",
+            "identity_type": "bot",
         },
         expires_delta=expires_delta,
     )
@@ -1128,20 +1142,29 @@ def create_access_token_for_raw_person(person):
     return access_token
 
 
-def build_team_exists_filter(project_id):
+def build_team_exists_filter(project_id, with_effective_role=False):
     """
     Return the query filter that keeps only the rows of the projects whose
     team includes the user. It uses EXISTS, so it never multiplies the
-    result rows.
+    result rows. If with_effective_role is True, do not keep the projects
+    where the user is a client or a vendor and the request runs with another
+    role: its response hides nothing of what these roles must not see.
     """
     current_user = get_current_user()
-    return (
-        ProjectPersonLink.query.filter(
-            ProjectPersonLink.project_id == project_id
+    query = ProjectPersonLink.query.filter(
+        ProjectPersonLink.project_id == project_id
+    ).filter(ProjectPersonLink.person_id == current_user["id"])
+    if with_effective_role:
+        hidden_roles = {"client", "vendor"} - {
+            permissions.get_effective_role()
+        }
+        query = query.filter(
+            or_(
+                ProjectPersonLink.role == None,
+                ProjectPersonLink.role.not_in(list(hidden_roles)),
+            )
         )
-        .filter(ProjectPersonLink.person_id == current_user["id"])
-        .exists()
-    )
+    return query.exists()
 
 
 def get_timezone():

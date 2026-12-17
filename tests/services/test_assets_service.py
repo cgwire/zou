@@ -78,7 +78,7 @@ class AssetListTestCase(AssetsTestCase):
         self.generate_fixture_task_type()
         self.generate_fixture_task()
         self.generate_fixture_task(name="Secondary")
-        assets = assets_service.get_assets_and_tasks()
+        assets = assets_service.get_assets_and_tasks(for_client=False)
 
         # Ordered by asset type then name, so the rabbit leads. Sorting the
         # result here instead would hide the service losing that order.
@@ -280,8 +280,11 @@ class AssetWriteTestCase(AssetsTestCase):
     def test_update_asset(self):
         asset_id = str(self.asset.id)
         assets_service.get_asset(asset_id)
+        events = self.capture_events("asset:update")
         asset = assets_service.update_asset(asset_id, {"name": "New name"})
         self.assertEqual(asset["name"], "New name")
+        # Every connected account gets this event: it gives no content.
+        self.assertNotIn("data", events[0])
         # Read back through the memoized path, which the update has to drop.
         self.assertEqual(
             assets_service.get_asset(asset_id)["name"], "New name"
@@ -388,10 +391,10 @@ class SharedAssetTestCase(AssetsTestCase):
             self.shot.id,
             [
                 {"asset_id": str(borrowed.id), "nb_occurences": 1},
-                {"asset_id": str(private.id), "nb_occurences": 1},
                 {"asset_id": str(own.id), "nb_occurences": 1},
             ],
         )
+        breakdown_service.create_casting_link(self.shot.id, private.id)
 
         assets = assets_service.get_shared_assets_used_in_project(
             str(self.project.id)
@@ -493,7 +496,7 @@ class AssetsAndTasksEpisodeFilterTestCase(ApiDBTestCase):
         self.generate_fixture_asset_character()
 
         assets = assets_service.get_assets_and_tasks(
-            {"episode_id": episode_id}
+            {"episode_id": episode_id}, for_client=False
         )
         self.assertEqual(len(assets), 1)
         self.assertEqual(assets[0]["id"], str(self.asset_id))
@@ -503,7 +506,7 @@ class AssetsAndTasksEpisodeFilterTestCase(ApiDBTestCase):
         )
 
         main_assets = assets_service.get_assets_and_tasks(
-            {"episode_id": "main"}
+            {"episode_id": "main"}, for_client=False
         )
         self.assertEqual(len(main_assets), 1)
         self.assertEqual(main_assets[0]["id"], str(self.asset_character.id))

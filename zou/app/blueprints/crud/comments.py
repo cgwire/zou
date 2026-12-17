@@ -68,11 +68,20 @@ class CommentsResource(BaseModelsResource):
 class CommentResource(BaseModelResource):
     def __init__(self):
         BaseModelResource.__init__(self, Comment)
-        # The update check reads the task from the stored comment.
+        # The update check reads the task from the stored comment. The other
+        # fields have their own routes, with their own checks: a body could
+        # take the attachment of another comment, or write a reply in the
+        # name of someone else.
         self.protected_fields += [
-            "mentions",
+            "acknowledgements",
+            "attachment_files",
             "department_mentions",
+            "mentions",
             "object_id",
+            "object_type",
+            "preview_file_id",
+            "previews",
+            "replies",
         ]
 
     @jwt_required()
@@ -111,6 +120,14 @@ class CommentResource(BaseModelResource):
                 attachment_files_service.get_attachment_files_by_ids(
                     result["attachment_files"]
                 )
+            )
+
+        if not (
+            is_client or permissions.has_at_least_supervisor_permissions()
+        ):
+            task = tasks_service.get_task(result["object_id"])
+            comments_service.remove_client_replies(
+                [result], task["project_id"]
             )
 
         with_previews = self.get_bool_parameter("with_previews", "false")

@@ -1,5 +1,6 @@
 import hashlib
 import os
+import shutil
 
 from PIL import Image
 
@@ -10,7 +11,7 @@ from zou.app.services import (
     organisation_service,
     projects_service,
 )
-from zou.app.utils import fs, thumbnail
+from zou.app.utils import thumbnail
 
 
 def get_file_md5hash(file_path):
@@ -44,7 +45,7 @@ class RouteThumbnailTestCase(ApiDBTestCase):
         self.delete_thumbnail_folders()
 
     def delete_thumbnail_folders(self):
-        fs.rm_rf(TEST_FOLDER)
+        shutil.rmtree(TEST_FOLDER, ignore_errors=True)
 
     def test_add_thumbnail(self):
         path = f"/pictures/thumbnails/persons/{self.person_id}"
@@ -193,7 +194,7 @@ class RouteThumbnailTestCase(ApiDBTestCase):
         )
 
     def _upload_wide_picture(self, path):
-        fs.mkdir_p(TEST_FOLDER)
+        os.makedirs(TEST_FOLDER, exist_ok=True)
         picture_path = self.get_file_path("wide.png")
         Image.new("RGB", (600, 300), (30, 120, 200)).save(picture_path)
         self.upload_file(path, picture_path)
@@ -279,9 +280,8 @@ class RouteThumbnailTestCase(ApiDBTestCase):
 
     def test_add_organisation_thumbnail(self):
         """
-        The organisation is a singleton: the resource resolves it with
-        get_organisation() and ignores the id in the url when reading, so the
-        round trip only holds for the one row the instance actually has.
+        The organisation is a singleton: any other id is refused, because
+        the file served is the one stored under the id in the url.
         """
         organisation_id = organisation_service.get_organisation()["id"]
         path = f"/pictures/thumbnails/organisations/{organisation_id}"
@@ -293,4 +293,9 @@ class RouteThumbnailTestCase(ApiDBTestCase):
 
         self.assertEqual(
             Image.open(result_file_path).size, thumbnail.BIG_SQUARE_SIZE
+        )
+        other_path = f"/pictures/thumbnails/organisations/{self.person_id}"
+        self.get(f"{other_path}.png", 404)
+        self.upload_file(
+            other_path, self.get_fixture_file_path("thumbnails/th01.png"), 404
         )

@@ -10,11 +10,15 @@ from shutil import copyfile
 from zipfile import ZipFile
 
 import meteorjson as json
-from flask import current_app
+from rq.exceptions import DuplicateJobError
 from slugify import slugify
 
 from zou.app import config
-from zou.app.exceptions import BuildJobNotFoundException
+from zou.app.exceptions import (
+    BuildJobNotFoundException,
+    PlaylistBuildInProgressException,
+    WrongParameterException,
+)
 from zou.app.models.build_job import BuildJob
 from zou.app.models.playlist import Playlist
 from zou.app.services import (
@@ -24,13 +28,15 @@ from zou.app.services import (
     persons_service,
     playlists_service,
     preview_files_service,
+    projects_service,
     shots_service,
     stored_files_service,
     templates_service,
 )
-from zou.app.stores import config_store, file_store
-from zou.app.utils import emails, events, fields, fs, remote_job
+from zou.app.stores import config_store, file_store, queue_store
+from zou.app.utils import emails, events, fields, flask_utils, fs, remote_job
 from zou.utils import movie
+from zou.utils.movie import EncodingParameters
 
 logger = logging.getLogger(__name__)
 
@@ -187,9 +193,7 @@ def build_playlist_movie_file(playlist, job, shots, params, remote):
     message = None
     handed_over = False
     error = None
-    from zou.app import app
-
-    with app.app_context():
+    with flask_utils.app_context():
         tmp_dir = None
         try:
             tmp_dir = tempfile.mkdtemp(
@@ -214,7 +218,6 @@ def build_playlist_movie_file(playlist, job, shots, params, remote):
                 else:
                     try:
                         _run_remote_job_build_playlist(
-                            app,
                             job,
                             previews,
                             params,
@@ -255,7 +258,7 @@ def log_build_failure(playlist, job):
     Log the exception being handled with its stack and the ids of the
     playlist and the build job, so that Sentry gets one issue per cause.
     """
-    current_app.logger.error(
+    logger.error(
         f"Playlist {playlist['id']} build {job['id']} failed", exc_info=True
     )
 
@@ -283,25 +286,15 @@ def _run_concatenation(playlist, job, tmp_file_paths, movie_file_path, params):
                 os.replace(movie_file_path, get_playlist_movie_file_path(job))
             success = True
         if message:
-            from zou.app import app
-
-            with app.app_context():
-                app.logger.error(message)
+            logger.error(message)
     except Exception:
-        from zou.app import app
-
-        with app.app_context():
-            app.logger.error(
-                "Unable to build playlist %r",
-                playlist["id"],
-                exc_info=1,
-            )
+        logger.error(
+            f"Unable to build playlist {playlist['id']}", exc_info=True
+        )
     return success, message
 
 
-def _run_remote_job_build_playlist(
-    app, job, previews, params, movie_file_path
-):
+def _run_remote_job_build_playlist(job, previews, params, movie_file_path):
     """
     Give the concatenation to a remote Nomad job, and do not run it in the
     process. Then download the stored movie to the local cache and return its
@@ -327,7 +320,7 @@ def _run_remote_job_build_playlist(
     stored_files_service.record_remote_writes(
         [("movies", "playlists", job["id"])]
     )
-    remote_job.run_job(app, config, nomad_job, params)
+    remote_job.run_job(config, nomad_job, params)
 
     # Fill the cache that the download route reads, immediately. Write the file
     # to a different location, then rename it. If a download stops, it must not
@@ -340,6 +333,61 @@ def _run_remote_job_build_playlist(
         raise exception
 
     return movie_file_path
+
+
+def build_playlist_movie(playlist, person_id):
+    """
+    Build the movie of the given playlist with the size and the fps of its
+    project, on the job queue if one is enabled: the person gets an email when
+    it is ready. Return the build job. If the playlist has no movie, raise
+    WrongParameterException. If a build of this playlist is in the queue,
+    raise PlaylistBuildInProgressException.
+    """
+    shots = [
+        {"preview_file_id": entry.get("preview_file_id")}
+        for entry in playlist["shots"] or []
+    ]
+    if not playlists_service.playlist_previews(shots, only_movies=True):
+        raise WrongParameterException(
+            "No movie preview to build in this playlist"
+        )
+    remote = config.ENABLE_JOB_QUEUE and config.ENABLE_JOB_QUEUE_REMOTE
+    # The remote worker cannot access the local files of the web app.
+    if remote and config.FS_BACKEND not in ["s3", "swift"]:
+        raise WrongParameterException(
+            "Remote job queue requires s3 or swift backend"
+        )
+    project = projects_service.get_project(playlist["project_id"])
+    width, height = preview_files_service.get_preview_file_dimensions(project)
+    params = EncodingParameters(
+        width=width,
+        height=height,
+        fps=preview_files_service.get_preview_file_fps(project),
+    )
+
+    job = start_build_job(playlist)
+    if not config.ENABLE_JOB_QUEUE:
+        return build_playlist_movie_file(
+            playlist, job, shots, params, remote=False
+        )
+    try:
+        queue_store.job_queue.enqueue(
+            build_playlist_job,
+            args=(playlist, job, shots, params, person_id, False, remote),
+            job_timeout=config.JOB_QUEUE_TIMEOUT,
+            unique=True,
+            job_id=f"build_playlist_{playlist['id']}",
+            result_ttl=60,
+            failure_ttl=60,
+            on_failure=end_build_on_job_failure,
+        )
+    except DuplicateJobError:
+        remove_build_job(playlist, job["id"])
+        raise PlaylistBuildInProgressException()
+    except Exception:
+        remove_build_job(playlist, job["id"])
+        raise
+    return job
 
 
 def start_build_job(playlist):
@@ -379,7 +427,7 @@ def end_build_job(playlist, job, success, message=None):
 
     build_job = BuildJob.get(job["id"])
     if build_job is None:
-        current_app.logger.warning(
+        logger.warning(
             f"Build job {job['id']} was deleted while running, "
             "its movie is discarded."
         )
@@ -405,10 +453,8 @@ def end_build_on_job_failure(job, connection, exc_type, exc_value, traceback):
     RQ failure callback for build_playlist_job: end the build job. Without it,
     a worker that is killed leaves the build on "running" forever.
     """
-    from zou.app import app
-
     playlist, build_job_dict = job.args[:2]
-    with app.app_context():
+    with flask_utils.app_context():
         build_job = BuildJob.get(build_job_dict["id"])
         # A build that failed by itself is already ended.
         if build_job is not None and build_job.status == "running":
@@ -430,14 +476,12 @@ def build_playlist_job(playlist, job, shots, params, person_id, full, remote):
     job = build_playlist_movie_file(playlist, job, shots, params, remote)
 
     if job.get("status") == "succeeded":
-        from zou.app import app
-
-        with app.app_context():
+        with flask_utils.app_context():
             try:
                 _send_build_email(playlist, job, person_id)
             except Exception:
                 # The movie is stored: the build did not fail.
-                app.logger.error(
+                logger.error(
                     f"Unable to send the build email of {playlist['id']}",
                     exc_info=True,
                 )
@@ -552,9 +596,7 @@ def remove_build_job_files(job_dict):
     try:
         file_store.remove_movie("playlists", build_job_id)
     except Exception:
-        current_app.logger.error(
-            f"Playlist file can't be deleted: {build_job_id}"
-        )
+        logger.error(f"Playlist file can't be deleted: {build_job_id}")
     return movie_file_path
 
 

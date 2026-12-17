@@ -3,10 +3,8 @@ from flask_jwt_extended import jwt_required
 from sqlalchemy.exc import IntegrityError, StatementError
 
 from zou.app.blueprints.crud.base import (
-    UNIQUE_VIOLATION_MESSAGE,
     BaseModelResource,
     BaseModelsResource,
-    build_db_error_message,
     check_date_fields,
     get_json_object,
 )
@@ -29,6 +27,10 @@ from zou.app.services import (
     user_service,
 )
 from zou.app.utils import events, fields, permissions
+from zou.app.utils.dbhelpers import (
+    UNIQUE_VIOLATION_MESSAGE,
+    build_db_error_message,
+)
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/task.yml")
@@ -64,8 +66,24 @@ class TasksResource(BaseModelsResource, ArgsMixin):
                 query,
                 user_service.build_related_projects_filter(),
                 user_service.get_project_ids_with_roles("vendor"),
+                user_service.get_project_ids_with_roles("client"),
             )
         return query
+
+    def get_filterable_column_names(self):
+        """
+        A client gets the studio fields of a task blank. Without this, the
+        filters tell their values: ?estimation=960 gives only the tasks that
+        match.
+        """
+        names = super().get_filterable_column_names()
+        if not user_service.get_project_ids_with_roles("client"):
+            return names
+        return [
+            name
+            for name in names
+            if name not in entities_service.CLIENT_BLANK_TASK_VALUES
+        ]
 
     def serialize_list(self, entries, relations=False):
         tasks = super().serialize_list(entries, relations=relations)
@@ -207,10 +225,12 @@ class TasksResource(BaseModelsResource, ArgsMixin):
 class TaskResource(BaseModelResource, ArgsMixin):
     def __init__(self):
         BaseModelResource.__init__(self, Task)
+        # The update check reads the stored task only: without this, a body
+        # could point the task to an entity of another project.
+        self.protected_fields.append("entity_id")
 
     def check_read_permissions(self, task):
-        permissions_service.check_project_access(task["project_id"])
-        permissions_service.check_entity_access(task["entity_id"])
+        permissions_service.check_task_access(task["id"])
 
     def clean_get_result(self, task):
         # This runs after the read check found the role on the project.

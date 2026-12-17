@@ -39,6 +39,16 @@ class WorkingFileTestCase(ApiDBTestCase):
         self.log_in_vendor()
         self.get("data/working-files", 403)
 
+    def test_a_client_or_a_vendor_of_the_project_lists_no_file(self):
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        projects_service.add_team_member(self.project_id, artist_id)
+        self.log_in_cg_artist()
+        for role in ["client", "vendor"]:
+            projects_service.update_team_member_role(
+                self.project_id, artist_id, role
+            )
+            self.assertEqual(self.get("data/working-files"), [])
+
     def test_get_working_file(self):
         self.generate_fixture_user_cg_artist()
         user_cg_artist_id = self.user_cg_artist["id"]

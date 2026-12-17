@@ -202,10 +202,13 @@ class PersonReadTestCase(PersonsTestCase):
 
     def test_is_jti_revoked(self):
         """
-        A bot or api token carries its jti on the person row: dropping it
-        there is what revokes the token.
+        A bot token carries its jti on the person row: dropping it there is
+        what revokes the token. The token of an account that is not a bot
+        (an old person API token) is refused.
         """
         self.person.update({"jti": "a-token-id"})
+        self.assertTrue(persons_service.is_jti_revoked("a-token-id"))
+        self.person.update({"is_bot": True})
         self.assertFalse(persons_service.is_jti_revoked("a-token-id"))
         self.assertTrue(persons_service.is_jti_revoked("another-token-id"))
 

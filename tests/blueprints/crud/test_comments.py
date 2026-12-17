@@ -1,5 +1,6 @@
 from tests.base import ApiDBTestCase
 from zou.app import db
+from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.comment import Comment
 from zou.app.models.event import ApiEvent
 from zou.app.services import (
@@ -64,6 +65,30 @@ class CommentTestCase(ApiDBTestCase):
         comment_again = self.get(path)
         self.assertEqual(comment_again["object_id"], comment["object_id"])
         self.assertEqual(comment_again["text"], "Moved")
+
+    def test_an_update_leaves_the_linked_records_alone(self):
+        owner, other = self.comments[0], self.comments[1]
+        attachment = AttachmentFile.create(
+            name="notes.txt", extension="txt", size=1, comment_id=owner["id"]
+        )
+        path = f"data/comments/{other['id']}"
+        self.put(
+            path,
+            {
+                "text": "Edited",
+                "attachment_files": [str(attachment.id)],
+                "acknowledgements": [str(self.person.id)],
+                "replies": [{"person_id": str(self.person.id), "text": "Ok"}],
+            },
+        )
+        comment = self.get(path)
+        self.assertEqual(comment["text"], "Edited")
+        self.assertEqual(comment["attachment_files"], [])
+        self.assertEqual(comment["acknowledgements"], [])
+        self.assertEqual(comment["replies"], [])
+        self.assertEqual(
+            str(AttachmentFile.get(attachment.id).comment_id), owner["id"]
+        )
 
     def test_a_status_edit_reaches_the_memoized_news(self):
         """

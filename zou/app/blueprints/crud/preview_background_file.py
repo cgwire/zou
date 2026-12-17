@@ -97,10 +97,18 @@ class PreviewBackgroundFileResource(BaseModelResource):
                 )
         return data
 
+    def pre_update(self, instance_dict, data):
+        self.was_default = instance_dict["is_default"]
+        return data
+
     def post_update(self, instance_dict, data):
-        if instance_dict["is_default"]:
+        # Without its file, a background takes the flag at its upload instead.
+        # Any save of a background that was already the default, a rename
+        # included, must not take the flag from a new default still waiting
+        # for its file.
+        if instance_dict["is_default"] and instance_dict["extension"]:
             files_service.reset_default_preview_background_files(
-                instance_dict["id"]
+                instance_dict["id"], keep_waiting=self.was_default
             )
         files_service.clear_preview_background_file_cache(instance_dict["id"])
         return instance_dict

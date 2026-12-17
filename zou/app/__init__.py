@@ -1,3 +1,4 @@
+import os
 import traceback
 
 from babel.core import UnknownLocaleError
@@ -22,6 +23,7 @@ from zou.app.exceptions import (
     ModelWithRelationsDeletionException,
     PersonNotFoundException,
     PreviewProcessingFailedException,
+    TooManyLoginFailedAttempts,
     TwoFactorAuthenticationRequiredException,
     WrongIdFormatException,
     WrongParameterException,
@@ -30,7 +32,7 @@ from zou.app.exceptions import (
 from zou.app.indexer import indexing
 from zou.app.stores import auth_tokens_store, config_store, file_store
 from zou.app.swagger import configure_openapi_route
-from zou.app.utils import cache, fs, media_slots, monitoring
+from zou.app.utils import cache, media_slots, monitoring
 from zou.app.utils.fido import get_fido_server
 from zou.app.utils.flask_utils import (
     ORJSONProvider,
@@ -39,6 +41,9 @@ from zou.app.utils.flask_utils import (
 )
 from zou.app.utils.oidc import oidc_client_for
 from zou.app.utils.saml import saml_client_for
+
+ADMIN_TOKEN_MIN_LENGTH = 32
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 # The extensions have no app at creation: create_app() attaches them to
 # an app. The models use `db.Model`, which does not need an app. Thus the
@@ -166,6 +171,21 @@ def indexer_key_error(error):
     return server_error(error)
 
 
+def too_many_login_failures(error):
+    """
+    Answer a lockout as the login route does, for the routes that check a
+    second factor again.
+    """
+    return (
+        jsonify(
+            error=True,
+            too_many_failed_login_attemps=True,
+            message="Too many failed login attempts, retry in a few minutes.",
+        ),
+        400,
+    )
+
+
 def two_factor_auth_required(error):
     return (
         jsonify(
@@ -198,12 +218,25 @@ def server_error(error):
     return jsonify(error=True, message="Internal server error."), 500
 
 
+def limit_body_size():
+    """
+    Apply the limit of the JSON bodies to each request that is not a file
+    upload. The limit of the uploads is MAX_CONTENT_LENGTH.
+    """
+    limit = current_app.config["MAX_JSON_CONTENT_LENGTH"]
+    if not limit or request.mimetype == "multipart/form-data":
+        return
+    upload_limit = current_app.config["MAX_CONTENT_LENGTH"]
+    request.max_content_length = min(limit, upload_limit or limit)
+
+
 def register_error_handlers(app):
     """
     Register the request lifecycle hooks and the JSON error handlers on
     the given app.
     """
     app.teardown_appcontext(shutdown_session)
+    app.before_request(limit_body_size)
     app.after_request(set_security_headers)
     app.register_error_handler(404, page_not_found)
     app.register_error_handler(HTTPException, http_error)
@@ -231,6 +264,9 @@ def register_error_handlers(app):
     )
     app.register_error_handler(MeilisearchApiError, indexer_key_error)
     app.register_error_handler(
+        TooManyLoginFailedAttempts, too_many_login_failures
+    )
+    app.register_error_handler(
         TwoFactorAuthenticationRequiredException, two_factor_auth_required
     )
     app.register_error_handler(Exception, server_error)
@@ -243,7 +279,7 @@ def configure_auth():
     The blocklist check:
 
     - reads the person tokens in the Redis token store;
-    - reads the bot and API tokens through the jti saved on the person;
+    - reads the bot tokens through the jti saved on the bot;
     - counts a token as revoked if it has no jti or an unknown identity
       type.
 
@@ -256,7 +292,10 @@ def configure_auth():
     - while the 2FA setup is pending, each route outside the auth routes.
     """
     from zou.app.services import persons_service, preview_accounts_service
-    from zou.app.services.auth_service import logout
+    from zou.app.services.auth_service import (
+        is_two_factor_setup_missing,
+        logout,
+    )
     from zou.app.utils import permissions
 
     def check_active_identity(identity, identity_type, jti, refresh_jti=None):
@@ -275,8 +314,8 @@ def configure_auth():
             return True
         identity_type = payload.get("identity_type")
         if identity_type == "person":
-            return auth_tokens_store.is_revoked(jti)
-        elif identity_type in ["bot", "person_api"]:
+            return auth_tokens_store.is_session_revoked(payload)
+        elif identity_type == "bot":
             return persons_service.is_jti_revoked(jti)
         else:
             return True
@@ -307,7 +346,13 @@ def configure_auth():
             if request.method not in ("GET", "HEAD", "OPTIONS"):
                 raise permissions.PermissionDenied
 
-        if payload.get("requires_2fa_setup"):
+        # The claim tells only the state of the account at the login. An
+        # older session, or one from before the policy, does not have it.
+        if payload.get("requires_2fa_setup") or (
+            identity_type == "person"
+            and not payload.get("skip_2fa_setup")
+            and is_two_factor_setup_missing(identity, current_app)
+        ):
             allowed_paths = {
                 "/auth/totp",
                 "/auth/email-otp",
@@ -334,7 +379,9 @@ def load_api(app, with_plugins=True):
 
     api.configure(app, with_plugins=with_plugins)
 
-    fs.mkdir_p(app.config["TMP_DIR"])
+    # The uploads and the cached previews go there, by default under /tmp,
+    # which all the accounts of the host share.
+    os.makedirs(app.config["TMP_DIR"], mode=0o700, exist_ok=True)
     configure_auth()
 
 
@@ -381,7 +428,7 @@ def create_app(config_object=config, with_plugins=True):
 
     app.secret_key = app.config["SECRET_KEY"]
     jwt.init_app(app)
-    cache.cache.init_app(app)
+    cache.init_app(app)
     mail.init_app(app)
     swagger = Swagger(
         app,
@@ -414,6 +461,7 @@ def create_app(config_object=config, with_plugins=True):
     config_store.sync_config()
     load_api(app, with_plugins=with_plugins)
     warn_about_overridden_settings(app, config_object)
+    warn_about_unsafe_settings(app, config_object)
 
     return app
 
@@ -451,6 +499,61 @@ def warn_about_overridden_settings(app, config_object):
             "runs on a remote worker which reads the source movie from the "
             "object storage: source movies are uploaded there anyway."
         )
+
+
+def warn_about_unsafe_settings(app, config_object):
+    """
+    Log a warning for each setting that opens the instance more than its
+    admin probably wants. Do not stop the boot: the existing deployments must
+    still start.
+    """
+    token = config_object.ADMIN_TOKEN
+    tmp_dir = config_object.TMP_DIR
+    is_remote_database = config_object.DATABASE["host"] not in LOCAL_HOSTS
+    for is_unsafe, message in [
+        (
+            token and len(token) < ADMIN_TOKEN_MIN_LENGTH,
+            f"ADMIN_TOKEN is shorter than {ADMIN_TOKEN_MIN_LENGTH} "
+            "characters. Its route has no login: use a long random value.",
+        ),
+        (
+            config_object.SECRET_KEY == "mysecretkey"
+            and config_object.DEBUG
+            and config_object.DEBUG_HOST not in LOCAL_HOSTS,
+            "SECRET_KEY has its public default value and DEBUG_HOST is open "
+            "to the network: anyone there can log in as an admin.",
+        ),
+        (
+            config_object.AUTH_STRATEGY == "auth_local_no_password",
+            "AUTH_STRATEGY is auth_local_no_password: anyone who knows an "
+            "email address can log in.",
+        ),
+        (
+            "*" in config_object.CORS_ALLOWED_ORIGINS,
+            "CORS_ALLOWED_ORIGINS contains *: any web site can call the API.",
+        ),
+        (
+            config_object.MAIL_DEBUG_BODY,
+            "MAIL_DEBUG_BODY is on: the password reset links go to the logs.",
+        ),
+        (
+            config_object.MIN_PASSWORD_LENGTH < 8,
+            "MIN_PASSWORD_LENGTH is below 8 characters.",
+        ),
+        (
+            config_object.DATABASE["password"] == "mysecretpassword"
+            and is_remote_database,
+            "DB_PASSWORD has its public default value.",
+        ),
+        (
+            os.path.exists(tmp_dir)
+            and os.getuid() not in (0, os.stat(tmp_dir).st_uid),
+            f"TMP_DIR ({tmp_dir}) belongs to another account of the host, "
+            "which can read and replace the uploads.",
+        ),
+    ]:
+        if is_unsafe:
+            app.logger.warning(message)
 
 
 def __getattr__(name):

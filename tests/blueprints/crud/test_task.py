@@ -66,6 +66,11 @@ class TaskTestCase(ApiDBTestCase):
         tasks = self.get("data/tasks")
         self.assertEqual(len(tasks), 3)
         self.assertEqual({task["assigner_id"] for task in tasks}, {None})
+        for query in ["estimation=0", f"assignees={artist_id}"]:
+            self.get(f"data/tasks?{query}", 400)
+        self.assertEqual(
+            len(self.get(f"data/tasks?project_id={self.project.id}")), 3
+        )
 
     def test_create_task(self):
         data = {
@@ -193,6 +198,12 @@ class TaskTestCase(ApiDBTestCase):
         task_again = self.get(f"data/tasks/{task['id']}")
         self.assertEqual(data["name"], task_again["name"])
         self.put_404(f"data/tasks/{fields.gen_uuid()}", data)
+
+    def test_a_task_stays_on_its_entity(self):
+        foreign = self.generate_fixture_sequence_standard()
+        path = f"data/tasks/{self.tasks[0].id}"
+        self.put(path, {"entity_id": str(foreign.id)})
+        self.assertEqual(self.get(path)["entity_id"], str(self.asset.id))
 
     def test_a_status_set_on_the_task_sets_its_dates(self):
         done_status = self.generate_fixture_task_status_done()

@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shutil
 import uuid
 from unittest import mock
 from zipfile import ZipFile
@@ -24,13 +25,14 @@ from zou.app.models.task import Task
 from zou.app.models.task_status import TaskStatus
 from zou.app.services import (
     comments_service,
+    files_service,
     playlist_sharing_service,
     preview_file_states_service as states_service,
     projects_service,
     tasks_service,
 )
 from zou.app.stores import file_store
-from zou.app.utils import fs
+from zou.app.utils import cache
 
 # Share-link passwords are hashed with bcrypt; the verification path must
 # not be patched to always-True here.
@@ -481,6 +483,39 @@ class SharedRevisionTestCase(BaseSharedRevisionTestCase):
             PreviewFile.get(self.pinned.id).annotations, annotations
         )
 
+    def test_what_a_guest_stores_is_bounded(self):
+        link = self.post(self.share_path(), {}, 201)
+        self.log_out()
+        guest_path = self.shared_path(link["token"], "/guest")
+        self.post(guest_path, {"first_name": "x" * 81}, 400)
+        guest = self.post(guest_path, {"first_name": "Reviewer"}, 201)
+        comment = {
+            "guest_id": guest["id"],
+            "task_id": str(self.task.id),
+            "task_status_id": str(self.task_status.id),
+        }
+        comment_path = self.shared_path(link["token"], "/comments")
+        self.post(comment_path, {**comment, "text": "x" * 20_001}, 400)
+        self.post(
+            comment_path,
+            {**comment, "checklist": [{"text": "x" * 20_000}]},
+            400,
+        )
+        stroke = {"time": 1, "drawing": {"objects": [{"id": "x" * 500}]}}
+        body = {
+            "guest_id": guest["id"],
+            "preview_file_id": str(self.pinned.id),
+            "additions": [stroke],
+        }
+        with mock.patch(
+            "zou.app.services.preview_annotations_service"
+            ".MAX_GUEST_ANNOTATIONS_SIZE",
+            500,
+        ):
+            self.put(
+                self.shared_path(link["token"], "/annotations"), body, 400
+            )
+
     def test_a_guest_object_stored_with_a_list_as_id_is_skipped(self):
         """
         An object of the guest stored with a list as ID made each later
@@ -543,6 +578,35 @@ class GuestTestCase(PlaylistSharingTestCase):
         )
         self.assertEqual(guest["first_name"], "John")
         self.assertTrue(guest["is_guest"])
+
+    def test_the_id_of_a_guest_is_not_enough_to_write_as_them(self):
+        link = self.post(self.share_path(), {}, 201)
+        self.log_out()
+        guest_path = self.shared_path(link["token"], "/guest")
+        comment_path = self.shared_path(link["token"], "/comments")
+        guest = self.post(guest_path, {"first_name": "Ann"}, 201)
+        body = {
+            "guest_id": guest["id"],
+            "task_id": str(self.task.id),
+            "task_status_id": str(self.task_status.id),
+            "text": "mine",
+        }
+        comment = self.post(comment_path, body, 201)
+        self.post(guest_path, {"guest_id": guest["id"]}, 200)
+
+        self.app.delete_cookie("session")
+        self.post(guest_path, {"guest_id": guest["id"]}, 403)
+        self.post(comment_path, body, 403)
+        self.put(
+            f"{comment_path}/{comment['id']}", {**body, "text": "fake"}, 403
+        )
+        self.delete(
+            f"{comment_path}/{comment['id']}?guest_id={guest['id']}", 403
+        )
+
+        # A guest from before the rule has no proof to present.
+        old_guest = playlist_sharing_service.create_guest(link["token"], "Old")
+        self.post(guest_path, {"guest_id": old_guest["id"]}, 200)
 
     def test_a_link_has_a_maximum_number_of_guests(self):
         link, other_link = [
@@ -659,12 +723,12 @@ class GuestCommentTestCase(PlaylistSharingTestCase):
     may not set, another guest's comment or attachment.
     """
 
-    def guest_on_a_share_link(self, can_comment=True, first_name="Reviewer"):
+    def guest_on_a_share_link(self, first_name="Reviewer"):
         """
         A share link and a guest signed in on it. Leaves the caller logged
         out, which is the state a guest works in.
         """
-        link = self.post(self.share_path(), {"can_comment": can_comment}, 201)
+        link = self.post(self.share_path(), {"can_comment": True}, 201)
         self.log_out()
         guest = self.post(
             self.shared_path(link["token"], "/guest"),
@@ -701,6 +765,19 @@ class GuestCommentTestCase(PlaylistSharingTestCase):
         link, guest = self.guest_on_a_share_link()
         comment = self.post_guest_comment(link, guest)
         self.assertEqual(comment["text"], "Great work!")
+
+    def test_a_hashtag_of_a_guest_stays_on_the_shared_task(self):
+        sibling = Task.create(
+            name="Modeling",
+            project_id=self.project.id,
+            task_type_id=self.task_type_modeling.id,
+            task_status_id=self.task_status.id,
+            entity_id=self.asset.id,
+        )
+        link, guest = self.guest_on_a_share_link()
+        self.post_guest_comment(link, guest, text="Great #all")
+        self.assertEqual(len(Comment.get_all_by(object_id=self.task.id)), 1)
+        self.assertEqual(Comment.get_all_by(object_id=sibling.id), [])
 
     def test_guest_comment_rejects_foreign_guest(self):
         """
@@ -873,8 +950,14 @@ class GuestCommentTestCase(PlaylistSharingTestCase):
         )
 
     def test_guest_comment_disabled(self):
-        link, guest = self.guest_on_a_share_link(can_comment=False)
+        link, guest = self.guest_on_a_share_link()
+        PlaylistShareLink.get(link["id"]).update({"can_comment": False})
         self.post_guest_comment(link, guest, code=403, text="Should fail")
+        self.post(
+            self.shared_path(link["token"], "/guest"),
+            {"first_name": "Late"},
+            403,
+        )
 
     def _guest_comment(self, first_name="Reviewer"):
         """
@@ -979,6 +1062,65 @@ class GuestCommentTestCase(PlaylistSharingTestCase):
         result = self._attach_to_guest_comment(link, guest, comment)
         self.assertEqual(len(result["attachment_files"]), 1)
         self.assertEqual(result["attachment_files"][0]["name"], "th01.png")
+
+    def test_the_page_shows_a_picture_and_downloads_the_other_files(self):
+        """
+        The share link needs no account and the mimetype comes from the
+        uploader: anything that the browser could run in the origin of Kitsu
+        is a download.
+        """
+        link, guest, comment = self._guest_comment()
+        attachment_id = self._attach_to_guest_comment(link, guest, comment)[
+            "attachment_files"
+        ][0]["id"]
+        path = self.shared_path(
+            link["token"], f"/attachment-files/{attachment_id}/file/th01.png"
+        )
+        for mimetype, disposition in (
+            ("image/png", "inline"),
+            ("text/html", "attachment"),
+        ):
+            with self.subTest(mimetype):
+                AttachmentFile.get(attachment_id).update(
+                    {"mimetype": mimetype}
+                )
+                cache.clear()
+                response = self.app.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(
+                    response.headers["Content-Disposition"].startswith(
+                        disposition
+                    )
+                )
+                self.assertIn("private", response.headers["Cache-Control"])
+
+    def test_the_attachments_of_a_guest_are_limited(self):
+        link, guest, comment = self._guest_comment()
+        path = self.shared_path(
+            link["token"], f"/comments/{comment['id']}/attachments"
+        )
+
+        def attach(nb_files, size=1):
+            data = {
+                f"file-{index}": (io.BytesIO(b"a" * size), f"{index}.txt")
+                for index in range(nb_files)
+            }
+            return self.app.post(
+                path, data={**data, "guest_id": guest["id"]}
+            ).status_code
+
+        with mock.patch.object(
+            playlist_sharing_service, "MAX_GUEST_ATTACHMENT_SIZE", 1000
+        ):
+            self.assertEqual(attach(1, size=1001), 400)
+            self.assertEqual(attach(1, size=20_000), 413)
+            self.assertEqual(attach(9, size=1), 201)
+            self.assertEqual(attach(2), 400)
+            self.assertEqual(attach(1), 201)
+        self.assertEqual(
+            AttachmentFile.query.filter_by(comment_id=comment["id"]).count(),
+            10,
+        )
 
     def test_the_comment_list_carries_guest_attachments(self):
         """
@@ -1245,7 +1387,7 @@ class SharedAvatarTestCase(PlaylistSharingTestCase):
 
     def tearDown(self):
         super().tearDown()
-        fs.rm_rf(TEST_FOLDER)
+        shutil.rmtree(TEST_FOLDER, ignore_errors=True)
 
     def give_an_avatar(self, person_id):
         self.upload_file(
@@ -1392,11 +1534,7 @@ class SharedFileServingTestCase(PlaylistSharingTestCase):
         matched ``.mp4`` and 404'd for every other extension.
         """
         preview_file, payload = self._attach_zip_preview_to_playlist()
-        link = self.post(
-            self.share_path(),
-            {},
-            201,
-        )
+        link = self.post(self.share_path(), {"can_download": True}, 201)
         self.log_out()
         response = self.app.get(
             self.shared_path(
@@ -1430,13 +1568,40 @@ class SharedFileServingTestCase(PlaylistSharingTestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_a_single_file_download_needs_the_link_setting(self):
+        preview_file, _ = self._attach_zip_preview_to_playlist()
+        link = self.post(self.share_path(), {}, 201)
+        self.log_out()
+        for suffix in (
+            f"/preview-files/{preview_file.id}/download",
+            f"/pictures/originals/preview-files/{preview_file.id}.zip",
+            # The page shows these types, but the stored file is the zip.
+            f"/pictures/originals/preview-files/{preview_file.id}.gif",
+            f"/pictures/originals/preview-files/{preview_file.id}.pdf",
+        ):
+            with self.subTest(suffix=suffix):
+                response = self.app.get(
+                    self.shared_path(link["token"], suffix)
+                )
+                self.assertEqual(response.status_code, 403)
+
+        # The page shows the pictures and the sounds from this route.
+        preview_file.update({"extension": "wav"})
+        files_service.clear_preview_file_cache(str(preview_file.id))
+        response = self.app.get(
+            self.shared_path(
+                link["token"], f"/preview-files/{preview_file.id}/download"
+            )
+        )
+        self.assertEqual(response.status_code, 200)
+
     def test_a_preview_the_playlist_does_not_carry_is_refused(self):
         """
         A valid share token opens the playlist, not the production behind
         it: a preview file the playlist does not carry stays out, whichever
         route asks for it.
         """
-        link = self.post(self.share_path(), {}, 201)
+        link = self.post(self.share_path(), {"can_download": True}, 201)
         self.log_out()
         cases = {
             "the download route": (
@@ -1492,11 +1657,7 @@ class SharedFileServingTestCase(PlaylistSharingTestCase):
             file_store.remove_file, "previews", str(sibling.id), force=True
         )
 
-        link = self.post(
-            self.share_path(),
-            {},
-            201,
-        )
+        link = self.post(self.share_path(), {"can_download": True}, 201)
         self.log_out()
         response = self.app.get(
             self.shared_path(
@@ -1520,11 +1681,7 @@ class SharedFileServingTestCase(PlaylistSharingTestCase):
             task_id=positioned.task_id,
             person_id=self.person.id,
         )
-        link = self.post(
-            self.share_path(),
-            {},
-            201,
-        )
+        link = self.post(self.share_path(), {"can_download": True}, 201)
         self.log_out()
         response = self.app.get(
             self.shared_path(

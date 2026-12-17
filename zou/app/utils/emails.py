@@ -1,6 +1,7 @@
 import logging
 import re
 import smtplib
+import threading
 from email import charset as email_charset
 from html.parser import HTMLParser
 from io import StringIO
@@ -44,6 +45,8 @@ def send_email(
     if app.config["MAIL_DEBUG_BODY"]:
         logger.info(body)
     if app.config["MAIL_ENABLED"]:
+        # Only here: the end of a context removes the session, which the tests
+        # share with the thread of send_email_in_background.
         with app.app_context():
             try:
                 mail_default_sender = app.config["MAIL_DEFAULT_SENDER"]
@@ -77,6 +80,17 @@ def send_email(
                     app.logger.error(
                         f"Failed to send email to {recipient}", exc_info=True
                     )
+
+
+def send_email_in_background(*args, **kwargs):
+    """
+    Same as send_email, without a wait for the SMTP server. Use it on the
+    public routes: the duration of the answer must not tell that an account
+    exists.
+    """
+    threading.Thread(
+        target=send_email, args=args, kwargs=kwargs, daemon=True
+    ).start()
 
 
 def is_recipient_refusal(exception):

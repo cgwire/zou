@@ -216,6 +216,10 @@ class BuildJobNotFoundException(NotFound):
     pass
 
 
+class PlaylistBuildInProgressException(Exception):
+    pass
+
+
 class PlaylistNotFoundException(NotFound):
     pass
 

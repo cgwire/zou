@@ -1,7 +1,7 @@
 import uuid
 
 from tests.base import ApiDBTestCase
-from zou.app.services import projects_service
+from zou.app.services import comments_service, projects_service
 
 
 class PlaylistCsvExportTestCase(ApiDBTestCase):
@@ -62,3 +62,24 @@ class PlaylistCsvExportTestCase(ApiDBTestCase):
         )
         self.log_in_cg_artist()
         self.get_raw(f"/export/csv/playlists/{self.playlist.id}", 403)
+
+    def test_a_client_reads_no_internal_comment(self):
+        self.generate_fixture_user_client()
+        self.playlist.update({"for_client": True})
+        projects_service.add_team_member(
+            self.project.id, self.user_client["id"]
+        )
+        for text, for_client in [("published", True), ("internal", False)]:
+            comments_service.new_comment(
+                self.shot_task.id,
+                self.shot_task.task_status_id,
+                self.user["id"],
+                text,
+                for_client=for_client,
+            )
+        path = f"/export/csv/playlists/{self.playlist.id}"
+        self.assertIn("internal", self.get_raw(path))
+        self.log_in_client()
+        content = self.get_raw(path)
+        self.assertIn("published", content)
+        self.assertNotIn("internal", content)
