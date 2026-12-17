@@ -1,5 +1,7 @@
+import time
 import unittest
 import uuid
+from unittest import mock
 
 from zou.app.utils import cache
 
@@ -31,6 +33,16 @@ class CacheTestCase(unittest.TestCase):
         # calls, a random draw repeats one time in 49.
         self.called += 1
         return f"{entity_id}-{self.called}"
+
+    def test_results_do_not_expire_together(self):
+        now = time.time()
+        with mock.patch("cachelib.simple.time", lambda: now):
+            self.memoized_function3("first")
+            now += 49
+            recent = self.memoized_function3("recent")
+            now += 2
+            self.assertEqual(self.memoized_function3("recent"), recent)
+            self.assertEqual(self.memoized_function3("first"), "first-3")
 
     def test_memoize_normalizes_uuid_arguments(self):
         entity_id = uuid.uuid4()

@@ -23,8 +23,22 @@ logger = logging.getLogger(__name__)
 
 cache = None
 
+
+class PermanentVersionCache(Cache):
+    """
+    A cache whose version keys never expire. The key of each memoized result
+    contains the version of its function. flask-caching gives to this version
+    the TTL of the function: when it expired, all the results of the function
+    were lost at the same time, also the ones stored a second before.
+    """
+
+    def _memoize_version(self, f, *args, **kwargs):
+        kwargs["timeout"] = 0
+        return super()._memoize_version(f, *args, **kwargs)
+
+
 if config.CACHE_TYPE is not None:
-    cache = Cache(config={"CACHE_TYPE": config.CACHE_TYPE})
+    cache = PermanentVersionCache(config={"CACHE_TYPE": config.CACHE_TYPE})
 else:
     try:
         redis_cache = redis.StrictRedis(
@@ -36,7 +50,7 @@ else:
             socket_timeout=None,
         )
         redis_cache.get("test")
-        cache = Cache(
+        cache = PermanentVersionCache(
             config={
                 "CACHE_TYPE": "redis",
                 "CACHE_REDIS_HOST": config.KEY_VALUE_STORE["host"],
@@ -57,7 +71,7 @@ else:
             "BROKEN across processes: stale data may be served. Fix the "
             "Redis connection or set CACHE_TYPE explicitly."
         )
-        cache = Cache(config={"CACHE_TYPE": "simple"})
+        cache = PermanentVersionCache(config={"CACHE_TYPE": "simple"})
 
 
 def _normalize_cache_arguments(args, kwargs):
@@ -125,8 +139,9 @@ def memoize_function_single_flight(timeout=120):
             key = cached_func.make_cache_key(
                 cached_func.uncached, *args, **kwargs
             )
-            if cache.get(key) is not None:
-                return cached_func(*args, **kwargs)
+            result = cache.get(key)
+            if result is not None:
+                return result
             with with_lock(f"single-flight-{key}"):
                 return cached_func(*args, **kwargs)
 
