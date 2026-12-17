@@ -573,7 +573,6 @@ def update_asset(asset_id, data, index=True):
     asset.update(data)
 
     if index:
-        index_service.remove_asset_index(asset_id)
         index_service.index_asset(asset)
     events.emit(
         "asset:update",

@@ -50,14 +50,16 @@ def get_shot_index():
 
 def _index_entry(get_entry_index, prepare_entry, entry):
     """
-    Build the document for the given entry and push it to its index. If the
-    indexer is absent or cannot be reached, ignore the error: indexation
-    must never break the request that started it.
+    Build the document for the given entry and push it to its index. Do not
+    wait for Meilisearch. A new document replaces the document with the same
+    ID, thus an updated entry does not need a removal first. If the indexer
+    is absent or cannot be reached, ignore the error: indexation must never
+    break the request that started it.
     """
     try:
         index = get_entry_index()
         document = prepare_entry(entry)
-        indexing.index_document(index, document)
+        indexing.index_documents(index, [document], wait=False)
         return document
     except indexing.IndexerNotInitializedError:
         pass

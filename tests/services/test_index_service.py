@@ -49,6 +49,7 @@ class SearchTestCase(ApiDBTestCase):
         self.generate_fixture_asset_character("L'ustensile")
         self.project_ids = [str(self.project.id)]
         self.asset_type_id = str(self.asset_type.id)
+        self.wait_for_the_indexer()
         index_service.reset_index()
 
     def test_search_assets_exact(self):
@@ -313,7 +314,7 @@ class WithoutIndexerTestCase(ApiDBTestCase):
         ):
             with patch.object(
                 index_service.indexing,
-                "index_document",
+                "index_documents",
                 side_effect=ConnectionError("indexer is down"),
             ):
                 self.assertEqual(index_service.index_asset(self.asset), {})
@@ -325,6 +326,18 @@ class WithoutIndexerTestCase(ApiDBTestCase):
                 self.assertEqual(
                     index_service.remove_asset_index(str(self.asset.id)), {}
                 )
+
+    def test_an_update_does_not_wait_for_the_indexer(self):
+        with (
+            patch.object(index_service.indexing, "get_index") as get_index,
+            patch.object(index_service.indexing, "get_client") as get_client,
+        ):
+            assets_service.update_asset(str(self.asset.id), {"name": "Hare"})
+
+        (documents,) = get_index.return_value.add_documents.call_args.args
+        self.assertIn("Hare", documents[0]["name"])
+        get_index.return_value.delete_document.assert_not_called()
+        get_client.assert_not_called()
 
     def test_a_bulk_indexation_swallows_an_indexer_that_stops_answering(self):
         # A shots import indexes in a finally: a raise there would replace

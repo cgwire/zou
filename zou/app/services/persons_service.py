@@ -744,9 +744,10 @@ def update_person(person_id, data, bypass_protected_accounts=False):
     regenerate_token = person.is_bot and "expiration_date" in data
     if regenerate_token:
         access_token = create_access_token_for_raw_person(person)
-    index_service.remove_person_index(person_id)
     if person.active:
         index_service.index_person(person)
+    else:
+        index_service.remove_person_index(person_id)
     clear_person_cache()
     events.emit("person:update", {"person_id": person_id})
     if regenerate_token:

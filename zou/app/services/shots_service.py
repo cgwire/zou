@@ -1055,7 +1055,6 @@ def update_shot(shot_id, data_dict, index=True):
     shot.update(data_dict)
 
     if index:
-        index_service.remove_shot_index(shot.id)
         index_service.index_shot(shot)
     clear_shot_cache(shot_id)
     events.emit(
