@@ -1,4 +1,4 @@
-from flask import current_app, request, send_file as flask_send_file
+from flask import current_app, request
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
@@ -10,6 +10,7 @@ from zou.app.blueprints.comments.schemas import (
     CopyClientCommentsSchema,
     MoveCommentSchema,
 )
+from zou.app.blueprints.file_responses import send_attachment_file
 from zou.app.exceptions import (
     AttachmentFileNotFoundException,
     WrongParameterException,
@@ -23,7 +24,7 @@ from zou.app.services import (
     task_types_service,
     tasks_service,
 )
-from zou.app.utils import date_helpers, http_cache, permissions, validation
+from zou.app.utils import permissions, validation
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
@@ -53,28 +54,7 @@ class DownloadAttachmentResource(MethodView):
         else:
             raise permissions.PermissionDenied()
         try:
-            file_path = attachment_files_service.get_attachment_file_path(
-                attachment_file
-            )
-            response = flask_send_file(
-                file_path,
-                conditional=True,
-                mimetype=attachment_file["mimetype"],
-                # Serve the safe raster images inline, so that the
-                # browser shows them. Send all other files as downloads.
-                # The mimetype comes unchanged from the uploader. If the
-                # route served an HTML or SVG file inline, an attacker
-                # could run code in the origin of Kitsu (stored XSS).
-                as_attachment=not comments_service.is_inline_safe_mimetype(
-                    attachment_file["mimetype"]
-                ),
-                download_name=attachment_file["name"],
-                max_age=config.CLIENT_CACHE_MAX_AGE,
-                last_modified=date_helpers.get_datetime_from_string(
-                    attachment_file["updated_at"]
-                ),
-            )
-            return http_cache.make_private(response)
+            return send_attachment_file(attachment_file)
         except Exception:
             if config.LOG_FILE_NOT_FOUND:
                 current_app.logger.error(

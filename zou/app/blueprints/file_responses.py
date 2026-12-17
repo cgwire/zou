@@ -22,6 +22,8 @@ from werkzeug.wsgi import FileWrapper as WerkzeugFileWrapper
 
 from zou.app import config
 from zou.app.services import (
+    attachment_files_service,
+    comments_service,
     files_service,
     playlist_builds_service,
     preview_file_states_service,
@@ -29,7 +31,7 @@ from zou.app.services import (
     projects_service,
 )
 from zou.app.stores import file_store
-from zou.app.utils import fs, http_cache
+from zou.app.utils import date_helpers, fs, http_cache
 
 ALLOWED_PICTURE_EXTENSION = {"jpe", "jpeg", "jpg", "png"}
 ALLOWED_MOVIE_EXTENSION = {
@@ -553,6 +555,32 @@ def send_storage_file(
     except IOError as e:
         current_app.logger.error(e)
         raise FileNotFound
+    return http_cache.make_private(response)
+
+
+def send_attachment_file(attachment_file):
+    """
+    Send the file of an attachment of a comment or of a chat message. The
+    caller checks that the user can read it.
+    """
+    response = flask_send_file(
+        attachment_files_service.get_attachment_file_path(attachment_file),
+        conditional=True,
+        mimetype=attachment_file["mimetype"],
+        # Serve the safe raster images inline, so that the browser shows
+        # them. Send all other files as downloads. The mimetype comes
+        # unchanged from the uploader, who can be a guest without account.
+        # If the route served an HTML or SVG file inline, an attacker could
+        # run code in the origin of Kitsu (stored XSS).
+        as_attachment=not comments_service.is_inline_safe_mimetype(
+            attachment_file["mimetype"]
+        ),
+        download_name=attachment_file["name"],
+        max_age=config.CLIENT_CACHE_MAX_AGE,
+        last_modified=date_helpers.get_datetime_from_string(
+            attachment_file["updated_at"]
+        ),
+    )
     return http_cache.make_private(response)
 
 

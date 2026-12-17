@@ -497,15 +497,13 @@ def add_guest_comment_attachments(comment_id, guest_id, files, token):
     return _serialize_enriched_comment(comment_id)
 
 
-def download_shared_attachment(token, attachment_id):
+def get_shared_attachment(token, attachment_id):
     """
-    Serve an attachment file of a comment that this share link shows. The
+    Return an attachment file of a comment that this share link shows. The
     comment is a guest comment, or has for_client=True, on a task of the
     playlist. If this link does not serve the attachment, raise
     ``GuestCommentNotFound``.
     """
-    from flask import send_file as flask_send_file
-
     attachment = attachment_files_service.get_attachment_file(attachment_id)
     comment_id = attachment.get("comment_id")
     if not comment_id:
@@ -534,20 +532,7 @@ def download_shared_attachment(token, attachment_id):
     if not (comment.get("for_client") or author_is_guest):
         raise GuestCommentNotFound
 
-    file_path = attachment_files_service.get_attachment_file_path(attachment)
-    return flask_send_file(
-        file_path,
-        conditional=True,
-        mimetype=attachment["mimetype"],
-        # Serve safe raster images inline. Force a download for all other
-        # files. This path has no authentication (share link) and the attacker
-        # controls the mimetype. Because of this, an inline HTML/SVG file can
-        # cause a stored XSS in the origin of Kitsu.
-        as_attachment=not comments_service.is_inline_safe_mimetype(
-            attachment["mimetype"]
-        ),
-        download_name=attachment["name"],
-    )
+    return attachment
 
 
 def remove_guest_comment_attachment(
