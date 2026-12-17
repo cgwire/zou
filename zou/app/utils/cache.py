@@ -4,17 +4,12 @@ the memoize function. The aim of this cache is to decrease the number of
 requests to the target database.
 
 SimpleCache (in memory) and Redis both pickle the values, so each hit
-is a new copy and callers cannot corrupt the cached objects. With
-SimpleCache, a deepcopy wrapper also copies the results.
+is a new copy and callers cannot corrupt the cached objects.
 
-SQLAlchemy ORM instances come back as they are, without deepcopy: a copy
-of their internal InstanceState is not safe and makes objects that
-merge() rejects as "dirty". Callers that hold ORM instances must
-session.merge() them. This makes a copy that the session owns and does
-not change the cached object.
+Callers that hold SQLAlchemy ORM instances must session.merge() them. This
+makes a copy that the session owns and does not change the cached object.
 """
 
-import copy
 import logging
 import uuid
 from functools import wraps
@@ -27,11 +22,9 @@ from zou.app import config
 logger = logging.getLogger(__name__)
 
 cache = None
-_is_simple_cache = False
 
 if config.CACHE_TYPE is not None:
     cache = Cache(config={"CACHE_TYPE": config.CACHE_TYPE})
-    _is_simple_cache = config.CACHE_TYPE in ("simple", "SimpleCache")
 else:
     try:
         redis_cache = redis.StrictRedis(
@@ -65,7 +58,6 @@ else:
             "Redis connection or set CACHE_TYPE explicitly."
         )
         cache = Cache(config={"CACHE_TYPE": "simple"})
-        _is_simple_cache = True
 
 
 def _normalize_cache_arguments(args, kwargs):
@@ -88,8 +80,7 @@ def _normalize_cache_arguments(args, kwargs):
 def memoize_function(timeout=120):
     """
     Cache the results of the decorated function for timeout seconds. The
-    key is the arguments, with UUIDs as strings. With SimpleCache, return
-    a deep copy of the cached value (except for ORM instances).
+    key is the arguments, with UUIDs as strings.
     """
 
     def decorator(func):
@@ -98,14 +89,7 @@ def memoize_function(timeout=120):
         @wraps(func)
         def wrapper(*args, **kwargs):
             args, kwargs = _normalize_cache_arguments(args, kwargs)
-            result = cached_func(*args, **kwargs)
-            if not _is_simple_cache:
-                return result
-            if hasattr(result, "_sa_instance_state"):
-                # ORM instances: a deepcopy of their InstanceState is not
-                # safe. Callers merge() them into their own session.
-                return result
-            return copy.deepcopy(result)
+            return cached_func(*args, **kwargs)
 
         def make_cache_key(f, *args, **kwargs):
             args, kwargs = _normalize_cache_arguments(args, kwargs)
