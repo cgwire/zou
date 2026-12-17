@@ -41,15 +41,6 @@ def make_key(prefix, id):
     return f"{prefix}-{id}"
 
 
-def mkdir_p(path):
-    os.makedirs(path, exist_ok=True)
-
-
-def rm_rf(path):
-    if os.path.exists(path):
-        shutil.rmtree(path)
-
-
 def rm_file(path):
     # No exists() test before: another worker can remove the file meanwhile.
     try:

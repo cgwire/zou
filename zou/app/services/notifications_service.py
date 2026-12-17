@@ -337,17 +337,6 @@ def create_assignation_notification(task_id, person_id, author_id=None):
     return notification
 
 
-def get_recent_notifications(notification_type=None):
-    """
-    Return a maximum of 100 notifications, in no specified order. This function
-    is mainly for tests.
-    """
-    query = Notification.query
-    if notification_type is not None:
-        query = query.filter_by(type=notification_type)
-    return fields.serialize_value(query.limit(100).all())
-
-
 def get_notifications_for_project(
     project_id, page=0, limit=None, cursor_id=None
 ):

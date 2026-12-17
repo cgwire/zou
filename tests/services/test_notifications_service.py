@@ -444,13 +444,9 @@ class CommentNotificationTestCase(NotificationsTestCase):
             task_id=self.comment["object_id"],
             type="comment",
         )
+        self.assertEqual(len(self.get_notifications()), 1)
         self.assertEqual(
-            len(notifications_service.get_recent_notifications()), 1
-        )
-        self.assertEqual(
-            notifications_service.get_recent_notifications(
-                notification_type="assignation"
-            ),
+            self.get_notifications("assignation"),
             [],
         )
 

@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shutil
 import uuid
 from unittest import mock
 from zipfile import ZipFile
@@ -31,7 +32,7 @@ from zou.app.services import (
     tasks_service,
 )
 from zou.app.stores import file_store
-from zou.app.utils import cache, fs
+from zou.app.utils import cache
 
 # Share-link passwords are hashed with bcrypt; the verification path must
 # not be patched to always-True here.
@@ -1386,7 +1387,7 @@ class SharedAvatarTestCase(PlaylistSharingTestCase):
 
     def tearDown(self):
         super().tearDown()
-        fs.rm_rf(TEST_FOLDER)
+        shutil.rmtree(TEST_FOLDER, ignore_errors=True)
 
     def give_an_avatar(self, person_id):
         self.upload_file(
