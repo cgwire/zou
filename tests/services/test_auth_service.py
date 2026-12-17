@@ -1,4 +1,5 @@
 import datetime
+import socket
 from unittest import mock
 
 import pyotp
@@ -7,6 +8,7 @@ from ldap3.core.exceptions import (
     LDAPInvalidCredentialsResult,
     LDAPPasswordIsMandatoryError,
     LDAPSocketOpenError,
+    LDAPSocketReceiveError,
 )
 
 from tests.services.cases import AuthTestCase
@@ -217,6 +219,22 @@ class LdapStrategyTestCase(AuthTestCase):
             )
             self.assertRaises(WrongPasswordException, self.authenticate)
         self.assertEqual(self.failed_attemps(), 1)
+
+    def test_a_silent_directory_does_not_block_the_login(self):
+        """
+        A directory that accepts the connection and says nothing more.
+        """
+        self.person.update({"is_generated_from_ldap": True})
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            with mock.patch.dict(
+                app.config,
+                {
+                    "LDAP_HOST": "127.0.0.1",
+                    "LDAP_PORT": server.getsockname()[1],
+                    "LDAP_SSL": False,
+                },
+            ), mock.patch.object(ldap_service, "CONNECT_TIMEOUT", 0.1):
+                self.assertRaises(LDAPSocketReceiveError, self.authenticate)
 
     def test_an_empty_password_leaves_local_people_to_their_rules(self):
         """

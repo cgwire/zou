@@ -305,7 +305,12 @@ def ldap_auth_strategy(person, password, app):
             ldap_server = (
                 f"{app.config['LDAP_HOST']}:{app.config['LDAP_PORT']}"
             )
-            server = Server(ldap_server, get_info=ALL, use_ssl=SSL)
+            server = Server(
+                ldap_server,
+                get_info=ALL,
+                use_ssl=SSL,
+                connect_timeout=ldap_service.CONNECT_TIMEOUT,
+            )
             conn = Connection(
                 server,
                 user=user,
