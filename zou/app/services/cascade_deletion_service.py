@@ -230,15 +230,20 @@ def remove_project(project_id):
     - the preview account of the project.
     """
 
-    preview_files = (
+    # Load the previews one at a time: their annotations can have a size of
+    # many megabytes.
+    preview_file_ids = (
         PreviewFile.query.join(Task)
         .filter(Task.project_id == project_id)
+        .with_entities(PreviewFile.id)
         .all()
     )
-    for preview_file in preview_files:
-        deletion_service.remove_preview_file(
-            preview_file, force=True, restore_main=False
-        )
+    for (preview_file_id,) in preview_file_ids:
+        preview_file = PreviewFile.get(preview_file_id)
+        if preview_file is not None:
+            deletion_service.remove_preview_file(
+                preview_file, force=True, restore_main=False
+            )
 
     for task_id in deletion_service.get_task_ids(project_id=project_id):
         deletion_service.remove_task(task_id, force=True, restore_main=False)
