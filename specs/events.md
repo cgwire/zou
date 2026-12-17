@@ -30,7 +30,7 @@ The data dict always includes `<table_name>_id`.
 1. **Handler execution** — registered handlers run synchronously in-process
 2. **Redis publish** — event published to Redis channel for subscribers
 3. **DB persistence** — `ApiEvent` record created with timestamp and data
-4. **Event stream** — daemon on port 5001 subscribes to Redis, broadcasts via WebSocket
+4. **Event stream** — daemon on port 5001 subscribes to Redis, sends it via WebSocket: an event with a `project_id` goes to the team of the project and to the admins, the others go to every connected client. Thus always give the `project_id` of an event that belongs to a project
 
 ## Handler registration
 

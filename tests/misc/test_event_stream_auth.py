@@ -53,6 +53,19 @@ def called_names(node):
     return names
 
 
+def joined_rooms(node):
+    """
+    The room expressions that the given handler joins, as source.
+    """
+    return [
+        ast.unparse(child.args[0])
+        for child in ast.walk(node)
+        if isinstance(child, ast.Call)
+        and isinstance(child.func, ast.Name)
+        and child.func.id == "join_room"
+    ]
+
+
 def raised_names(node):
     """
     The names raised as such: ConnectionRefusedError for
@@ -111,6 +124,17 @@ class EventStreamAuthTestCase(unittest.TestCase):
             "socket_tokens",
             {n.id for n in ast.walk(node) if isinstance(n, ast.Name)},
         )
+
+    def test_connect_joins_the_rooms_of_the_project_events(self):
+        """
+        publisher_store sends the events of a project to these rooms only.
+        """
+        connected = function_node("connected")
+        self.assertEqual(
+            joined_rooms(connected),
+            ["get_person_room(_current_user_id())", "ADMIN_ROOM"],
+        )
+        self.assertIn("has_admin_permissions", called_names(connected))
 
     def test_a_refused_connection_tells_why(self):
         node = function_node("connected")
