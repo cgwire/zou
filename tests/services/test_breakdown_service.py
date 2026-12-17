@@ -400,6 +400,23 @@ class AssetCastingTestCase(BreakdownTestCase):
         self.assertEqual(link["nb_occurences"], 3)
         self.assertEqual(link["label"], "fixed")
 
+    def test_a_shot_losing_two_assets_of_its_episode_changes_one_time(self):
+        self.cast(self.shot_id, self.asset_id, self.asset_character_id)
+        captured = self.capture_events("shot:casting-update")
+
+        self.cast(self.episode_id)
+
+        self.assertEqual(self.cast_asset_ids(self.shot_id), [])
+        # The refresh of the link count sends an event without a diff.
+        self.assertEqual(
+            [
+                event["removed_asset_ids"]
+                for event in captured
+                if event["removed_asset_ids"]
+            ],
+            [sorted([self.asset_id, self.asset_character_id])],
+        )
+
     def test_dropping_an_asset_from_an_episode_leaves_the_others_as_they_were(
         self,
     ):
@@ -955,6 +972,22 @@ class CastingReadyStatsTestCase(ApiDBTestCase):
         self.assertEqual(
             {event["project_id"] for event in captured}, {self.project_id}
         )
+
+    def test_the_unchanged_counts_are_not_announced(self):
+        self.cast_in_the_shot(self.asset_id)
+        self.set_ready_for(self.asset_id, self.animation_id)
+        asset = assets_service.get_asset(self.asset_id)
+        captured = self.capture_events("task:update-casting-stats")
+
+        breakdown_service.refresh_casting_stats(asset)
+        self.assertEqual(
+            {event["task_id"] for event in captured},
+            {str(self.task_layout.id), str(self.task_animation.id)},
+        )
+
+        captured.clear()
+        breakdown_service.refresh_casting_stats(asset)
+        self.assertEqual(captured, [])
 
     def test_an_archived_asset_stops_counting(self):
         self.cast_in_the_shot(self.asset_id, self.asset_character_id)
