@@ -34,6 +34,23 @@ CHAT_CHANNELS = [
 EMAIL_RETRY = Retry(max=3, interval=[60, 300, 900])
 
 
+def _send_email(subject, html, recipient_email, locale):
+    """
+    Send an email from the job queue if one is enabled: a failure fails the
+    job, which RQ retries. Else, send it now: a failure is only logged, so
+    that the request does not fail.
+    """
+    if config.ENABLE_JOB_QUEUE:
+        queue_store.job_queue.enqueue(
+            emails.send_email,
+            args=(subject, html, recipient_email),
+            kwargs={"locale": locale, "raise_errors": True},
+            retry=EMAIL_RETRY,
+        )
+    else:
+        emails.send_email(subject, html, recipient_email, locale=locale)
+
+
 def _is_notified(person):
     """
     Return True if the person wants a notification on one channel or more.
@@ -106,21 +123,7 @@ def send_notification(
     )
 
     if person["notifications_enabled"] or force_email:
-        if config.ENABLE_JOB_QUEUE:
-            queue_store.job_queue.enqueue(
-                emails.send_email,
-                args=(
-                    subject,
-                    email_html_body,
-                    person["email"],
-                ),
-                kwargs={"locale": email_locale, "raise_errors": True},
-                retry=EMAIL_RETRY,
-            )
-        else:
-            emails.send_email(
-                subject, email_html_body, person["email"], locale=email_locale
-            )
+        _send_email(subject, email_html_body, person["email"], email_locale)
 
     for channel, credential_field in CHAT_CHANNELS:
         if not person[f"notifications_{channel}_enabled"]:
@@ -132,19 +135,16 @@ def send_notification(
             person[f"notifications_{channel}_userid"],
             chat_messages[channel],
         )
-        if config.ENABLE_JOB_QUEUE:
-            # RQ logs and stores the job description. By default, the
-            # description is the call with its arguments: keep the
-            # credential out of it.
-            description = (
-                f"{send_to_chat.__module__}.{send_to_chat.__name__}("
+        # RQ logs and stores the job description. By default, the description
+        # is the call with its arguments: keep the credential out of it.
+        queue_store.dispatch(
+            send_to_chat,
+            *args,
+            description=(
+                f"{chats.__name__}.send_to_{channel}("
                 f"{mask_secret(args[0])!r}, {args[1]!r}, ...)"
-            )
-            queue_store.job_queue.enqueue(
-                send_to_chat, args=args, description=description
-            )
-        else:
-            send_to_chat(*args)
+            ),
+        )
 
     return True
 
@@ -486,17 +486,7 @@ def send_share_invitation(
     email_html_body = templates_service.generate_html_body(
         title, email_message, locale=email_locale
     )
-    if config.ENABLE_JOB_QUEUE:
-        queue_store.job_queue.enqueue(
-            emails.send_email,
-            args=(subject, email_html_body, recipient_email),
-            kwargs={"locale": email_locale, "raise_errors": True},
-            retry=EMAIL_RETRY,
-        )
-    else:
-        emails.send_email(
-            subject, email_html_body, recipient_email, locale=email_locale
-        )
+    _send_email(subject, email_html_body, recipient_email, email_locale)
 
 
 def send_password_changed_by_admin_email(person, person_IP=None):

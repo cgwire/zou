@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shutil
 import uuid
 from unittest import mock
 from zipfile import ZipFile
@@ -31,7 +32,7 @@ from zou.app.services import (
     tasks_service,
 )
 from zou.app.stores import file_store
-from zou.app.utils import fs
+from zou.app.utils import cache
 
 # Share-link passwords are hashed with bcrypt; the verification path must
 # not be patched to always-True here.
@@ -1062,6 +1063,37 @@ class GuestCommentTestCase(PlaylistSharingTestCase):
         self.assertEqual(len(result["attachment_files"]), 1)
         self.assertEqual(result["attachment_files"][0]["name"], "th01.png")
 
+    def test_the_page_shows_a_picture_and_downloads_the_other_files(self):
+        """
+        The share link needs no account and the mimetype comes from the
+        uploader: anything that the browser could run in the origin of Kitsu
+        is a download.
+        """
+        link, guest, comment = self._guest_comment()
+        attachment_id = self._attach_to_guest_comment(link, guest, comment)[
+            "attachment_files"
+        ][0]["id"]
+        path = self.shared_path(
+            link["token"], f"/attachment-files/{attachment_id}/file/th01.png"
+        )
+        for mimetype, disposition in (
+            ("image/png", "inline"),
+            ("text/html", "attachment"),
+        ):
+            with self.subTest(mimetype):
+                AttachmentFile.get(attachment_id).update(
+                    {"mimetype": mimetype}
+                )
+                cache.clear()
+                response = self.app.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(
+                    response.headers["Content-Disposition"].startswith(
+                        disposition
+                    )
+                )
+                self.assertIn("private", response.headers["Cache-Control"])
+
     def test_the_attachments_of_a_guest_are_limited(self):
         link, guest, comment = self._guest_comment()
         path = self.shared_path(
@@ -1355,7 +1387,7 @@ class SharedAvatarTestCase(PlaylistSharingTestCase):
 
     def tearDown(self):
         super().tearDown()
-        fs.rm_rf(TEST_FOLDER)
+        shutil.rmtree(TEST_FOLDER, ignore_errors=True)
 
     def give_an_avatar(self, person_id):
         self.upload_file(

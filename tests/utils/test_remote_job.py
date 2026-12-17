@@ -35,7 +35,6 @@ class RunJobTestCase(unittest.TestCase):
     def setUp(self):
         remote_job._handover_requested = False
         self.addCleanup(setattr, remote_job, "_handover_requested", False)
-        self.app = MagicMock()
         self.config = MagicMock()
         self.config.__dict__ = {}
         self.ncli = MagicMock()
@@ -54,7 +53,7 @@ class RunJobTestCase(unittest.TestCase):
 
     def run_job(self, job):
         with patch.object(remote_job, "get_current_job", return_value=job):
-            return remote_job.run_job(self.app, self.config, "zou-tile", {})
+            return remote_job.run_job(self.config, "zou-tile", {})
 
     def test_the_dispatched_nomad_job_is_recorded_on_the_rq_job(self):
         self.ncli.job.get_summary.return_value = complete_summary()

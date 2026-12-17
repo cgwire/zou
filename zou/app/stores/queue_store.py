@@ -12,14 +12,7 @@ queue_store = None
 job_queue = None
 
 if config.ENABLE_JOB_QUEUE:
-    queue_store = redis.StrictRedis(
-        host=config.KEY_VALUE_STORE["host"],
-        port=config.KEY_VALUE_STORE["port"],
-        db=config.KV_JOB_DB_INDEX,
-        password=config.KEY_VALUE_STORE["password"],
-        decode_responses=True,
-        **redis_client.TIMEOUT_OPTIONS,
-    )
+    queue_store = redis_client.get_client(config.KV_JOB_DB_INDEX)
     try:
         queue_store.ping()
     except redis.ConnectionError:
@@ -37,6 +30,20 @@ if config.ENABLE_JOB_QUEUE:
         else:
             raise
     job_queue = Queue(connection=queue_store)
+
+
+def dispatch(func, *args, no_job=False, **job_options):
+    """
+    Run the function on the job queue if one is enabled, else run it now, in
+    the calling thread. The job options are the ones of RQ: they have no
+    effect without a queue. If no_job is set, do not use the queue. Return
+    True if a job was queued.
+    """
+    if not config.ENABLE_JOB_QUEUE or no_job:
+        func(*args)
+        return False
+    job_queue.enqueue(func, args=args, **job_options)
+    return True
 
 
 def count_workers():

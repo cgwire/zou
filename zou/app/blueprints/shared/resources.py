@@ -2,12 +2,13 @@ from flask import g, request
 from flask.views import MethodView
 from flask_fs.errors import FileNotFound
 
-from zou.app.blueprints.playlists.resources import send_playlist_zip
-from zou.app.blueprints.previews.resources import (
+from zou.app.blueprints.file_responses import (
     ALLOWED_FILE_EXTENSION,
     ALLOWED_PICTURE_EXTENSION,
+    send_attachment_file,
     send_movie_file,
     send_picture_file,
+    send_playlist_zip,
     send_preview_picture_file,
     send_preview_standard_file,
 )
@@ -316,8 +317,10 @@ class SharedPlaylistAttachmentFileResource(MethodView):
         Download attachment file
         """
         try:
-            return playlist_sharing_service.download_shared_attachment(
-                token, attachment_file_id
+            return send_attachment_file(
+                playlist_sharing_service.get_shared_attachment(
+                    token, attachment_file_id
+                )
             )
         except playlist_sharing_service.GuestCommentNotFound:
             return {"error": "Attachment not found"}, 404

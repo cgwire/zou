@@ -634,7 +634,8 @@ def fetch_entity_task_map(
     task_fields,
     assigned_to=False,
     compact=False,
-    for_client=None,
+    *,
+    for_client,
 ):
     """
     Get the tasks and the assignee links of the entities that apply_filters
@@ -652,10 +653,9 @@ def fetch_entity_task_map(
     task_fields. With assigned_to=True, the function gets only the tasks
     assigned to the current user. With for_client=True, the studio fields are
     blank, as CLIENT_BLANK_TASK_VALUES lists them, and the tasks whose type is
-    hidden from the clients are not in the result. If for_client is None, the
-    function reads the role, so the caller must resolve the project before. A
-    memoized caller gives False, and its route makes the fields blank after the
-    access check.
+    hidden from the clients are not in the result. A route gives the role of
+    the caller after its access check. A memoized caller gives False, and its
+    route makes the fields blank.
     """
     task_query = apply_filters(
         Task.query.join(Entity, Task.entity_id == Entity.id)
@@ -682,8 +682,6 @@ def fetch_entity_task_map(
         Task.nb_drawings,
         Task.data,
     )
-    if for_client is None:
-        for_client = permissions.has_client_permissions()
     if for_client:
         task_query = task_query.filter(build_client_visible_task_filter())
     if assigned_to:
@@ -814,7 +812,7 @@ def get_project_board_etag(criterions):
     )
 
 
-def get_entities_and_tasks(criterions=None):
+def get_entities_and_tasks(criterions=None, *, for_client):
     """
     Return all entities for the given criterions, with the related tasks of
     each entity, as a list of dicts.
@@ -862,7 +860,10 @@ def get_entities_and_tasks(criterions=None):
     )
 
     tasks_by_entity, build_task = fetch_entity_task_map(
-        apply_filters, subscription_map, ENTITIES_AND_TASKS_TASK_FIELDS
+        apply_filters,
+        subscription_map,
+        ENTITIES_AND_TASKS_TASK_FIELDS,
+        for_client=for_client,
     )
 
     assigned_to = criterions.get("assigned_to")

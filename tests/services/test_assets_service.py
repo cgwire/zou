@@ -78,7 +78,7 @@ class AssetListTestCase(AssetsTestCase):
         self.generate_fixture_task_type()
         self.generate_fixture_task()
         self.generate_fixture_task(name="Secondary")
-        assets = assets_service.get_assets_and_tasks()
+        assets = assets_service.get_assets_and_tasks(for_client=False)
 
         # Ordered by asset type then name, so the rabbit leads. Sorting the
         # result here instead would hide the service losing that order.
@@ -496,7 +496,7 @@ class AssetsAndTasksEpisodeFilterTestCase(ApiDBTestCase):
         self.generate_fixture_asset_character()
 
         assets = assets_service.get_assets_and_tasks(
-            {"episode_id": episode_id}
+            {"episode_id": episode_id}, for_client=False
         )
         self.assertEqual(len(assets), 1)
         self.assertEqual(assets[0]["id"], str(self.asset_id))
@@ -506,7 +506,7 @@ class AssetsAndTasksEpisodeFilterTestCase(ApiDBTestCase):
         )
 
         main_assets = assets_service.get_assets_and_tasks(
-            {"episode_id": "main"}
+            {"episode_id": "main"}, for_client=False
         )
         self.assertEqual(len(main_assets), 1)
         self.assertEqual(main_assets[0]["id"], str(self.asset_character.id))

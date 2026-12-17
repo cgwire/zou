@@ -187,19 +187,13 @@ def _remove_task(task_id, force, restore_main):
 
         comments = Comment.query.filter_by(object_id=task_id)
         for comment in comments:
-            notifications = Notification.query.filter_by(comment_id=comment.id)
-            for notification in notifications:
-                notification.delete()
+            Notification.delete_all_by(comment_id=comment.id)
             news_service.delete_news(
                 News.get_all_by(comment_id=comment.id), project_id
             )
             for attachment in list(comment.attachment_files):
                 attachment_files_service.remove_attachment_file(attachment)
             comment.delete()
-
-        subscriptions = Subscription.query.filter_by(task_id=task_id)
-        for subscription in subscriptions:
-            subscription.delete()
 
         preview_files = PreviewFile.query.filter_by(task_id=task_id).all()
         entity = Entity.get(task.entity_id)
@@ -214,15 +208,13 @@ def _remove_task(task_id, force, restore_main):
         if restore_main and is_entity_main:
             _restore_entity_main_preview(entity)
 
-        time_spents = TimeSpent.query.filter_by(task_id=task_id)
-        for time_spent in time_spents:
-            time_spent.delete()
-
-        notifications = Notification.query.filter_by(task_id=task_id)
-        for notification in notifications:
-            notification.delete()
-
         news_service.delete_news(News.get_all_by(task_id=task.id), project_id)
+
+        # These rows go with the task, in one commit: an error must not leave
+        # a task without its time spents.
+        Subscription.delete_all_by_no_commit(task_id=task_id)
+        TimeSpent.delete_all_by_no_commit(task_id=task_id)
+        Notification.delete_all_by_no_commit(task_id=task_id)
 
     task.delete()
     tasks_service.clear_task_cache(task_id)

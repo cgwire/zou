@@ -2,6 +2,7 @@ from flask.views import MethodView
 
 from zou.app.blueprints.export.csv.base import EntityCsvExportMixin
 from zou.app.services import edits_service, permissions_service
+from zou.app.utils import permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
@@ -28,7 +29,8 @@ class EditsCsvExport(EntityCsvExportMixin, MethodView):
         results = edits_service.get_edits_and_tasks(
             permissions_service.scope_criterions_to_role(
                 {"project_id": project["id"]}
-            )
+            ),
+            for_client=permissions.has_client_permissions(),
         )
         return sorted(
             results,

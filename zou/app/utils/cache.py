@@ -22,8 +22,6 @@ from zou.app.stores import redis_client
 
 logger = logging.getLogger(__name__)
 
-cache = None
-
 
 class PermanentVersionCache(Cache):
     """
@@ -38,29 +36,25 @@ class PermanentVersionCache(Cache):
         return super()._memoize_version(f, *args, **kwargs)
 
 
-if config.CACHE_TYPE is not None:
-    cache = PermanentVersionCache(config={"CACHE_TYPE": config.CACHE_TYPE})
-else:
+cache = PermanentVersionCache()
+
+
+def init_app(app):
+    """
+    Attach the cache to the application, in memory or on Redis.
+    """
+    cache.init_app(app, config=get_cache_config())
+
+
+def get_cache_config():
+    """
+    Return the configuration of flask-caching: the CACHE_TYPE that the user
+    sets, else Redis, else the memory if Redis is unreachable.
+    """
+    if config.CACHE_TYPE is not None:
+        return {"CACHE_TYPE": config.CACHE_TYPE}
     try:
-        redis_cache = redis.StrictRedis(
-            host=config.KEY_VALUE_STORE["host"],
-            port=config.KEY_VALUE_STORE["port"],
-            db=config.MEMOIZE_DB_INDEX,
-            password=config.KEY_VALUE_STORE["password"],
-            decode_responses=True,
-            **redis_client.TIMEOUT_OPTIONS,
-        )
-        redis_cache.get("test")
-        cache = PermanentVersionCache(
-            config={
-                "CACHE_TYPE": "redis",
-                "CACHE_REDIS_HOST": config.KEY_VALUE_STORE["host"],
-                "CACHE_REDIS_PORT": config.KEY_VALUE_STORE["port"],
-                "CACHE_REDIS_DB": config.MEMOIZE_DB_INDEX,
-                "CACHE_REDIS_PASSWORD": config.KEY_VALUE_STORE["password"],
-                "CACHE_OPTIONS": redis_client.TIMEOUT_OPTIONS,
-            }
-        )
+        redis_client.get_client(config.MEMOIZE_DB_INDEX).ping()
     except redis.ConnectionError:
         # SimpleCache is per process: with more than one worker, each
         # worker keeps its own copy, and delete_memoized() only invalidates
@@ -72,7 +66,15 @@ else:
             "BROKEN across processes: stale data may be served. Fix the "
             "Redis connection or set CACHE_TYPE explicitly."
         )
-        cache = PermanentVersionCache(config={"CACHE_TYPE": "simple"})
+        return {"CACHE_TYPE": "simple"}
+    return {
+        "CACHE_TYPE": "redis",
+        "CACHE_REDIS_HOST": config.KEY_VALUE_STORE["host"],
+        "CACHE_REDIS_PORT": config.KEY_VALUE_STORE["port"],
+        "CACHE_REDIS_DB": config.MEMOIZE_DB_INDEX,
+        "CACHE_REDIS_PASSWORD": config.KEY_VALUE_STORE["password"],
+        "CACHE_OPTIONS": redis_client.TIMEOUT_OPTIONS,
+    }
 
 
 def _normalize_cache_arguments(args, kwargs):

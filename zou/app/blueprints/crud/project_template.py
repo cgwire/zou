@@ -5,7 +5,6 @@ from sqlalchemy.exc import StatementError
 from zou.app.blueprints.crud.base import (
     BaseModelResource,
     BaseModelsResource,
-    build_db_error_message,
     get_json_object,
 )
 from zou.app.exceptions import (
@@ -15,6 +14,7 @@ from zou.app.exceptions import (
 from zou.app.models.project_template import ProjectTemplate
 from zou.app.services import project_templates_service
 from zou.app.utils import permissions
+from zou.app.utils.dbhelpers import build_db_error_message
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/project_template.yml")

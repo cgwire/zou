@@ -41,6 +41,9 @@ UUID_PATTERN = re.compile(
 )
 
 
+FILE_TREES_FOLDER = os.path.join(
+    os.path.dirname(os.path.dirname(__file__)), "file_trees"
+)
 _FILE_TREE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -274,16 +277,12 @@ def get_tree_from_file(tree_name):
     normalize "..". If the second argument is absolute, it removes the
     prefix.
     """
-    from zou.app import app
-
     if not _FILE_TREE_NAME_PATTERN.fullmatch(tree_name or ""):
         raise WrongFileTreeFileException(f"Wrong file tree name: {tree_name}.")
     if tree_name in _file_tree_cache:
         return _file_tree_cache[tree_name]
     try:
-        tree_path = os.path.join(
-            os.path.join(app.root_path, "file_trees"), f"{tree_name}.json"
-        )
+        tree_path = os.path.join(FILE_TREES_FOLDER, f"{tree_name}.json")
         tree_string = open(tree_path).read()
     except IOError:
         raise WrongFileTreeFileException(

@@ -8,7 +8,6 @@ from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
 from zou.app import config
-from zou.app.blueprints.crud.base import build_db_error_message
 from zou.app.exceptions import WrongParameterException
 from zou.app.mixin import ArgsMixin
 from zou.app.services import (
@@ -22,6 +21,7 @@ from zou.app.services.tasks_service import (
     create_tasks,
 )
 from zou.app.utils import fields
+from zou.app.utils.dbhelpers import build_db_error_message
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")

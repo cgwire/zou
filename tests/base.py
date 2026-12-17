@@ -1,5 +1,6 @@
 import ntpath
 import os
+import shutil
 import unittest
 from unittest import mock
 
@@ -25,6 +26,7 @@ from tests.factories.schedule import ScheduleFactories
 from tests.factories.tasks import TaskFactories
 from zou.app import app, config, db
 from zou.app.indexer import indexing
+from zou.app.models.notification import Notification
 from zou.app.services import (
     tasks_service,
 )
@@ -34,7 +36,7 @@ from zou.app.stores import (
     redis_client,
     redis_lock,
 )
-from zou.app.utils import date_helpers, events, fields, fs
+from zou.app.utils import date_helpers, events, fields
 
 # Absolute, so that the folder created and the folder written to are the
 # same one wherever pytest is launched from. One folder per pytest-xdist
@@ -555,6 +557,15 @@ class ApiDBTestCase(
         )
         self.upload_file(path, file_path_fixture)
 
+    def get_notifications(self, notification_type=None):
+        """
+        Return the stored notifications, of one type if it is given.
+        """
+        query = Notification.query
+        if notification_type is not None:
+            query = query.filter_by(type=notification_type)
+        return fields.serialize_value(query.all())
+
     def get_fixture_file_path(self, relative_path):
         current_path = os.getcwd()
         file_path_fixture = os.path.join(
@@ -569,4 +580,4 @@ class ApiDBTestCase(
         os.makedirs(TEST_FOLDER)
 
     def delete_test_folder(self):
-        fs.rm_rf(TEST_FOLDER)
+        shutil.rmtree(TEST_FOLDER, ignore_errors=True)

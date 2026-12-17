@@ -1,4 +1,5 @@
 import base64
+import logging
 import signal
 import textwrap
 import time
@@ -12,6 +13,8 @@ from nomad.api.exceptions import (
 from rq import get_current_job
 
 from zou.app.stores import config_store
+
+logger = logging.getLogger(__name__)
 
 # The RQ worker sends this signal to its running job when it must stop. A
 # job that waits on Nomad gives the Nomad job to the next worker, and does
@@ -74,7 +77,7 @@ def _record_nomad_job_id(nomad_jobid):
         job.save_meta()
 
 
-def run_job(app, config, nomad_job_name, params):
+def run_job(config, nomad_job_name, params):
     """
     Dispatch a Nomad job and wait for it. After a handover, a resumed job
     watches the Nomad job that it dispatched before, and does not dispatch
@@ -105,12 +108,12 @@ def run_job(app, config, nomad_job_name, params):
         nomad_jobid = response["DispatchedJobID"]
         _record_nomad_job_id(nomad_jobid)
     else:
-        app.logger.info("Nomad job %r: watched again", nomad_jobid)
+        logger.info("Nomad job %r: watched again", nomad_jobid)
 
     poll_failures = 0
     while True:
         if is_handover_requested():
-            app.logger.info("Nomad job %r: handed over", nomad_jobid)
+            logger.info("Nomad job %r: handed over", nomad_jobid)
             raise NomadJobHandedOver()
         try:
             summary = ncli.job.get_summary(nomad_jobid)
@@ -121,7 +124,7 @@ def run_job(app, config, nomad_job_name, params):
             # Nomad removes the finished jobs after some time. If a job
             # resumes that late, it cannot know how the Nomad job ended.
             # The callers check the files that it had to produce.
-            app.logger.warning(
+            logger.warning(
                 "Nomad job %r: no longer known by Nomad", nomad_jobid
             )
             return True
@@ -130,7 +133,7 @@ def run_job(app, config, nomad_job_name, params):
             poll_failures += 1
             if poll_failures >= MAX_POLL_FAILURES:
                 raise
-            app.logger.warning(
+            logger.warning(
                 "Nomad job %r: status not available", nomad_jobid, exc_info=1
             )
             time.sleep(1)
@@ -138,7 +141,7 @@ def run_job(app, config, nomad_job_name, params):
         task_group = list(summary["Summary"])[0]
         status = summary["Summary"][task_group]
         if status["Failed"] != 0 or status["Lost"] != 0:
-            app.logger.error("Nomad job %r failed: %r", nomad_jobid, status)
+            logger.error("Nomad job %r failed: %r", nomad_jobid, status)
             out, err = get_nomad_job_logs(ncli, nomad_jobid, nomad_job_name)
             out = textwrap.indent(out, "\t")
             err = textwrap.indent(err, "\t")
@@ -147,7 +150,7 @@ def run_job(app, config, nomad_job_name, params):
                 f"Status: {status}\nerr:\n{err}\nout:\n{out}"
             )
         if status["Complete"] == 1:
-            app.logger.info("Nomad job %r: complete", nomad_jobid)
+            logger.info("Nomad job %r: complete", nomad_jobid)
             break
         # There is no timeout here, but Python RQ jobs have a timeout. Nomad
         # jobs also have a timeout.

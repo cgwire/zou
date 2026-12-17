@@ -1,11 +1,11 @@
 import os
+import shutil
 from unittest import mock
 
 from PIL import Image
 
 from tests.base import TEST_FOLDER, ApiDBTestCase
 from zou.app.services import preview_files_service
-from zou.app.utils import fs
 
 
 class RouteTileTestCase(ApiDBTestCase):
@@ -29,7 +29,7 @@ class RouteTileTestCase(ApiDBTestCase):
         self.delete_tile_folders()
 
     def delete_tile_folders(self):
-        fs.rm_rf(TEST_FOLDER)
+        shutil.rmtree(TEST_FOLDER, ignore_errors=True)
 
     def test_extract_tile(self):
         # A small project canvas keeps the normalization of the upload fast.

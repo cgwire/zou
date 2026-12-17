@@ -1,3 +1,4 @@
+import re
 from datetime import date, timedelta
 
 from sqlalchemy import Text, and_, cast, delete, func, literal, select, update
@@ -11,7 +12,7 @@ from zou.app.exceptions import (
 )
 from zou.app.models.entity import Entity
 from zou.app.models.entity_type import EntityType
-from zou.app.models.milestone import Milestone
+from zou.app.models.milestone import MILESTONE_TYPES, Milestone
 from zou.app.models.person import Person
 from zou.app.models.production_schedule_version import (
     ProductionScheduleVersion,
@@ -32,6 +33,9 @@ from zou.app.services import (
     tasks_service,
 )
 from zou.app.utils import cache, events, fields
+
+HEX_COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}")
+MILESTONE_TYPE_CODES = [code for code, _ in MILESTONE_TYPES]
 
 
 def clear_production_schedule_version_cache(production_schedule_version_id):
@@ -398,6 +402,29 @@ def get_entity_schedule_items(
         results.append(result)
 
     return sorted(results, key=lambda x: x["name"])
+
+
+def check_milestone_fields(data):
+    """
+    Reject a color that is not #RRGGBB and a type that is not one of the
+    allowed choices. ChoiceType would store an unknown code and fail only
+    when it reads the row again.
+    """
+    color = data.get("color")
+    if color is not None and (
+        not isinstance(color, str) or not HEX_COLOR_RE.fullmatch(color)
+    ):
+        raise WrongParameterException(
+            "Color must be a hex string formatted as #RRGGBB."
+        )
+    if "milestone_type" in data and (
+        data["milestone_type"] not in MILESTONE_TYPE_CODES
+    ):
+        raise WrongParameterException(
+            "Milestone type must be one of: "
+            f"{', '.join(MILESTONE_TYPE_CODES)}."
+        )
+    return data
 
 
 def get_milestones_for_project(project_id):
