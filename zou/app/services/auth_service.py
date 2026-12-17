@@ -21,9 +21,14 @@ from flask_jwt_extended import (
     get_jti,
 )
 from ldap3.core.exceptions import (
+    LDAPAttributeError,
     LDAPBindError,
+    LDAPCommunicationError,
     LDAPInvalidCredentialsResult,
-    LDAPSocketOpenError,
+    LDAPInvalidFilterError,
+    LDAPOperationResult,
+    LDAPSSLConfigurationError,
+    LDAPStartTLSError,
 )
 from sqlalchemy import func
 from sqlalchemy.orm.attributes import flag_modified
@@ -37,6 +42,8 @@ from zou.app.exceptions import (
     InactiveUserException,
     LdapAccountConflictException,
     LdapAmbiguousUserException,
+    LdapConfigurationException,
+    LdapUnavailableException,
     MissingOTPException,
     NoAuthStrategyConfigured,
     PersonNotFoundException,
@@ -132,6 +139,7 @@ def check_auth(
     - wrong password
     - too many failed attempts
     - inactive user
+    - LDAP directory unavailable
     - missing or wrong second factor.
     Count a failed attempt for a wrong password or a wrong second factor.
     Reset the counter on success. Return the person as a dict, without its
@@ -162,6 +170,7 @@ def check_auth(
         person = None
 
     login_failed_attemps = 0
+    directory_key = None
     if person is not None:
         login_failed_attemps = check_login_failed_attempts(person)
 
@@ -181,16 +190,34 @@ def check_auth(
                     # apply to it before the password is tried.
                     person = ldap_person
                     login_failed_attemps = check_login_failed_attempts(person)
+                if person is None:
+                    # A directory user new to Zou has no person row to
+                    # count its failures: they are counted in the store.
+                    directory_key = get_directory_lockout_key(entry, user)
+                    check_directory_login_failed_attempts(directory_key)
                 person = search_bind_auth_strategy(
                     person, entry, user, password, app
                 )
+                if directory_key is not None:
+                    auth_tokens_store.delete(directory_key)
             else:
                 ldap_auth_strategy(person, password, app)
         else:
             raise NoAuthStrategyConfigured()
+    except (LDAPCommunicationError, LDAPOperationResult) as exception:
+        # Not a wrong password: the attempt is not counted. Unreachable, no
+        # answer within LDAP_TIMEOUT, or an error instead of a result.
+        app.logger.error(
+            "LDAP login impossible, no usable answer from "
+            f"{app.config['LDAP_HOST']}:{app.config['LDAP_PORT']}: "
+            f"{exception}"
+        )
+        raise LdapUnavailableException()
     except WrongPasswordException:
         if person is not None:
             add_login_failed_attempt(person["id"])
+        elif directory_key is not None:
+            add_directory_login_failed_attempt(directory_key)
         raise WrongPasswordException()
 
     # After the password, and before the second factor: a deactivated
@@ -272,61 +299,55 @@ def ldap_auth_strategy(person, password, app):
     Connect to an active directory server to know if the given user can
     be authenticated. If the person is not from LDAP, the default auth
     strategy can try to connect. This occurs only if the LDAP_FALLBACK
-    flag is set in the configuration.
+    flag is set in the configuration. The bind goes through the connection
+    of ldap_service, thus the TLS and timeout settings apply to it. An
+    excluded account is refused. So is an entry that the bound connection
+    proves out of LDAP_GROUP or inactive, as the sync would deactivate it.
+    The sync leaves the protected accounts alone: only their password is
+    checked.
     """
     if person["is_generated_from_ldap"]:
-        # An empty password makes an unauthenticated bind (RFC 4513,
-        # 5.1.2), and some directories accept it. ldap3 refuses it before
-        # it sends the bind. The login returned that error as a server
-        # failure.
-        if not password:
-            raise WrongPasswordException()
-
-        from ldap3 import ALL, NTLM, SIMPLE, Connection, Server
-        from ldap3.core.exceptions import (
-            LDAPInvalidCredentialsResult,
-            LDAPSocketOpenError,
-        )
-
+        settings = ldap_service.get_settings()
+        is_protected = person["email"] in config.PROTECTED_ACCOUNTS
+        if not is_protected and ldap_service.is_excluded(
+            settings, person["desktop_login"]
+        ):
+            app.logger.warning(
+                f"LDAP login refused for {person['email']}: the account is "
+                "in LDAP_EXCLUDED_ACCOUNTS."
+            )
+            _spend_password_check_time(password)
+            raise WrongUserException()
         try:
-            SSL = app.config["LDAP_SSL"]
-            if app.config["LDAP_IS_AD_SIMPLE"]:
-                user = f"cn={person['desktop_login']},{app.config['LDAP_BASE_DN']}"
-                authentication = SIMPLE
-            elif app.config["LDAP_IS_AD"]:
-                user = (
-                    f"{app.config['LDAP_DOMAIN']}\\{person['desktop_login']}"
+            refusal = ldap_service.check_legacy_password(
+                settings, person, password
+            )
+        except (
+            LDAPSSLConfigurationError,
+            LDAPStartTLSError,
+            LdapConfigurationException,
+        ) as exception:
+            app.logger.error(
+                "LDAP TLS error, check LDAP_SSL, LDAP_START_TLS and the "
+                f"server certificate: {exception}"
+            )
+            raise NoAuthStrategyConfigured()
+        except WrongPasswordException:
+            if password:
+                app.logger.error(
+                    f"LDAP cannot authenticate user: {person['email']}"
                 )
-                authentication = NTLM
-            else:
-                user = f"uid={person['desktop_login']},{app.config['LDAP_BASE_DN']}"
-                authentication = SIMPLE
-
-            ldap_server = (
-                f"{app.config['LDAP_HOST']}:{app.config['LDAP_PORT']}"
+            raise
+        if refusal is not None:
+            # The sync deactivates such a person. Its own connection may
+            # not see everything the service account sees: the login is
+            # refused, the person is left as it is.
+            app.logger.warning(
+                f"LDAP login refused for {person['email']}: the directory "
+                f"entry is {refusal}."
             )
-            server = Server(ldap_server, get_info=ALL, use_ssl=SSL)
-            conn = Connection(
-                server,
-                user=user,
-                password=password,
-                authentication=authentication,
-                raise_exceptions=True,
-            )
-            conn.bind()
-            return person
-
-        except LDAPSocketOpenError:
-            app.logger.error(
-                f"Cannot connect to LDAP/Active directory server {ldap_server} "
-            )
-            raise LDAPSocketOpenError()
-
-        except LDAPInvalidCredentialsResult:
-            app.logger.error(
-                f"LDAP cannot authenticate user: {person['email']}"
-            )
-            raise WrongPasswordException()
+            raise WrongUserException()
+        return person
 
     elif app.config["LDAP_FALLBACK"]:
         return local_auth_strategy(person, password, app)
@@ -357,7 +378,9 @@ def find_search_bind_user(person, identifier, password, app):
     gets deactivated: it was looked for by its LDAP uid, its desktop login
     and the typed identifier, and none matched. The same applies to an
     entry that is disabled or excluded. An LDAP error never deactivates
-    anybody: it is raised as is.
+    anybody: it is raised as is. Nor does an entry that is found without
+    its login or its account flags: a wrong LDAP_LOGIN_ATTRIBUTE or an
+    attribute the service account cannot read is more likely.
     """
     settings = ldap_service.get_settings()
     if not settings["LDAP_USER"]:
@@ -368,18 +391,25 @@ def find_search_bind_user(person, identifier, password, app):
 
     try:
         conn = ldap_service.open_service_connection(settings)
-    except LDAPSocketOpenError:
-        app.logger.error(
-            "Cannot connect to LDAP/Active directory server "
-            f"{settings['LDAP_HOST']}:{settings['LDAP_PORT']}"
-        )
-        raise
     except (LDAPBindError, LDAPInvalidCredentialsResult):
         app.logger.error(
             "LDAP service account bind failed: check LDAP_USER and "
             "LDAP_PASSWORD."
         )
         raise NoAuthStrategyConfigured()
+    except LdapConfigurationException as exception:
+        app.logger.error(f"LDAP login impossible: {exception}")
+        raise NoAuthStrategyConfigured()
+    except LDAPSSLConfigurationError as exception:
+        app.logger.error(f"LDAP TLS configuration error: {exception}")
+        raise NoAuthStrategyConfigured()
+    except LDAPStartTLSError as exception:
+        app.logger.error(
+            "LDAP StartTLS failed, check LDAP_START_TLS and the server "
+            f"certificate: {exception}"
+        )
+        raise NoAuthStrategyConfigured()
+    role = None
     try:
         if person is None:
             entry = ldap_service.find_user_entry(conn, settings, identifier)
@@ -391,16 +421,38 @@ def find_search_bind_user(person, identifier, password, app):
                 ldap_uid=person["ldap_uid"],
                 desktop_login=person["desktop_login"],
             )
+        if entry is not None:
+            role = ldap_service.get_entry_role(conn, settings, entry)
     except LdapAmbiguousUserException as exception:
         app.logger.error(f"LDAP login refused: {exception}")
         _spend_password_check_time(password)
         raise WrongUserException()
+    except (
+        LDAPAttributeError,
+        LDAPInvalidFilterError,
+        LdapConfigurationException,
+    ) as exception:
+        app.logger.error(
+            "LDAP login impossible, check LDAP_USER_FILTER and the "
+            f"LDAP_*_ATTRIBUTE settings: {exception}"
+        )
+        raise NoAuthStrategyConfigured()
     finally:
         conn.unbind()
 
     user = None
     if entry is not None:
+        missing_attribute = ldap_service.get_missing_attribute(entry, settings)
+        if missing_attribute is not None:
+            app.logger.warning(
+                f"LDAP login refused for {entry.entry_dn}: the entry has no "
+                f"{missing_attribute} attribute."
+            )
+            _spend_password_check_time(password)
+            raise WrongUserException()
         user = ldap_service.entry_to_user(entry, settings)
+        if role is not None:
+            user["role"] = role
         if person is None:
             try:
                 person = ldap_service.find_ldap_person(user)
@@ -1306,6 +1358,35 @@ def check_login_failed_attempts(person):
     login_failed_attemps = (nb_lockouts + 1) * LOGIN_LOCKOUT_STEP
     update_login_failed_attempts(person["id"], login_failed_attemps)
     return login_failed_attemps
+
+
+def get_directory_lockout_key(entry, user):
+    """
+    Store key of the failed login counter of a directory user that has no
+    person yet. It derives from the entry, not from the typed identifier:
+    the login, the email and the UPN of a user share one counter.
+    """
+    identifier = user["ldap_uid"] or ldap_service.normalize_dn(entry.entry_dn)
+    return f"ldap-login-failed:{identifier}"
+
+
+def check_directory_login_failed_attempts(key):
+    """
+    Raise when the directory user of given key is in a lockout window, with
+    the rules of check_login_failed_attempts. The counter expires
+    LOGIN_LOCKOUT_DELAY after the last failure: the lockout ends then, and
+    a new lock needs a new burst.
+    """
+    count = auth_tokens_store.get(key)
+    if count is not None and int(count) >= MAX_LOGIN_FAILED_ATTEMPS:
+        raise TooManyLoginFailedAttempts()
+
+
+def add_directory_login_failed_attempt(key):
+    """
+    Count one more failed login for the directory user of given key.
+    """
+    auth_tokens_store.increment(key, int(LOGIN_LOCKOUT_DELAY.total_seconds()))
 
 
 def logout(jti, refresh_jti=None):

@@ -71,11 +71,10 @@ class LdapSyncTestCase(LdapDirectoryMixin, ApiDBTestCase):
         self.assertTrue(Person.get_by(desktop_login="stay").active)
 
     def test_person_matched_by_desktop_login_gets_the_directory_data(self):
-        person_id = self.generate_fixture_person(desktop_login="jdoe").id
-        self.sync([("jdoe", ad_user("jdoe", mail="jdoe@studio.local"))])
+        person_id = self.create_ldap_person("jdoe")
+        self.sync([("jdoe", ad_user("jdoe", mail="john@studio.local"))])
         person = Person.get(person_id)
-        self.assertEqual(person.email, "jdoe@studio.local")
-        self.assertTrue(person.is_generated_from_ldap)
+        self.assertEqual(person.email, "john@studio.local")
         self.assertIsNotNone(person.ldap_uid)
 
     def test_no_reactivation_when_the_user_limit_is_reached(self):

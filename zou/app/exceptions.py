@@ -435,8 +435,35 @@ class LdapAmbiguousUserException(Exception):
     pass
 
 
+class LdapAmbiguousGroupException(LdapGroupNotFoundException):
+    """
+    Several directory groups match a configured group name. It stops the
+    sync and the login as a missing group does.
+    """
+
+
+class LdapUnreadableGroupException(LdapGroupNotFoundException):
+    """
+    A directory group shows no member at all: the connection cannot read
+    them. It stops the sync and the login as a missing group does.
+    """
+
+
 class LdapAccountConflictException(Exception):
     pass
+
+
+class LdapConfigurationException(Exception):
+    """
+    The LDAP_* settings do not allow a connection or a search.
+    """
+
+
+class LdapUnavailableException(Exception):
+    """
+    The directory did not answer, or answered with an error: it says
+    nothing about the user.
+    """
 
 
 # The old names with spelling errors. They stay so that the plugins that

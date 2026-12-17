@@ -9,6 +9,7 @@ import pytest
 from ldap3.core.exceptions import (
     LDAPBindError,
     LDAPPasswordIsMandatoryError,
+    LDAPSocketReceiveError,
 )
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
@@ -221,6 +222,75 @@ class AuthTestCase(ApiDBTestCase):
             result = self.post("auth/login", self.credentials, 409)
         self.assertFalse(result["login"])
         self.assertTrue(Person.get(self.person_dict["id"]).active)
+
+    def test_ldap_timeout_answers_400(self):
+        """
+        On each route that checks a password: the login, the password
+        change and the change of one's own email.
+        """
+        user = self.get("auth/authenticated")["user"]
+        self.addCleanup(
+            self.flask_app.config.__setitem__,
+            "AUTH_STRATEGY",
+            self.flask_app.config["AUTH_STRATEGY"],
+        )
+        self.flask_app.config["AUTH_STRATEGY"] = "auth_remote_ldap"
+        for person_id in [user["id"], self.person_dict["id"]]:
+            Person.get(person_id).update({"is_generated_from_ldap": True})
+        persons_service.clear_person_cache()
+        password = self.credentials["password"]
+        with mock.patch.object(
+            ldap_service,
+            "connect",
+            side_effect=LDAPSocketReceiveError("timed out"),
+        ):
+            change = self.post(
+                "auth/change-password",
+                {
+                    "old_password": password,
+                    "password": "newpassword",
+                    "password_2": "newpassword",
+                },
+                400,
+            )
+            email = self.put(
+                f"data/persons/{user['id']}",
+                {"email": "new@gmail.com", "current_password": password},
+                400,
+            )
+            login = self.post("auth/login", self.credentials, 400)
+        self.assertFalse(login["login"])
+        for result in [change, email, login]:
+            self.assertIn("directory is unavailable", result["message"])
+
+    def test_ldap_group_missing_answers_400_once_logged_in(self):
+        """
+        On the password change and the change of one's own email.
+        """
+        user = self.get("auth/authenticated")["user"]
+        password = self.credentials["password"]
+        with mock.patch.object(
+            auth_service,
+            "check_auth",
+            side_effect=LdapGroupNotFoundException("cn=Secret"),
+        ):
+            change = self.post(
+                "auth/change-password",
+                {
+                    "old_password": password,
+                    "password": "newpassword",
+                    "password_2": "newpassword",
+                },
+                400,
+            )
+            email = self.put(
+                f"data/persons/{user['id']}",
+                {"email": "new@gmail.com", "current_password": password},
+                400,
+            )
+        for result in [change, email]:
+            self.assertIn("directory is unavailable", result["message"])
+            self.assertNotIn("cn=Secret", result["message"])
 
     def test_login_user_limit_answers_400(self):
         with mock.patch.object(

@@ -12,8 +12,8 @@ import tempfile
 
 import click
 import meteorjson as json
+from ldap3.core.exceptions import LDAPException
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.sql.expression import not_
 from tabulate import tabulate
 
 from zou.app import app, config
@@ -25,10 +25,10 @@ from zou.app.commands import (
 )
 from zou.app.exceptions import (
     IsUserLimitReachedException,
-    PersonNotFoundException,
+    LdapConfigurationException,
+    LdapGroupNotFoundException,
 )
 from zou.app.models.entity import Entity
-from zou.app.models.person import Person
 from zou.app.models.plugin import Plugin
 from zou.app.models.preview_file import PreviewFile
 from zou.app.models.project import Project
@@ -288,101 +288,43 @@ def init_data(domain="3d"):
         output.success("The task statuses are ready.")
 
 
-def _ldap_update_persons(users):
+def _ldap_apply_sync_plan(plan):
     """
-    Align the persons with the users of the directory:
+    Apply the plan of ldap_service.plan_sync:
 
+    - report the persons left untouched,
     - disable the persons whose user is not in the directory,
-    - skip the users that match a protected account,
     - update the persons whose user is in the directory,
     - create a person for each active user that has no person,
     - store the directory photos as avatars.
 
     Return the number of users that Zou cannot update or create.
     """
-    protected_ids, persons_to_update, persons_to_create = _ldap_match_persons(
-        users
-    )
-    found_ids = protected_ids + [p[0]["id"] for p in persons_to_update]
-    _ldap_disable_missing_persons(found_ids)
+    for message in plan["left"]:
+        _ldap_alert(message)
+    for person in plan["disable"]:
+        persons_service.update_person(
+            person["id"], {"active": False}, bypass_protected_accounts=True
+        )
+        output.info(
+            f"The user {person['desktop_login']} is disabled: "
+            "the LDAP server does not have this user."
+        )
 
     failures = 0
-    for person, user in persons_to_update:
-        failures += _ldap_update_person(person, user)
-    for user in persons_to_create:
+    for item in plan["update"]:
+        failures += _ldap_update_person(
+            item["person"], item["user"], item["fields"]
+        )
+    for user in plan["create"]:
         failures += _ldap_create_person(user)
     return failures
 
 
-def _ldap_find_person(user):
+def _ldap_update_person(person, user, fields):
     """
-    Return the person of the given directory user, found by LDAP uid, then
-    by desktop login, then by email. Return None if no person matches.
-    """
-    try:
-        return persons_service.get_person_by_ldap_uid(user["ldap_uid"])
-    except PersonNotFoundException:
-        pass
-    try:
-        return persons_service.get_person_by_desktop_login(
-            user["desktop_login"]
-        )
-    except PersonNotFoundException:
-        pass
-    for mail in user["emails"]:
-        try:
-            return persons_service.get_person_by_email(mail)
-        except PersonNotFoundException:
-            pass
-    return None
-
-
-def _ldap_match_persons(users):
-    """
-    Sort the directory users. Return the ids of the protected persons that
-    match a user, the (person, user) pairs to update and the users that
-    have no person.
-    """
-    protected_ids = []
-    persons_to_update = []
-    persons_to_create = []
-    for user in sorted(users, key=lambda k: k["active"]):
-        person = _ldap_find_person(user)
-        if person is None:
-            persons_to_create.append(user)
-        elif person["email"] in config.PROTECTED_ACCOUNTS:
-            protected_ids.append(person["id"])
-            output.info(
-                f"The user {user['desktop_login']} is skipped: it matches "
-                f"the protected account {person['email']}."
-            )
-        else:
-            persons_to_update.append((person, user))
-    return protected_ids, persons_to_update, persons_to_create
-
-
-def _ldap_disable_missing_persons(found_ids):
-    """
-    Disable the active LDAP persons whose id is not in found_ids.
-    """
-    for person in (
-        Person.query.filter_by(is_generated_from_ldap=True, active=True)
-        .filter(not_(Person.id.in_(found_ids)))
-        .all()
-    ):
-        persons_service.update_person(
-            person.id, {"active": False}, bypass_protected_accounts=True
-        )
-        output.info(
-            f"The user {person.desktop_login} is disabled: "
-            "the LDAP server does not have this user."
-        )
-
-
-def _ldap_update_person(person, user):
-    """
-    Update the person from the directory user if a field changed, then
-    store the user photo. Return the number of failures (0, 1 or 2).
+    Give the person the fields of the directory user if one of them changed,
+    then store the user photo. Return the number of failures (0, 1 or 2).
     """
     failures = 0
     try:
@@ -393,26 +335,9 @@ def _ldap_update_person(person, user):
         ):
             raise IsUserLimitReachedException
 
-        if any(
-            user[key] != person[key]
-            for key in [
-                key
-                for key in user.keys()
-                if key not in ["thumbnail", "emails"]
-            ]
-        ):
+        if any(person[key] != value for key, value in fields.items()):
             persons_service.update_person(
-                person["id"],
-                {
-                    "email": user["email"],
-                    "first_name": user["first_name"],
-                    "last_name": user["last_name"],
-                    "active": user["active"],
-                    "is_generated_from_ldap": True,
-                    "desktop_login": user["desktop_login"],
-                    "ldap_uid": user["ldap_uid"],
-                },
-                bypass_protected_accounts=True,
+                person["id"], fields, bypass_protected_accounts=True
             )
             output.info(f"The user {user['desktop_login']} is updated.")
     except Exception as e:
@@ -424,13 +349,18 @@ def _ldap_update_person(person, user):
     return failures
 
 
+def _ldap_alert(message):
+    """
+    Report a problem of the directory sync that needs an admin.
+    """
+    output.warning(message)
+
+
 def _ldap_create_person(user):
     """
-    Create a person for the directory user if the user is active, then
-    store the user photo. Return the number of failures (0, 1 or 2).
+    Create a person for the active directory user, then store the user
+    photo. Return the number of failures (0, 1 or 2).
     """
-    if not user["active"]:
-        return 0
     try:
         if persons_service.is_user_limit_reached():
             raise IsUserLimitReachedException
@@ -439,6 +369,7 @@ def _ldap_create_person(user):
             "default".encode("utf-8"),
             user["first_name"],
             user["last_name"],
+            role=user.get("role", "user"),
             desktop_login=user["desktop_login"],
             is_generated_from_ldap=True,
             ldap_uid=user["ldap_uid"],
@@ -508,8 +439,17 @@ def sync_with_ldap_server():
     Return the number of users that Zou cannot update or create.
     """
     settings = ldap_service.get_settings()
-    conn = ldap_service.open_service_connection(settings)
-    users = ldap_service.search_users(conn, settings)
+    skipped_entries = []
+    try:
+        conn = ldap_service.open_service_connection(settings)
+        users = ldap_service.search_users(conn, settings, skipped_entries)
+    except (
+        LDAPException,
+        LdapConfigurationException,
+        LdapGroupNotFoundException,
+    ) as exception:
+        reason = ldap_service.describe_sync_error(settings, exception)
+        output.fail(f"LDAP sync stopped, no account was changed: {reason}")
     if len(users) == 0:
         # An empty list deactivates every LDAP person. A wrong base DN or
         # group filter is more likely than an empty directory.
@@ -517,7 +457,9 @@ def sync_with_ldap_server():
             "The directory has no user. Examine LDAP_BASE_DN and "
             "LDAP_GROUP. Zou did not change an account."
         )
-    return _ldap_update_persons(users)
+    return _ldap_apply_sync_plan(
+        ldap_service.plan_sync(users, skipped_entries)
+    )
 
 
 def import_data_from_another_instance(
