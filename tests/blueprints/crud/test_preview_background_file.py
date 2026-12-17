@@ -486,3 +486,45 @@ class PreviewBackgroundFileTestCase(ApiDBTestCase):
         self.assertFalse(
             file_store.exists_picture("preview-backgrounds", background["id"])
         )
+
+    # The database refuses to delete a background a production uses.
+    def test_a_refused_file_keeps_a_new_background_of_a_production(self):
+        background = self.post(
+            "data/preview-background-files", {"name": "other"}
+        )
+        path = f"data/projects/{self.project.id}"
+        self.put(path, {"preview_background_files": [background["id"]]})
+        self.spare_fixtures_from_rollbacks()
+
+        self.upload_background(background, "th01.png", 400)
+
+        self.get(f"data/preview-background-files/{background['id']}")
+        self.assertEqual(
+            [
+                preview_background_file["id"]
+                for preview_background_file in self.get(
+                    f"data/projects/{self.project.id}/settings/"
+                    "preview-background-files"
+                )
+            ],
+            [background["id"]],
+        )
+
+    def test_a_storage_failure_keeps_no_thumbnail_of_a_production_background(
+        self,
+    ):
+        background = self.post(
+            "data/preview-background-files", {"name": "other"}
+        )
+        path = f"data/projects/{self.project.id}"
+        self.put(path, {"preview_background_files": [background["id"]]})
+        self.spare_fixtures_from_rollbacks()
+
+        self.upload_while_the_storage_refuses(
+            background, "preview-backgrounds"
+        )
+
+        self.get(f"data/preview-background-files/{background['id']}")
+        self.assertFalse(
+            file_store.exists_picture("thumbnails", background["id"])
+        )

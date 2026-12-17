@@ -287,9 +287,8 @@ CreatePreviewBackgroundFileResource_post:
     backgrounds stop being the default. If it already had a file, the other
     backgrounds whose file is not uploaded yet keep the flag. If the file is
     refused or cannot be stored, the route deletes the background when it
-    had no file yet, unless a production or a project template uses it, in
-    which case it answers 500. A background that already has its file keeps
-    it.
+    had no file yet, unless a production or a project template uses it. A
+    background that already has its file keeps it.
   tags:
     - Previews
   parameters:
