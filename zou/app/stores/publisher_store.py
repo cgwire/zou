@@ -5,6 +5,7 @@ import redis
 from flask_socketio import SocketIO
 
 from zou.app import config
+from zou.app.stores import redis_client
 from zou.app.utils.redis import get_redis_url
 
 logger = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ def init():
             db=config.KV_EVENTS_DB_INDEX,
             password=config.KEY_VALUE_STORE["password"],
             decode_responses=True,
-            socket_timeout=None,
+            **redis_client.TIMEOUT_OPTIONS,
         )
         publisher_store.get("test")
         socketio = SocketIO(

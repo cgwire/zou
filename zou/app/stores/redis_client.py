@@ -12,8 +12,22 @@ and does not open a new one at each call.
 """
 
 import redis
+from redis.backoff import ExponentialWithJitterBackoff
+from redis.retry import Retry
 
 from zou.app import config
+
+# If Redis accepts the connection and does not answer, the command fails
+# after 5 s. By default, redis 8 then sends the command again: a stalled
+# Redis would run a write twice. Thus, retry only when the connection fails.
+TIMEOUT_OPTIONS = {
+    "socket_timeout": 5,
+    "retry": Retry(
+        ExponentialWithJitterBackoff(base=0.01, cap=1),
+        10,
+        supported_errors=(redis.ConnectionError,),
+    ),
+}
 
 _clients = {}
 
@@ -32,9 +46,7 @@ def get_client(db_index, decode_responses=True):
             db=db_index,
             password=config.KEY_VALUE_STORE["password"],
             decode_responses=decode_responses,
-            # redis 8 times out a read after 5 s by default, then sends
-            # the command again: a stalled Redis would run a write twice.
-            socket_timeout=None,
+            **TIMEOUT_OPTIONS,
         )
         _clients[key] = client
     return client
