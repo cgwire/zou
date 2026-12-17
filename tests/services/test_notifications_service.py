@@ -1,6 +1,13 @@
 from unittest.mock import patch
 
-from tests.services.cases import NotificationsTestCase
+from sqlalchemy import event
+
+from tests.services.cases import NotificationsTestCase, UserContextTestCase
+from zou.app import db
+from zou.app.exceptions import (
+    NotificationNotFoundException,
+    WrongParameterException,
+)
 from zou.app.models.notification import Notification
 from zou.app.models.person import Person
 from zou.app.services import (
@@ -10,7 +17,10 @@ from zou.app.services import (
     projects_service,
     subscriptions_service,
     tasks_service,
+    user_service,
 )
+
+UNKNOWN = "00000000-0000-0000-0000-000000000000"
 
 
 class NotificationRecipientTestCase(NotificationsTestCase):
@@ -824,3 +834,309 @@ class PlaylistNotificationTestCase(NotificationsTestCase):
             [self.client_id],
         )
         self.assertEqual(len(self.notify(department_id="")), 2)
+
+
+class NotificationListTestCase(UserContextTestCase):
+    """
+    The bell of one artist: what lands in it, what it can be narrowed on,
+    and what a filter the driver cannot read answers.
+    """
+
+    def setUp(self):
+        super().setUp()
+
+        self.generate_fixture_project()
+        self.generate_fixture_asset()
+        self.generate_fixture_task_status_to_review()
+        self.generate_fixture_task()
+        self.generate_fixture_user_cg_artist()
+        self.generate_fixture_user_client()
+        self.artist = self.user_cg_artist
+        self.task_id = str(self.task.id)
+        self.project_id = str(self.project.id)
+        projects_service.add_team_member(self.project_id, self.artist["id"])
+        tasks_service.assign_task(self.task_id, self.artist["id"])
+
+    def a_comment(self, author=None, text="A note", for_client=False):
+        """
+        A comment on the task the artist holds, which rings their bell.
+        """
+        return comments_service.create_comment(
+            (author or self.user)["id"],
+            self.task_id,
+            str(self.task_status_to_review.id),
+            text,
+            [],
+            {},
+            None,
+            for_client=for_client,
+        )
+
+    def bell(self, **kwargs):
+        with self.as_user(self.artist):
+            return notifications_service.get_last_notifications(**kwargs)
+
+    def texts(self, **kwargs):
+        return [
+            notification["comment_text"]
+            for notification in self.bell(**kwargs)
+        ]
+
+    def test_the_bell_is_empty_until_someone_writes(self):
+        self.assertEqual(self.bell(), [])
+
+    def test_a_comment_on_a_held_task_rings_newest_first(self):
+        self.a_comment(text="Lets go")
+        self.a_comment(text="And again")
+
+        self.assertEqual(self.texts(), ["And again", "Lets go"])
+
+    def test_a_client_comment_comes_back_without_its_text(self):
+        """
+        An artist may not read what a client wrote, so the text is blanked
+        rather than the notification hidden: the bell still rings.
+        """
+        self.a_comment(text="Lets go")
+        self.a_comment(self.user_client, text="Wrong picture")
+
+        self.assertEqual(self.texts(), ["", "Lets go"])
+
+    def test_an_internal_comment_comes_back_without_its_text_to_a_client(
+        self,
+    ):
+        """
+        The same the other way round: a client following the task may not
+        read what the studio did not write for the clients.
+        """
+        client_id = str(self.user_client["id"])
+        projects_service.add_team_member(self.project_id, client_id)
+        subscriptions_service.subscribe_to_task(client_id, self.task_id)
+        self.a_comment(text="Between us")
+        self.a_comment(text="For you", for_client=True)
+
+        with self.as_user(self.user_client):
+            texts = [
+                notification["comment_text"]
+                for notification in notifications_service.get_last_notifications()
+            ]
+        self.assertEqual(texts, ["For you", ""])
+
+    def test_a_client_reply_comes_back_without_its_text(self):
+        """
+        Replies follow the comment rule: the artist reads the reply of the
+        studio, not the one of a client.
+        """
+        comment = self.a_comment(text="Lets go")
+        comments_service.reply_comment(
+            comment["id"], "Too dark", person_id=self.user_client["id"]
+        )
+        comments_service.reply_comment(
+            comment["id"], "Fixed", person_id=self.user["id"]
+        )
+
+        reply_texts = {
+            notification["author_id"]: notification["reply_text"]
+            for notification in self.bell(notification_type="reply")
+        }
+
+        self.assertEqual(
+            reply_texts,
+            {self.user_client["id"]: "", self.user["id"]: "Fixed"},
+        )
+
+    def test_the_bell_holds_one_notification(self):
+        self.a_comment(text="Lets go")
+        self.a_comment(text="And again")
+        first = self.bell()[1]
+
+        self.assertEqual(self.texts(notification_id=first["id"]), ["Lets go"])
+
+    def test_the_bell_names_the_playlist_of_a_playlist_notification(self):
+        self.generate_fixture_playlist("Dailies")
+        Notification.create(
+            type="playlist-ready",
+            person_id=self.artist["id"],
+            author_id=self.user["id"],
+            playlist_id=self.playlist.id,
+        )
+        notification = self.bell()[0]
+        self.assertEqual(notification["playlist_id"], str(self.playlist.id))
+        self.assertEqual(notification["playlist_name"], "Dailies")
+        self.assertEqual(notification["project_id"], self.project_id)
+        self.assertEqual(notification["project_name"], self.project.name)
+        self.assertEqual(notification["playlist_for_entity"], "shot")
+        self.assertEqual(notification["full_entity_name"], "")
+
+    def test_the_bell_reads_the_comments_in_a_fixed_number_of_queries(self):
+        """
+        The comment, its previews, its mentions, and the entity name of
+        every row used to be read one by one: a bell of a hundred
+        notifications cost hundreds of queries on a listing the clients
+        poll.
+        """
+
+        def count_queries(action):
+            statements = []
+            engine = db.engine
+
+            def record(conn, cursor, statement, parameters, context, many):
+                statements.append(statement)
+
+            event.listen(engine, "before_cursor_execute", record)
+            try:
+                action()
+            finally:
+                event.remove(engine, "before_cursor_execute", record)
+            return len(statements)
+
+        # Count a second read each time: the first one fills the memoized
+        # lookups (the person logging in, the organisation, the entity
+        # types), and those misses would offset queries made per row.
+        self.a_comment(text="One")
+        self.assertEqual(len(self.bell()), 1)
+        one = count_queries(self.bell)
+        for text in ["Two", "Three", "Four", "Five", "Six"]:
+            self.a_comment(text=text)
+        self.assertEqual(len(self.bell()), 6)
+        six = count_queries(self.bell)
+        self.assertEqual(six, one)
+
+    def test_the_bell_is_bounded_by_dates(self):
+        self.a_comment(text="Lets go")
+
+        self.assertEqual(self.texts(after="2020-01-01"), ["Lets go"])
+        self.assertEqual(self.texts(before="2020-01-01"), [])
+        self.assertEqual(self.texts(after="2100-01-01"), [])
+        self.assertEqual(self.texts(before="2100-01-01"), ["Lets go"])
+
+    def test_the_bell_holds_one_task_type(self):
+        self.a_comment(text="Lets go")
+        task_type_id = str(self.task.task_type_id)
+
+        self.assertEqual(self.texts(task_type_id=task_type_id), ["Lets go"])
+        self.assertEqual(self.texts(task_type_id=UNKNOWN), [])
+
+    def test_the_bell_holds_one_task_status(self):
+        self.a_comment(text="Lets go")
+        status_id = str(self.task_status_to_review.id)
+
+        self.assertEqual(self.texts(task_status_id=status_id), ["Lets go"])
+        self.assertEqual(self.texts(task_status_id=UNKNOWN), [])
+
+    def test_the_bell_holds_one_kind(self):
+        self.a_comment(text="Lets go")
+
+        self.assertEqual(self.texts(notification_type="comment"), ["Lets go"])
+        self.assertEqual(self.texts(notification_type="mention"), [])
+
+    def test_the_bell_holds_what_has_been_read(self):
+        self.a_comment(text="Lets go")
+        notification = self.bell()[0]
+
+        self.assertEqual(self.texts(read=False), ["Lets go"])
+        self.assertEqual(self.texts(read=True), [])
+
+        with self.as_user(self.artist):
+            notifications_service.update_notification(notification["id"], True)
+
+        self.assertEqual(self.texts(read=False), [])
+        self.assertEqual(self.texts(read=True), ["Lets go"])
+
+    def test_the_bell_holds_what_is_being_watched(self):
+        self.a_comment(text="Lets go")
+
+        self.assertEqual(self.texts(watching=True), [])
+        self.assertEqual(self.texts(watching=False), ["Lets go"])
+
+        with self.as_user(self.artist):
+            subscriptions_service.subscribe_to_task(
+                self.artist["id"], self.task_id
+            )
+
+        self.assertEqual(self.texts(watching=True), ["Lets go"])
+        self.assertEqual(self.texts(watching=False), [])
+
+    def test_a_malformed_id_is_answered_as_a_wrong_parameter(self):
+        """
+        These reach the query as raw values, so the driver used to reject
+        them and the route answered 500 where the caller made the mistake.
+        """
+        for field in ["notification_id", "task_type_id", "task_status_id"]:
+            with self.subTest(field=field):
+                with self.assertRaises(WrongParameterException):
+                    self.bell(**{field: "notanid"})
+
+    def test_a_date_the_driver_refuses_is_a_wrong_parameter(self):
+        """
+        The bounds are cast in SQL, so the driver is what refuses them and
+        it only speaks when the query runs. One value per case: the failed
+        statement leaves a transaction to roll back, and the rollback takes
+        the fixtures this class logs in with.
+        """
+        with self.assertRaises(WrongParameterException):
+            self.bell(after="notadate")
+
+    def test_an_empty_date_bound_is_a_wrong_parameter(self):
+        # A screen that drops its filter tends to send it empty rather
+        # than leave it out, and empty is not a date either.
+        with self.assertRaises(WrongParameterException):
+            self.bell(before="")
+
+    def test_get_notification(self):
+        self.a_comment(text="Lets go")
+        notification = self.bell()[0]
+
+        with self.as_user(self.artist):
+            again = notifications_service.get_notification(notification["id"])
+        self.assertEqual(again, notification)
+
+    def test_get_notification_of_someone_else(self):
+        """
+        The listing it runs is already scoped to the caller, so a
+        notification of another person reads as missing rather than leaking.
+        """
+        self.a_comment(text="Lets go")
+        notification = self.bell()[0]
+
+        with self.as_user():
+            with self.assertRaises(NotificationNotFoundException):
+                notifications_service.get_notification(notification["id"])
+
+    def test_update_notification_announces_both_ways(self):
+        self.a_comment(text="Lets go")
+        notification = self.bell()[0]
+
+        events = self.capture_events("notification:read")
+        with self.as_user(self.artist):
+            read = notifications_service.update_notification(
+                notification["id"], True
+            )
+        self.assertTrue(read["read"])
+        self.assertEqual(len(events), 1)
+
+        events = self.capture_events("notification:unread")
+        with self.as_user(self.artist):
+            unread = notifications_service.update_notification(
+                notification["id"], False
+            )
+        self.assertFalse(unread["read"])
+        self.assertEqual(len(events), 1)
+
+    def test_update_notification_of_someone_else(self):
+        self.a_comment(text="Lets go")
+        notification = self.bell()[0]
+
+        with self.as_user():
+            with self.assertRaises(NotificationNotFoundException):
+                notifications_service.update_notification(
+                    notification["id"], True
+                )
+
+    def test_the_unread_count_and_marking_them_all(self):
+        self.a_comment(text="Lets go")
+        self.a_comment(text="And again")
+
+        with self.as_user(self.artist):
+            self.assertEqual(user_service.get_unread_notifications_count(), 2)
+            notifications_service.mark_notifications_as_read()
+            self.assertEqual(user_service.get_unread_notifications_count(), 0)
