@@ -99,11 +99,11 @@ def get_person_tasks(person_id, projects, is_done=None):
         .join(EntityType, EntityType.id == Episode.entity_type_id)
         .filter(EntityType.name == "Episode")
         .filter(EntityLink.entity_out_id.in_(asset_ids))
-        .add_columns(Episode.id, Episode.name)
+        .with_entities(EntityLink.entity_out_id, Episode.id, Episode.name)
         .order_by(Episode.name)
     )
-    for link, episode_id, episode_name in episode_links_query.all():
-        asset_id = str(link.entity_out_id)
+    for entity_out_id, episode_id, episode_name in episode_links_query.all():
+        asset_id = str(entity_out_id)
         if asset_id not in cast_in_episode_ids:
             cast_in_episode_ids[asset_id] = []
             cast_in_episode_names[asset_id] = []
