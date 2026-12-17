@@ -44,6 +44,7 @@ from zou.app.stores import (
 from zou.app.utils import (
     events,
     fields,
+    flask_utils,
     fs,
     remote_job,
     thumbnail as thumbnail_utils,
@@ -97,9 +98,7 @@ def get_preview_file_dimensions(project, entity=None):
     except (ValueError, TypeError):
         # Defensive fallback: a malformed resolution string must not
         # crash the normalization worker. Use the default 1080.
-        from zou.app import app as current_app
-
-        current_app.logger.warning(
+        logger.warning(
             "Invalid resolution %r, falling back to default", resolution
         )
         width = None
@@ -222,9 +221,7 @@ def update_loaded_preview_file(preview_file, data, silent=False):
     try:
         preview_file.update(data)
     except StaleDataError:
-        from zou.app import app as current_app
-
-        current_app.logger.warning(
+        logger.warning(
             f"Preview file {preview_file_id} was deleted during update"
         )
         raise PreviewFileNotFoundException(
@@ -340,9 +337,7 @@ def _requeue_on_storage_failure(exc, upload_path):
     if attempt >= len(STORAGE_RETRY_INTERVALS):
         return None
     if not is_scheduler_running(job):
-        from zou.app import app as current_app
-
-        current_app.logger.warning(
+        logger.warning(
             "No RQ scheduler running (rq worker --with-scheduler): the "
             "job is not queued again after the object storage failure"
         )
@@ -372,12 +367,10 @@ def mark_broken_on_job_failure(
     Without it, a job stopped by a timeout or a dead worker leaves the
     preview file on "processing" forever.
     """
-    from zou.app import app as current_app
-
     preview_file_id = job.args[0]
     uploaded_movie_path = job.args[1] if len(job.args) > 1 else None
-    with current_app.app_context():
-        current_app.logger.error(
+    with flask_utils.app_context():
+        logger.error(
             f"Preview processing job failed for preview file "
             f"{preview_file_id}: {exc_value}"
         )
@@ -389,7 +382,7 @@ def mark_broken_on_job_failure(
         try:
             set_preview_file_as_broken(preview_file_id)
         except PreviewFileNotFoundException:
-            current_app.logger.warning(
+            logger.warning(
                 f"Preview file {preview_file_id} was deleted before its "
                 f"failed job could mark it as broken"
             )
@@ -448,11 +441,9 @@ def prepare_and_store_movie(
     files. In a job, if the object storage authentication fails and attempts
     remain, return a Retry.
     """
-    from zou.app import app as current_app
-
     uploaded_movie_path = _resolve_upload_path(uploaded_movie_path)
     temp_files = [uploaded_movie_path]
-    with current_app.app_context():
+    with flask_utils.app_context():
         try:
             return _process_movie(
                 preview_file_id,
@@ -462,7 +453,7 @@ def prepare_and_store_movie(
                 temp_files,
             )
         except PreviewFileNotFoundException:
-            current_app.logger.warning(
+            logger.warning(
                 f"Preview file {preview_file_id} was deleted during processing"
             )
             return {"id": preview_file_id, "status": "broken"}
@@ -479,15 +470,15 @@ def prepare_and_store_movie(
         except Exception as exc:
             retry = _requeue_on_storage_failure(exc, uploaded_movie_path)
             if retry is not None:
-                current_app.logger.warning(
+                logger.warning(
                     f"Object storage unavailable, movie processing of "
                     f"preview file {preview_file_id} queued again: {exc}"
                 )
                 temp_files.remove(uploaded_movie_path)
                 return retry
             if isinstance(exc, ffmpeg.Error):
-                current_app.logger.error(exc.stderr)
-            current_app.logger.error(
+                logger.error(exc.stderr)
+            logger.error(
                 f"Movie processing failed for preview file {preview_file_id}",
                 exc_info=1,
             )
@@ -529,13 +520,9 @@ def prepare_and_store_picture(preview_file_id, original_picture_path):
     creates its own app context if there is none. If it fails, mark the
     preview file as broken and raise the error again.
     """
-    from flask import has_app_context
-
-    from zou.app import app
-
     original_picture_path = _resolve_upload_path(original_picture_path)
 
-    def run():
+    with flask_utils.app_context():
         keep_original = False
         try:
             # Keep it if a failure occurs: a job queued again uploads it again.
@@ -548,7 +535,7 @@ def prepare_and_store_picture(preview_file_id, original_picture_path):
             tasks_service.update_preview_file_info(preview_file)
         except PreviewFileNotFoundException:
             # The preview file was deleted while the job waited: build nothing.
-            app.logger.warning(
+            logger.warning(
                 f"Preview file {preview_file_id} was deleted before its "
                 f"variants could be built"
             )
@@ -560,7 +547,7 @@ def prepare_and_store_picture(preview_file_id, original_picture_path):
         except Exception as exc:
             retry = _requeue_on_storage_failure(exc, original_picture_path)
             if retry is not None:
-                app.logger.warning(
+                logger.warning(
                     f"Object storage unavailable, picture processing of "
                     f"preview file {preview_file_id} queued again: {exc}"
                 )
@@ -572,7 +559,7 @@ def prepare_and_store_picture(preview_file_id, original_picture_path):
             # thread. Mark the file as broken here first, then raise
             # again: this keeps both paths consistent and does not change
             # the failure handling of rq (which is idempotent).
-            app.logger.error(
+            logger.error(
                 f"Picture processing failed for preview file {preview_file_id}",
                 exc_info=1,
             )
@@ -584,11 +571,6 @@ def prepare_and_store_picture(preview_file_id, original_picture_path):
         finally:
             if not keep_original:
                 remove_temp_files(original_picture_path)
-
-    if has_app_context():
-        return run()
-    with app.app_context():
-        return run()
 
 
 def _process_movie(
@@ -691,8 +673,6 @@ def _record_original_metadata(preview_file_id, uploaded_movie_path):
     optional: a failure here must not stop the pipeline. The update is
     silent, thus the clients only get the final "ready" update.
     """
-    from zou.app import app as current_app
-
     try:
         original_width, original_height = movie.get_movie_size(
             uploaded_movie_path
@@ -714,12 +694,12 @@ def _record_original_metadata(preview_file_id, uploaded_movie_path):
             silent=True,
         )
     except PreviewFileNotFoundException:
-        current_app.logger.warning(
+        logger.warning(
             f"Preview file {preview_file_id} was deleted while capturing "
             f"original video metadata; skipping metadata capture"
         )
     except Exception:
-        current_app.logger.warning(
+        logger.warning(
             f"Failed to capture original video metadata for "
             f"{uploaded_movie_path}; continuing without it",
             exc_info=1,
@@ -809,11 +789,8 @@ def _encode_on_remote_worker(
     read from: the encoded version fetched from the storage, or the upload
     itself if nothing was encoded.
     """
-    from zou.app import app as current_app
-
     _record_remote_normalize_writes(preview_file_id, encode, skip_high_def)
     result = _run_remote_normalize_movie(
-        current_app,
         preview_file_id,
         fps,
         width,
@@ -883,13 +860,11 @@ def _build_thumbnails_and_tile(preview_file_id, movie_path, size, temp_files):
     Build the picture variants and the tile mosaic from the movie and store
     them. If the tile is missing, log it: it is not fatal.
     """
-    from zou.app import app as current_app
-
     original_picture_path = movie.generate_thumbnail(movie_path)
     temp_files.append(original_picture_path)
     thumbnail_utils.turn_into_thumbnail(original_picture_path, size)
     save_variants(preview_file_id, original_picture_path)
-    current_app.logger.info(f"thumbnail created {original_picture_path}")
+    logger.info(f"thumbnail created {original_picture_path}")
 
     try:
         tile_path = movie.generate_tile(movie_path)
@@ -901,7 +876,7 @@ def _build_thumbnails_and_tile(preview_file_id, movie_path, size, temp_files):
             os.remove(tile_path)
         except OSError:
             pass
-        current_app.logger.info(f"tile created {tile_path}")
+        logger.info(f"tile created {tile_path}")
     except Exception:
         preview_file_states_service.record_file_state(
             preview_file_id,
@@ -909,7 +884,7 @@ def _build_thumbnails_and_tile(preview_file_id, movie_path, size, temp_files):
             "tiles",
             preview_file_states_service.FAILED,
         )
-        current_app.logger.error("Failed to create tile", exc_info=1)
+        logger.error("Failed to create tile", exc_info=1)
 
 
 def _get_stored_movie_prefixes(
@@ -978,7 +953,6 @@ def is_remote_normalization_enabled():
 
 
 def _run_remote_normalize_movie(
-    app,
     preview_file_id,
     fps,
     width,
@@ -1008,7 +982,7 @@ def _run_remote_normalize_movie(
     if bitrates is not None:
         params["highdef_bitrate"], params["lowdef_bitrate"] = bitrates
     nomad_job = config_store.get_nomad_normalize_job()
-    result = remote_job.run_job(app, config, nomad_job, params)
+    result = remote_job.run_job(config, nomad_job, params)
     return result
 
 
@@ -1122,8 +1096,6 @@ def save_preview_background_file(
     size in a dict. On a failure, raise WrongParameterException, and remove the
     preview background file if it had no file before.
     """
-    from zou.app import app as current_app
-
     instance_id = preview_background_file_id
     thumbnail_path = None
     try:
@@ -1148,7 +1120,7 @@ def save_preview_background_file(
             "file_size": file_size,
         }
     except Exception:
-        current_app.logger.error(
+        logger.error(
             f"Error while saving preview background file and thumbnail: {instance_id}"
         )
         deletion_service.remove_empty_preview_background_file(instance_id)
@@ -1366,11 +1338,7 @@ def replace_extracted_frame_for_preview_file(preview_file, frame_number):
     the frame that the reviewer selected. If it fails, the previous thumbnail
     stays: nothing is broken, only unchanged.
     """
-    from flask import has_app_context
-
-    from zou.app import app
-
-    def run():
+    with flask_utils.app_context():
         try:
             extracted_frame_path = extract_frame_from_preview_file(
                 preview_file, frame_number
@@ -1382,17 +1350,11 @@ def replace_extracted_frame_for_preview_file(preview_file, frame_number):
             )
             save_variants(preview_file["id"], extracted_frame_path)
         except Exception:
-            app.logger.error(
+            logger.error(
                 f"Could not extract frame {frame_number} of preview file "
                 f"{preview_file['id']}",
                 exc_info=True,
             )
-
-    if has_app_context():
-        run()
-    else:
-        with app.app_context():
-            run()
 
 
 def extract_tile_from_preview_file(preview_file):

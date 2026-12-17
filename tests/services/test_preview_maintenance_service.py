@@ -199,7 +199,7 @@ class MissingTileTestCase(PreviewFileTestCase):
 
         mock_tile.assert_not_called()
         mock_run_job.assert_called_once()
-        _app, _config, job_name, params = mock_run_job.call_args.args
+        _config, job_name, params = mock_run_job.call_args.args
         self.assertEqual(job_name, "zou-tile-go")
         self.assertEqual(
             params,

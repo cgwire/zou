@@ -6,9 +6,11 @@ from email import charset as email_charset
 from html.parser import HTMLParser
 from io import StringIO
 
+from flask import current_app
 from flask_mail import Message
 
 from zou.app import mail
+from zou.app.utils import flask_utils
 from zou.app.utils.string import mask_email
 
 logger = logging.getLogger(__name__)
@@ -38,16 +40,14 @@ def send_email(
     the correct language. If raise_errors is set (an email job), raise a
     send failure, so that RQ retries the job. Else, log it.
     """
-    from zou.app import app
-
     if body is None:
         body = strip_html_tags(html)
-    if app.config["MAIL_DEBUG_BODY"]:
-        logger.info(body)
-    if app.config["MAIL_ENABLED"]:
-        with app.app_context():
+    with flask_utils.app_context():
+        if current_app.config["MAIL_DEBUG_BODY"]:
+            logger.info(body)
+        if current_app.config["MAIL_ENABLED"]:
             try:
-                mail_default_sender = app.config["MAIL_DEFAULT_SENDER"]
+                mail_default_sender = current_app.config["MAIL_DEFAULT_SENDER"]
                 extra_headers = {}
                 if locale:
                     extra_headers["Content-Language"] = str(locale).replace(
@@ -68,14 +68,14 @@ def send_email(
                     # A dead address is a data problem, not a failure of
                     # the application: keep it out of the error level, so
                     # that it does not page anyone.
-                    app.logger.warning(
+                    logger.warning(
                         f"Email to {recipient} refused by the SMTP server: "
                         f"{type(exception).__name__}"
                     )
                 elif raise_errors:
                     raise
                 else:
-                    app.logger.error(
+                    logger.error(
                         f"Failed to send email to {recipient}", exc_info=True
                     )
 

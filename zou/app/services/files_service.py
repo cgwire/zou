@@ -44,6 +44,7 @@ from zou.app.utils import (
     date_helpers,
     events,
     fields,
+    flask_utils,
     fs,
     query as query_utils,
 )
@@ -1060,22 +1061,12 @@ def probe_and_record_movie_prefixes(
     failed: do not record it. This function runs from a job or from a
     request. If there is no app context, it makes its own.
     """
-    from flask import has_app_context
-
-    from zou.app import app
-
-    def run():
+    with flask_utils.app_context():
         stored_prefixes = probe_movie_prefixes(preview_file_id)
         if served_prefix in stored_prefixes and set(stored_prefixes) != set(
             recorded_prefixes or []
         ):
             record_movie_prefixes(preview_file_id, stored_prefixes)
-
-    if has_app_context():
-        run()
-    else:
-        with app.app_context():
-            run()
 
 
 def record_movie_prefixes(preview_file_id, prefixes):
