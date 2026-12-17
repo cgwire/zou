@@ -529,7 +529,9 @@ def get_shared_attachment(token, attachment_id):
     if comment.get("person_id"):
         person = persons_service.get_person(comment["person_id"])
         author_is_guest = bool(person.get("is_guest"))
-    if not (comment.get("for_client") or author_is_guest):
+    if comment.get("is_draft") or not (
+        comment.get("for_client") or author_is_guest
+    ):
         raise GuestCommentNotFound
 
     return attachment
@@ -651,6 +653,7 @@ def is_person_shown_by_share_link(share_link, person_id):
         Comment.query.join(Person, Comment.person_id == Person.id)
         .filter(Comment.object_id.in_(task_ids))
         .filter(or_(Comment.for_client.is_(True), Person.is_guest.is_(True)))
+        .filter(Comment.is_draft.isnot(True))
         .with_entities(Comment.person_id, Comment.replies)
         .all()
     )

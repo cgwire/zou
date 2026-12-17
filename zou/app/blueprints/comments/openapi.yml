@@ -316,6 +316,11 @@ CommentTaskResource_post:
               type: boolean
               default: false
               description: Show the comment to the clients. Managers only.
+            is_draft:
+              type: boolean
+              default: false
+              description: Keep the comment unpublished. Managers only. A
+                draft cannot change the task status and cannot carry previews.
       multipart/form-data:
         schema:
           type: object
@@ -356,6 +361,11 @@ CommentTaskResource_post:
               type: boolean
               default: false
               description: Show the comment to the clients. Managers only.
+            is_draft:
+              type: boolean
+              default: false
+              description: Keep the comment unpublished. Managers only. A
+                draft cannot change the task status and cannot carry previews.
             files:
               type: array
               items:

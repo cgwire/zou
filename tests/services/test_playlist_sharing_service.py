@@ -729,6 +729,17 @@ class SharedCommentTestCase(SharedPlaylistTestCase):
             attachment_id,
         )
 
+    def test_download_refused_on_a_draft_flagged_for_the_client(self):
+        token, attachment_id = self.share_a_comment_attachment(
+            for_client=True, is_draft=True
+        )
+        self.assertRaises(
+            GuestCommentNotFound,
+            playlist_sharing_service.get_shared_attachment,
+            token,
+            attachment_id,
+        )
+
     def test_download_refused_on_an_attachment_without_comment(self):
         token = self.share()
         attachment = AttachmentFile.create(
