@@ -6,7 +6,6 @@ from flasgger import Swagger
 from flask import Flask, current_app, jsonify, request
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
-from flask_mail import Mail
 from flask_migrate import Migrate
 from flask_sqlalchemy import SQLAlchemy
 from jwt import ExpiredSignatureError
@@ -41,6 +40,7 @@ from zou.app.utils.flask_utils import (
 )
 from zou.app.utils.oidc import oidc_client_for
 from zou.app.utils.saml import saml_client_for
+from zou.app.utils.smtp import TimeoutMail
 
 ADMIN_TOKEN_MIN_LENGTH = 32
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -51,7 +51,7 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 db = SQLAlchemy()
 migrate = Migrate()
 jwt = JWTManager()
-mail = Mail()
+mail = TimeoutMail()
 swagger = None
 # This module does NOT create the module-level `app` at import time.
 # __getattr__ (at the end of this module) builds it at the first access.
