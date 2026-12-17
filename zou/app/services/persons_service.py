@@ -1107,11 +1107,17 @@ def clear_avatar(person_id):
     return person.serialize()
 
 
-def is_jti_revoked(jti):
+def is_jti_revoked(person_id, jti):
     """
-    If the given token id is not the current token of a bot, return True.
+    If the given token id is not the current token of the given bot, return
+    True. Each request of a bot calls this: read the person from the cache,
+    which create_access_token_for_raw_person clears.
     """
-    return Person.query.filter_by(jti=jti, is_bot=True).first() is None
+    try:
+        person = _get_person_raw_for_cache(person_id)
+    except PersonNotFoundException:
+        return True
+    return not person.is_bot or person.jti != jti
 
 
 def create_access_token_for_raw_person(person):
@@ -1140,6 +1146,8 @@ def create_access_token_for_raw_person(person):
     )
     person.jti = get_jti(access_token)
     person.save()
+    # The old token must stop now, not at the end of the memoize time.
+    clear_person_cache()
     return access_token
 
 

@@ -206,11 +206,35 @@ class PersonReadTestCase(PersonsTestCase):
         what revokes the token. The token of an account that is not a bot
         (an old person API token) is refused.
         """
+        person_id = self.person_id
         self.person.update({"jti": "a-token-id"})
-        self.assertTrue(persons_service.is_jti_revoked("a-token-id"))
+        persons_service.clear_person_cache()
+        self.assertTrue(
+            persons_service.is_jti_revoked(person_id, "a-token-id")
+        )
         self.person.update({"is_bot": True})
-        self.assertFalse(persons_service.is_jti_revoked("a-token-id"))
-        self.assertTrue(persons_service.is_jti_revoked("another-token-id"))
+        persons_service.clear_person_cache()
+        self.assertFalse(
+            persons_service.is_jti_revoked(person_id, "a-token-id")
+        )
+        self.assertTrue(
+            persons_service.is_jti_revoked(person_id, "another-token-id")
+        )
+        self.assertTrue(
+            persons_service.is_jti_revoked(fields.gen_uuid(), "a-token-id")
+        )
+
+    def test_a_new_token_revokes_the_previous_one_at_once(self):
+        bot = persons_service.create_person(
+            "bot@example.com", None, "Bot", "One", is_bot=True
+        )
+        raw_bot = Person.get(bot["id"])
+        jti = raw_bot.jti
+        self.assertFalse(persons_service.is_jti_revoked(bot["id"], jti))
+
+        persons_service.create_access_token_for_raw_person(raw_bot)
+
+        self.assertTrue(persons_service.is_jti_revoked(bot["id"], jti))
 
 
 class PersonListTestCase(PersonsTestCase):
