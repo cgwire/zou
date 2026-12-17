@@ -1,3 +1,4 @@
+import json
 import os
 
 from tests.blueprints.comments.base import (
@@ -6,6 +7,7 @@ from tests.blueprints.comments.base import (
 )
 from zou.app.models.attachment_file import AttachmentFile
 from zou.app.models.comment import Comment
+from zou.app.models.preview_file import PreviewFile
 from zou.app.models.project import Project, ProjectTaskStatusLink
 from zou.app.models.task import Task
 from zou.app.models.task_status import TaskStatus
@@ -15,6 +17,7 @@ from zou.app.services import (
     task_types_service,
     tasks_service,
 )
+from zou.app.utils import fields
 
 
 class CommentRoutesTestCase(CommentTestCase):
@@ -154,6 +157,36 @@ class CommentRoutesTestCase(CommentTestCase):
             c["text"] for c in comments_service.get_comments(self.task.id)
         ]
         self.assertNotIn("refused", texts)
+
+    def test_a_client_cannot_add_previews_to_a_batch(self):
+        projects_service.add_team_member(
+            self.project.id, self.user_client["id"]
+        )
+        self.task_status.update({"is_client_allowed": True})
+        task_types_service.clear_task_status_cache(str(self.task_status.id))
+        self.log_in_client()
+        comment = {
+            "task_id": str(self.task.id),
+            "task_status_id": str(self.task_status.id),
+            "text": "From the client",
+        }
+        fixture = self.get_fixture_file_path("thumbnails/th01.png")
+        for path in [
+            "/actions/tasks/batch-comment",
+            f"/actions/tasks/{self.task.id}/batch-comment",
+        ]:
+            for kind, code in [("preview", 403), ("attachment", 201)]:
+                with open(fixture, "rb") as image:
+                    response = self.app.post(
+                        path,
+                        data={
+                            "comments": json.dumps([comment]),
+                            f"{kind}_file-0": (image, "th01.png"),
+                        },
+                        headers=self.base_headers,
+                    )
+                self.assertEqual(response.status_code, code, (path, kind))
+        self.assertEqual(PreviewFile.query.count(), 0)
 
     def test_comment_many_tasks(self):
         result = self.post(
@@ -327,6 +360,64 @@ class CommentRoutesTestCase(CommentTestCase):
         reply = comment["replies"][0]
         self.assertEqual(reply["person"]["id"], reply["person_id"])
         self.assertEqual(reply["person"]["full_name"], "John Did")
+
+    def test_an_artist_does_not_read_the_reply_of_a_client(self):
+        projects_service.add_team_member(
+            self.project.id, self.user_client["id"]
+        )
+        comment_id = self.comment["id"]
+        Comment.get(comment_id).update({"for_client": True})
+        comments_service.clear_comment_cache(comment_id)
+        reply_path = f"/data/tasks/{self.task.id}/comments/{comment_id}/reply"
+        self.post(reply_path, {"text": "From the studio"}, 200)
+        self.log_in_client()
+        self.upload_file(
+            reply_path,
+            self.get_fixture_file_path("thumbnails/th01.png"),
+            code=200,
+            extra_fields={"text": "From the client"},
+        )
+
+        def read_replies():
+            listed = self.get(f"/data/tasks/{self.task.id}/comments")
+            comments = [
+                next(c for c in listed if c["id"] == comment_id),
+                self.get(f"/data/comments/{comment_id}"),
+                self.get(f"/data/tasks/{self.task.id}/comments/{comment_id}"),
+            ]
+            self.assertEqual(
+                [len(c["attachment_files"]) for c in comments[:2]],
+                [len(comments[0]["replies"]) - 1] * 2,
+            )
+            return [
+                [reply["text"] for reply in comment["replies"]]
+                for comment in comments
+            ]
+
+        both = ["From the studio", "From the client"]
+        self.assertEqual(read_replies(), [both] * 3)
+        self.log_in_admin()
+        self.assertEqual(read_replies(), [both] * 3)
+        self.an_artist_of_the_team()
+        self.assertEqual(read_replies(), [["From the studio"]] * 3)
+
+    def test_an_artist_reads_the_reply_of_a_deleted_person(self):
+        comment = Comment.get(self.comment["id"])
+        comment.update(
+            {
+                "replies": [
+                    {
+                        "id": str(fields.gen_uuid()),
+                        "text": "From a former member",
+                        "person_id": str(fields.gen_uuid()),
+                    }
+                ]
+            }
+        )
+        comments_service.clear_comment_cache(self.comment["id"])
+        self.an_artist_of_the_team()
+        listed = self.get(f"/data/tasks/{self.task.id}/comments")
+        self.assertEqual(len(listed[0]["replies"]), 1)
 
     def test_reply_comment(self):
         reply = self.post(
@@ -546,6 +637,11 @@ class ClientThreadReplyTestCase(CommentTestCase):
         self.log_in_cg_artist()
         self.reply(comment, 403)
 
+    def test_client_cannot_reply_to_an_internal_comment(self):
+        comment = self.new_comment(self.user["id"])
+        self.log_in_client()
+        self.reply(comment, 403)
+
     def test_manager_replies_in_a_client_thread(self):
         self.log_in_manager()
         self.reply(self.new_comment(self.user["id"], for_client=True), 200)
@@ -694,10 +790,49 @@ class CommentAttachmentTestCase(CommentTestCase):
         )
         self.log_in_client()
         path = f"/data/attachment-files/{attachment['id']}"
-        self.get(path, 403)
+        paths = [
+            path,
+            f"{path}/file/th01.png",
+            f"/pictures/thumbnails/attachment-files/{attachment['id']}.png",
+        ]
+        ack_path = (
+            f"/data/tasks/{self.task.id}/comments/{self.comment['id']}/ack"
+        )
+        for path in paths:
+            self.get(path, 403)
+        self.post(ack_path, {}, 403)
         Comment.get(self.comment["id"]).update({"for_client": True})
         comments_service.clear_comment_cache(self.comment["id"])
+        # This attachment has no thumbnail: past the access check, a 404.
+        for path, code in zip(paths, [200, 200, 404]):
+            response = self.app.get(path, headers=self.base_headers)
+            self.assertEqual(response.status_code, code, path)
+        response = self.app.get(paths[1], headers=self.base_headers)
+        self.assertTrue(response.cache_control.private)
+        self.assertFalse(response.cache_control.public)
+        self.post(ack_path, {}, 200)
+
+    def test_the_file_of_a_client_reply_stays_out_of_the_artist_reach(self):
+        projects_service.add_team_member(
+            self.project.id, self.user_client["id"]
+        )
+        Comment.get(self.comment["id"]).update({"for_client": True})
+        comments_service.clear_comment_cache(self.comment["id"])
+        self.log_in_client()
+        self.upload_file(
+            f"/data/tasks/{self.task.id}/comments/{self.comment['id']}/reply",
+            self.get_fixture_file_path("thumbnails/th01.png"),
+            code=200,
+            extra_fields={"text": "From the client"},
+        )
+        attachment = AttachmentFile.query.one()
+        path = f"/data/attachment-files/{attachment.id}"
         self.get(path, 200)
+        artist = self.generate_fixture_user_cg_artist()
+        projects_service.add_team_member(self.project.id, artist["id"])
+        self.log_in_cg_artist()
+        self.get(path, 403)
+        self.get(f"{path}/file/th01.png", 403)
 
     def test_get_project_attachment_files(self):
         path = f"/data/projects/{self.project.id}/attachment-files"

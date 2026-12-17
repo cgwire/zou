@@ -81,11 +81,11 @@ class EventsResource(MethodView, ArgsMixin):
             )
 
         # Admins read the full log. Managers only read the productions that
-        # they belong to. This scope also hides the events without a project
+        # they manage. This scope also hides the events without a project
         # (persons, organisation, settings).
         project_ids = None
         if not permissions.has_admin_permissions():
-            project_ids = user_service.get_project_ids()
+            project_ids = user_service.get_project_ids_with_roles("manager")
             if project_id is not None and project_id not in project_ids:
                 raise permissions.PermissionDenied
 

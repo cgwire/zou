@@ -205,6 +205,28 @@ class AssetRoutesTestCase(ApiDBTestCase):
             [asset["id"] for asset in result], [str(elsewhere.id)]
         )
 
+    def test_a_vendor_lists_no_shared_asset_without_a_task_on_it(self):
+        elsewhere = self.share_an_asset_of_another_production_in_this_shot()
+        vendor_id = self.generate_fixture_user_vendor()["id"]
+        projects_service.add_team_member(self.project_id, vendor_id)
+        self.log_in_vendor()
+        paths = [
+            f"/data/projects/{self.project_id}/assets/shared-used",
+            f"/data/projects/{self.project_id}/episodes/all"
+            "/assets/shared-used",
+        ]
+        for path in paths:
+            self.assertEqual(self.get(path), [])
+            self.assertEqual(self.get(f"{path}?page=1")["data"], [])
+
+        task = self.generate_fixture_task(entity_id=elsewhere.id)
+        tasks_service.assign_task(task.id, vendor_id)
+        for path in paths:
+            self.assertEqual(
+                [asset["id"] for asset in self.get(path)],
+                [str(elsewhere.id)],
+            )
+
     def test_a_vendor_lists_only_their_assets_of_an_episode(self):
         """
         The character is cast in the episode but the vendor holds no task

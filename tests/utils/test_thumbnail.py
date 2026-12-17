@@ -1,6 +1,7 @@
 import math
 import os
 import unittest
+from io import BytesIO
 
 from PIL import Image, ImageCms
 from werkzeug.datastructures import FileStorage
@@ -97,6 +98,26 @@ class ThumbnailTestCase(unittest.TestCase):
         self.assertFalse(
             os.path.exists(os.path.join(TEST_FOLDER, "instance-id.png"))
         )
+
+    def test_save_file_rejects_too_many_pixels_and_other_formats(self):
+        picture = Image.new("RGB", (20, 10))
+        for picture_format, max_pixels in [("PNG", 199), ("EPS", None)]:
+            with self.subTest(picture_format=picture_format):
+                stream = BytesIO()
+                picture.save(stream, picture_format)
+                stream.seek(0)
+                with self.assertRaises(WrongParameterException):
+                    thumbnail.save_file(
+                        TEST_FOLDER,
+                        "instance-id",
+                        FileStorage(stream=stream, filename="avatar.png"),
+                        max_pixels=max_pixels,
+                    )
+                self.assertFalse(
+                    os.path.exists(
+                        os.path.join(TEST_FOLDER, "instance-id.png")
+                    )
+                )
 
     def test_url_path(self):
         url_path = thumbnail.url_path("shots", "instance-id")

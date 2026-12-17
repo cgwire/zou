@@ -143,9 +143,12 @@ class ProjectPlaylistResource(MethodView):
         permissions_service.check_playlist_read_access(playlist)
         # The web client loads annotations on demand, so remove the large
         # annotation blobs from this payload.
-        return playlists_service.get_playlist_with_preview_file_revisions(
+        playlist = playlists_service.get_playlist_with_preview_file_revisions(
             playlist_id, with_annotations=False
         )
+        if permissions.has_client_permissions():
+            return playlists_service.remove_hidden_task_types(playlist)
+        return playlist
 
 
 class EntityPreviewsResource(MethodView):
@@ -159,7 +162,9 @@ class EntityPreviewsResource(MethodView):
         entity = entities_service.get_entity(entity_id)
         permissions_service.check_project_access(entity["project_id"])
         permissions_service.check_entity_access(entity_id)
-        return playlists_service.get_entity_previews_by_task_type(entity_id)
+        return playlists_service.get_entity_previews_by_task_type(
+            entity_id, for_client=permissions.has_client_permissions()
+        )
 
 
 class PlaylistAddEntityResource(MethodView):
@@ -174,6 +179,9 @@ class PlaylistAddEntityResource(MethodView):
         permissions_service.check_playlist_update_access(playlist)
 
         body = validation.validate_request_body(AddEntityToPlaylistSchema)
+        permissions_service.check_playlist_entities(
+            [{"entity_id": body.entity_id}], playlist
+        )
         [entity] = preview_files_service.unpin_foreign_preview_files(
             [
                 {
@@ -204,6 +212,10 @@ class PlaylistAddEntitiesResource(MethodView):
         permissions_service.check_playlist_update_access(playlist)
 
         body = validation.validate_request_body(AddEntitiesToPlaylistSchema)
+        permissions_service.check_playlist_entities(
+            [{"entity_id": entity.entity_id} for entity in body.entities],
+            playlist,
+        )
         # If a preview belongs to another entity, use the latest preview of
         # this entity.
         entities = preview_files_service.unpin_foreign_preview_files(

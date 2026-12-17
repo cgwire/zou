@@ -13,13 +13,14 @@ fails when one is added to the code and not here, or documented and no longer re
 | `DEBUG_PORT` | 5000 | Port of the development server |
 | `SECRET_KEY` | mysecretkey | Flask secret, also the JWT signing key. The HTTP server refuses to start with the default outside `DEBUG`; the CLI and the tests are exempt |
 | `DOMAIN_NAME` | localhost:8080 | Public host of the instance, used in the links of the emails and in the OIDC and SAML redirect URIs |
-| `DOMAIN_PROTOCOL` | https | Public scheme of the instance |
+| `DOMAIN_PROTOCOL` | https | Public scheme of the instance. Set it to `https` explicitly to make the session cookies `Secure`: the browsers then never send them over HTTP |
 | `CORS_ALLOWED_ORIGINS` | (none) | Semicolon-separated origins allowed to call the API from a browser; CORS is disabled when empty |
 | `CLIENT_CACHE_MAX_AGE` | 604800 | `Cache-Control: max-age` of the served pictures and movies, in seconds |
 | `MEDIA_MAX_CONCURRENT_REQUESTS` | 0 | Picture and movie downloads (`GET`/`HEAD` on `/pictures/` and `/movies/`) one worker process handles at once; the others wait, so a burst of thumbnails cannot starve the rest of the API. `0` disables the limit |
 | `MEDIA_SLOT_WAIT_TIMEOUT` | 30 | Seconds a download waits for a slot before a `503` with `Retry-After`; `0` waits as long as it takes |
 | `NB_RECORDS_PER_PAGE` | 100 | Page size of the paginated listings when the client gives none |
 | `MAX_CONTENT_LENGTH` | 10737418240 | Cap on any request body, in bytes (10 GiB). `0` removes the limit |
+| `MAX_JSON_CONTENT_LENGTH` | 52428800 | Cap on a body that is not a file upload, in bytes (50 MiB). `0` leaves `MAX_CONTENT_LENGTH` only |
 | `MAX_IMAGE_PIXELS` | 400000000 | Pillow decompression bomb threshold for uploaded pictures |
 | `TMP_DIR` | <system tmp>/zou | Working directory for uploads, encodings and the storage cache |
 | `IS_SELF_HOSTED` | true | Announced to the client through `/config`; `false` on the Kitsu cloud offer |
@@ -61,11 +62,12 @@ The JWT settings (7 days access, 15 days refresh, cookies and headers, `SameSite
 |----------|---------|-------------|
 | `AUTH_STRATEGY` | auth_local_classic | `auth_local_classic` (database passwords), `auth_local_no_password` or `auth_remote_ldap` |
 | `BCRYPT_LOG_ROUNDS` | 12 | Cost of the password hashes |
+| `AUTH_RATE_LIMIT` | 100 | Failed logins accepted from one IP address in 10 minutes, and the same number of requests for a reset link, a code by email or a FIDO challenge. The proxy must set `X-Real-IP` or add the client address to the end of `X-Forwarded-For`. Without a public address, there is no limit. Behind a CDN, restore the client address in the proxy first: if not, the clients of one CDN node share the limit. `0` disables the limit |
 | `MIN_PASSWORD_LENGTH` | 8 | Minimum length accepted for a new password |
 | `ENFORCE_2FA` | false | Require every account to set up a second factor; accounts without one get restricted tokens |
 | `2FA_EXEMPT_USERS` | (none) | Comma-separated emails exempt from `ENFORCE_2FA` |
 | `PROTECTED_ACCOUNTS` | (none) | Semicolon-separated emails that cannot be deactivated, deleted or changed by the sync and the imports |
-| `ADMIN_TOKEN` | (none) | When set, mounts `/admin/config/check`, a bearer-token route comparing the environment and the stored configuration |
+| `ADMIN_TOKEN` | (none) | When set, mounts `/admin/config/check`, a bearer-token route comparing the environment and the stored configuration. Use at least 32 random characters: the boot warns about a shorter value |
 
 ## LDAP
 
@@ -166,8 +168,10 @@ One Redis instance, five databases fixed in `config.py`: 0 revoked tokens, 1 mem
 |----------|---------|-------------|
 | `KV_HOST` | localhost | Redis host |
 | `KV_PORT` | 6379 | Redis port |
-| `KV_PASSWORD` | (none) | Redis password |
+| `KV_PASSWORD` | (none) | Redis password. Required as soon as another host can reach Redis, see below |
 | `CACHE_TYPE` | (none) | Flask-Caching backend override; `simple` keeps the memoization in process (the tests use it) |
+
+Redis holds the jobs of the queue, and a worker runs each job that it finds there: a person who can write to Redis can run code on the workers, and can also restore a revoked session. Thus, let Redis listen on the local interface only. If the workers or the Nomad jobs run on other hosts, set `KV_PASSWORD` and open the port to these hosts only. The password and the data cross the network in clear text: use a private network.
 
 ## Event stream
 

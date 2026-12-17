@@ -2,7 +2,7 @@ import datetime
 
 from tests.base import ApiDBTestCase
 from zou.app.models.studio import Studio
-from zou.app.services import tasks_service
+from zou.app.services import projects_service, tasks_service
 from zou.app.utils import fields
 
 
@@ -258,6 +258,24 @@ class ShotRoutesTestCase(ApiDBTestCase):
         empty_studio = Studio.create(name="Empty", color="#000000")
         result = self.get(f"{path}&studio_id={empty_studio.id}")
         self.assertEqual(result, {})
+
+    def test_an_artist_reads_only_their_own_quotas(self):
+        self.a_shot_closed_on("2024-06-12")
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        projects_service.add_team_member(str(self.project.id), artist_id)
+        path = (
+            f"/data/projects/{self.project.id}"
+            f"/quotas/{self.task_type_animation.id}?count_mode=feedback"
+        )
+
+        self.log_in_cg_artist()
+        self.assertEqual(self.get(path), {})
+
+        tasks_service.assign_task(str(self.shot_task.id), artist_id)
+        result = self.get(path)
+        self.assertEqual(set(result), {artist_id, "total"})
+        self.assertEqual(result["total"], result[artist_id])
+        self.assertEqual(result["total"]["day"]["frames"], {"2024-06-12": 100})
 
     def test_get_project_person_quotas(self):
         """

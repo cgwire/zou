@@ -55,7 +55,9 @@ class ShotResource(MethodView, ArgsMixin):
         shot = shots_service.get_full_shot(shot_id)
         permissions_service.check_project_access(shot["project_id"])
         permissions_service.check_entity_access(shot["id"])
-        return entities_service.blank_entity_tasks_for_current_user(shot)
+        return permissions_service.mask_entity_metadata(
+            "Shot", entities_service.blank_entity_tasks_for_current_user(shot)
+        )
 
     @jwt_required()
     @swag_from(SPECS["ShotResource_put"])
@@ -115,7 +117,7 @@ class SceneResource(MethodView):
         scene = shots_service.get_full_scene(scene_id)
         permissions_service.check_project_access(scene["project_id"])
         permissions_service.check_entity_access(scene["id"])
-        return scene
+        return permissions_service.mask_entity_metadata("Scene", scene)
 
     @jwt_required()
     @swag_from(SPECS["SceneResource_delete"])
@@ -145,7 +147,7 @@ class AllShotsResource(MethodView, ArgsMixin):
         permissions_service.check_project_access(
             criterions.get("project_id", None)
         )
-        permissions_service.scope_criterions_to_vendor(criterions)
+        permissions_service.scope_criterions_to_role(criterions)
         return shots_service.get_shots(criterions, **self.get_paging())
 
 
@@ -162,7 +164,9 @@ class ScenesResource(MethodView, ArgsMixin):
         )
         if permissions.has_vendor_permissions():
             raise permissions.PermissionDenied
-        return shots_service.get_scenes(criterions, **self.get_paging())
+        return permissions_service.mask_metadata(
+            "Scene", shots_service.get_scenes(criterions, **self.get_paging())
+        )
 
 
 class ShotAssetsResource(MethodView):
@@ -269,7 +273,7 @@ class EpisodeShotsResource(MethodView, ArgsMixin):
         episode = shots_service.get_episode(episode_id)
         permissions_service.check_project_access(episode["project_id"])
         relations = self.get_relations()
-        return permissions_service.mask_metadata_for_vendor(
+        return permissions_service.mask_metadata(
             "Shot",
             permissions_service.keep_entities_a_vendor_reaches(
                 shots_service.get_shots_for_episode(
@@ -289,7 +293,9 @@ class ShotPreviewsResource(MethodView):
         shot = shots_service.get_shot(shot_id)
         permissions_service.check_project_access(shot["project_id"])
         permissions_service.check_entity_access(shot["id"])
-        return playlists_service.get_entity_previews_by_task_type(shot_id)
+        return playlists_service.get_entity_previews_by_task_type(
+            shot_id, for_client=permissions.has_client_permissions()
+        )
 
 
 class SequenceTasksResource(MethodView, ArgsMixin):
@@ -343,7 +349,7 @@ class ShotsAndTasksResource(MethodView):
         permissions_service.check_project_access(
             criterions.get("project_id", None)
         )
-        permissions_service.scope_criterions_to_vendor(criterions)
+        permissions_service.scope_criterions_to_role(criterions)
         etag = entities_service.get_project_board_etag(criterions)
         if etag is not None and http_cache.is_fresh(etag):
             return http_cache.not_modified(etag)
@@ -428,7 +434,7 @@ class SequenceAndTasksResource(MethodView):
             criterions["assigned_to"] = persons_service.get_current_user()[
                 "id"
             ]
-        return permissions_service.mask_metadata_for_vendor(
+        return permissions_service.mask_metadata(
             "Sequence",
             entities_service.get_entities_and_tasks(criterions),
             criterions.get("project_id"),
@@ -463,7 +469,7 @@ class EpisodeAndTasksResource(MethodView):
             criterions["assigned_to"] = persons_service.get_current_user()[
                 "id"
             ]
-        return permissions_service.mask_metadata_for_vendor(
+        return permissions_service.mask_metadata(
             "Episode",
             entities_service.get_entities_and_tasks(criterions),
             criterions.get("project_id"),
@@ -479,7 +485,7 @@ class ProjectShotsResource(MethodView, ArgsMixin):
         """
         projects_service.get_project(project_id)
         permissions_service.check_project_access(project_id)
-        return permissions_service.mask_metadata_for_vendor(
+        return permissions_service.mask_metadata(
             "Shot",
             shots_service.get_shots_for_project(
                 project_id,
@@ -520,7 +526,7 @@ class ProjectSequencesResource(MethodView, ArgsMixin):
         """
         projects_service.get_project(project_id)
         permissions_service.check_project_access(project_id)
-        return permissions_service.mask_metadata_for_vendor(
+        return permissions_service.mask_metadata(
             "Sequence",
             shots_service.get_sequences_for_project(
                 project_id,
@@ -559,7 +565,7 @@ class ProjectEpisodesResource(MethodView, ArgsMixin):
         """
         projects_service.get_project(project_id)
         permissions_service.check_project_access(project_id)
-        return permissions_service.mask_metadata_for_vendor(
+        return permissions_service.mask_metadata(
             "Episode",
             shots_service.get_episodes_for_project(
                 project_id,
@@ -606,7 +612,9 @@ class ProjectEpisodeStatsResource(MethodView):
         ):
             raise permissions.PermissionDenied
         return stats_service.get_episode_stats_for_project(
-            project_id, only_assigned=permissions.has_vendor_permissions()
+            project_id,
+            only_assigned=permissions.has_vendor_permissions(),
+            for_client=permissions.has_client_permissions(),
         )
 
 
@@ -635,7 +643,7 @@ class EpisodeResource(MethodView, ArgsMixin):
         episode = shots_service.get_full_episode(episode_id)
         permissions_service.check_project_access(episode["project_id"])
         permissions_service.check_entity_access(episode["id"])
-        return episode
+        return permissions_service.mask_entity_metadata("Episode", episode)
 
     @jwt_required()
     @swag_from(SPECS["EpisodeResource_delete"])
@@ -664,7 +672,7 @@ class EpisodesResource(MethodView, ArgsMixin):
         if permissions.has_vendor_permissions():
             project_id = criterions.get("project_id", None)
             if project_id is not None:
-                return permissions_service.mask_metadata_for_vendor(
+                return permissions_service.mask_metadata(
                     "Episode",
                     shots_service.get_episodes_for_project(
                         project_id, only_assigned=True, **self.get_paging()
@@ -672,7 +680,10 @@ class EpisodesResource(MethodView, ArgsMixin):
                     project_id,
                 )
             return []
-        return shots_service.get_episodes(criterions, **self.get_paging())
+        return permissions_service.mask_metadata(
+            "Episode",
+            shots_service.get_episodes(criterions, **self.get_paging()),
+        )
 
 
 class EpisodeSequencesResource(MethodView):
@@ -689,14 +700,16 @@ class EpisodeSequencesResource(MethodView):
         criterions = query.get_query_criterions_from_request(request)
         criterions["parent_id"] = episode_id
         if permissions.has_vendor_permissions():
-            return permissions_service.mask_metadata_for_vendor(
+            return permissions_service.mask_metadata(
                 "Sequence",
                 shots_service.get_sequences_for_episode(
                     episode_id, only_assigned=True
                 ),
             )
         else:
-            return shots_service.get_sequences(criterions)
+            return permissions_service.mask_metadata(
+                "Sequence", shots_service.get_sequences(criterions)
+            )
 
 
 class EpisodeTaskTypesResource(MethodView):
@@ -737,7 +750,7 @@ class SequenceResource(MethodView, ArgsMixin):
         sequence = shots_service.get_full_sequence(sequence_id)
         permissions_service.check_project_access(sequence["project_id"])
         permissions_service.check_entity_access(sequence["id"])
-        return sequence
+        return permissions_service.mask_entity_metadata("Sequence", sequence)
 
     @jwt_required()
     @swag_from(SPECS["SequenceResource_delete"])
@@ -771,7 +784,7 @@ class SequencesResource(MethodView, ArgsMixin):
         if permissions.has_vendor_permissions():
             project_id = criterions.get("project_id", None)
             if project_id is not None:
-                return permissions_service.mask_metadata_for_vendor(
+                return permissions_service.mask_metadata(
                     "Sequence",
                     shots_service.get_sequences_for_project(
                         project_id, only_assigned=True, **self.get_paging()
@@ -779,7 +792,10 @@ class SequencesResource(MethodView, ArgsMixin):
                     project_id,
                 )
             return []
-        return shots_service.get_sequences(criterions, **self.get_paging())
+        return permissions_service.mask_metadata(
+            "Sequence",
+            shots_service.get_sequences(criterions, **self.get_paging()),
+        )
 
 
 class SequenceShotsResource(MethodView):
@@ -793,7 +809,7 @@ class SequenceShotsResource(MethodView):
         permissions_service.check_project_access(sequence["project_id"])
         criterions = query.get_query_criterions_from_request(request)
         criterions["parent_id"] = sequence_id
-        permissions_service.scope_criterions_to_vendor(criterions)
+        permissions_service.scope_criterions_to_role(criterions)
         return shots_service.get_shots(criterions)
 
 
@@ -807,7 +823,7 @@ class ProjectScenesResource(MethodView, ArgsMixin):
         projects_service.get_project(project_id)
         permissions_service.check_project_access(project_id)
         only_assigned = permissions.has_vendor_permissions()
-        return permissions_service.mask_metadata_for_vendor(
+        return permissions_service.mask_metadata(
             "Scene",
             shots_service.get_scenes_for_project(
                 project_id, only_assigned=only_assigned, **self.get_paging()
@@ -843,7 +859,7 @@ class SequenceScenesResource(MethodView):
         sequence = shots_service.get_sequence(sequence_id)
         permissions_service.check_project_access(sequence["project_id"])
         permissions_service.check_entity_access(sequence_id)
-        return permissions_service.mask_metadata_for_vendor(
+        return permissions_service.mask_metadata(
             "Scene",
             permissions_service.keep_entities_a_vendor_reaches(
                 shots_service.get_scenes_for_sequence(sequence_id)
@@ -887,7 +903,12 @@ class SceneShotsResource(MethodView):
         scene = shots_service.get_scene(scene_id)
         permissions_service.check_project_access(scene["project_id"])
         permissions_service.check_entity_access(scene["id"])
-        return scenes_service.get_shots_by_scene(scene_id)
+        return permissions_service.mask_metadata(
+            "Shot",
+            permissions_service.keep_entities_a_vendor_reaches(
+                scenes_service.get_shots_by_scene(scene_id)
+            ),
+        )
 
     @jwt_required()
     @swag_from(SPECS["SceneShotsResource_post"])
@@ -935,7 +956,11 @@ class ShotVersionsResource(MethodView):
         shot = shots_service.get_shot(shot_id)
         permissions_service.check_project_access(shot["project_id"])
         permissions_service.check_entity_access(shot["id"])
-        return shots_service.get_shot_versions(shot_id)
+        return permissions_service.mask_metadata(
+            "Shot",
+            shots_service.get_shot_versions(shot_id),
+            project_id=shot["project_id"],
+        )
 
 
 def get_quotas(resource, project_id, task_type_id=None, person_id=None):
@@ -981,7 +1006,15 @@ class ProjectQuotasResource(MethodView, ArgsMixin):
         projects_service.get_project(project_id)
         permissions_service.check_project_access(project_id)
         permissions_service.block_access_to_client()
-        return get_quotas(self, project_id, task_type_id=task_type_id)
+        permissions_service.block_access_to_vendor()
+        quotas = get_quotas(self, project_id, task_type_id=task_type_id)
+        if permissions.has_at_least_supervisor_permissions():
+            return quotas
+        # An artist reads their own productivity, not that of the others.
+        person_id = persons_service.get_current_user()["id"]
+        if person_id not in quotas:
+            return {}
+        return {person_id: quotas[person_id], "total": quotas[person_id]}
 
 
 class ProjectPersonQuotasResource(MethodView, ArgsMixin):

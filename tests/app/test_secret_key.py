@@ -30,3 +30,33 @@ class SecretKeyGuardTestCase(unittest.TestCase):
     def test_cli_context_allows_default_secret_key(self):
         result = self._run("import zou.cli; import zou.app.config")
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class SecureCookieTestCase(unittest.TestCase):
+    """
+    DOMAIN_PROTOCOL is https by default, also on a studio that uses HTTP. A
+    Secure cookie would close the login there: only an explicit https counts.
+    """
+
+    def test_the_cookies_are_secure_on_an_explicit_https_only(self):
+        for protocol, expected in (
+            (None, b"False False"),
+            ("http", b"False False"),
+            ("https", b"True True"),
+        ):
+            with self.subTest(protocol=protocol):
+                env = {**os.environ, "SECRET_KEY": "not-the-default-one"}
+                env.pop("DOMAIN_PROTOCOL", None)
+                if protocol is not None:
+                    env["DOMAIN_PROTOCOL"] = protocol
+                output = subprocess.check_output(
+                    [
+                        sys.executable,
+                        "-c",
+                        "from zou.app import config; print("
+                        "config.JWT_COOKIE_SECURE, "
+                        "config.SESSION_COOKIE_SECURE)",
+                    ],
+                    env=env,
+                )
+                self.assertEqual(output.strip(), expected)

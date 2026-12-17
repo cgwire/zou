@@ -1,3 +1,4 @@
+import ipaddress
 import json
 
 # meteorjson is the fork of orjson that Trail of Bits maintains: same API,
@@ -114,3 +115,53 @@ def wrong_auth_handler(identity_user=None):
         abort(401)
     else:
         return identity_user
+
+
+def get_forwarded_ip():
+    """
+    Return the first address of the X-Forwarded-For header, or None if it
+    is not a valid IP address. The caller writes this header: without the
+    check, its text goes into the emails of the studio.
+    """
+    person_IP = request.headers.get("X-Forwarded-For", None)
+    if person_IP:
+        person_IP = person_IP.split(",")[0].strip()
+        try:
+            address = ipaddress.ip_address(person_IP)
+        except ValueError:
+            return None
+        # The scope of an IPv6 address (after the %) can be any text.
+        if getattr(address, "scope_id", None):
+            return None
+    return person_IP
+
+
+def get_client_network():
+    """
+    Return the public address of the client, to count its requests, or None
+    if the server does not know it. A private address can be the one of a
+    proxy, which all the clients share: do not return it. An IPv6 client
+    owns a full /64 network, so return this network.
+
+    Read X-Real-IP first: the documented proxy writes it, and lets the
+    client write X-Forwarded-For. Other proxies add an address to the end of
+    X-Forwarded-For, and the client can write its start. So read it from its
+    end: the private addresses there are internal proxies.
+    """
+    forwarded = request.headers.get("X-Forwarded-For", "").split(",")
+    for value in [
+        request.headers.get("X-Real-IP", ""),
+        *reversed(forwarded),
+        request.remote_addr or "",
+    ]:
+        try:
+            address = ipaddress.ip_address(value.strip())
+        except ValueError:
+            continue
+        address = getattr(address, "ipv4_mapped", None) or address
+        if not address.is_global:
+            continue
+        if address.version == 6:
+            return str(ipaddress.ip_network((int(address), 64), strict=False))
+        return str(address)
+    return None

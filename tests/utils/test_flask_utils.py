@@ -7,6 +7,8 @@ from zou.app.utils.flask_utils import (
     ORJSONProvider,
     ParsedUserAgent,
     dumps_bytes,
+    get_client_network,
+    get_forwarded_ip,
     is_from_browser,
     rows_response,
 )
@@ -94,3 +96,60 @@ class FlaskUtilsTestCase(unittest.TestCase):
         self.assertEqual(ua.browser, "Chrome")
         self.assertEqual(ua.platform, "Linux")
         self.assertTrue(ua.version.startswith("120"))
+
+    def test_the_forwarded_address_is_never_a_free_text(self):
+        app = Flask(__name__)
+        for header, address in [
+            ("10.0.0.1, 10.0.0.2", "10.0.0.1"),
+            ("2001:db8::1", "2001:db8::1"),
+            ("<b>click here</b>", None),
+            ("fe80::1%<b>click here</b>", None),
+        ]:
+            with self.subTest(header=header):
+                with app.test_request_context(
+                    headers={"X-Forwarded-For": header}
+                ):
+                    self.assertEqual(get_forwarded_ip(), address)
+        with app.test_request_context():
+            self.assertIsNone(get_forwarded_ip())
+
+    def test_the_client_address_is_the_one_the_proxies_saw(self):
+        app = Flask(__name__)
+        for header, address in [
+            ("8.8.8.8", "8.8.8.8"),
+            # The client wrote the first address, to escape its counter.
+            ("1.1.1.1, 8.8.8.8", "8.8.8.8"),
+            ("free text, 8.8.8.8", "8.8.8.8"),
+            # The load balancer is behind the public address.
+            ("8.8.8.8, 10.0.0.2", "8.8.8.8"),
+            # This can be the proxy of all the clients, for example Docker.
+            ("192.168.1.20", None),
+            ("::ffff:8.8.8.8", "8.8.8.8"),
+            ("2a00:1450:4007:80e::200e", "2a00:1450:4007:80e::/64"),
+            ("127.0.0.1", None),
+            ("free text", None),
+        ]:
+            with self.subTest(header=header):
+                with app.test_request_context(
+                    headers={"X-Forwarded-For": header}
+                ):
+                    self.assertEqual(get_client_network(), address)
+        for real_ip, address in [
+            # The documented proxy does not clean X-Forwarded-For.
+            ("8.8.4.4", "8.8.4.4"),
+            # The documented proxy is behind a load balancer.
+            ("10.0.0.2", "8.8.8.8"),
+        ]:
+            with self.subTest(real_ip=real_ip):
+                with app.test_request_context(
+                    headers={
+                        "X-Real-IP": real_ip,
+                        "X-Forwarded-For": "8.8.8.8",
+                    }
+                ):
+                    self.assertEqual(get_client_network(), address)
+        # Without the header, the address is the one of the proxy.
+        with app.test_request_context(
+            environ_base={"REMOTE_ADDR": "127.0.0.1"}
+        ):
+            self.assertIsNone(get_client_network())

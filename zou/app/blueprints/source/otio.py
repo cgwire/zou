@@ -26,6 +26,9 @@ from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
 
+# The time to match a clip name grows fast with its length.
+MAX_CLIP_NAME_LENGTH = 255
+
 mapping_substitutions_to_regex = {
     "${project_name}": r"(?P<project_name>\w*)",
     "$project_name": r"(?P<project_name>\w*)",
@@ -153,9 +156,13 @@ class OTIOBaseResource(MethodView, ArgsMixin):
         self.current_user_id = persons_service.get_current_user()["id"]
 
         self.naming_convention = naming_convention
-        regex_naming_convention = naming_convention
+        # The text around the tokens is literal: a regular expression of the
+        # client could hold the process for minutes on one clip name.
+        regex_naming_convention = re.escape(naming_convention)
         for k, v in mapping_substitutions_to_regex.items():
-            regex_naming_convention = regex_naming_convention.replace(k, v)
+            regex_naming_convention = regex_naming_convention.replace(
+                re.escape(k), v
+            )
         self.regex_pattern = re.compile(regex_naming_convention)
         self.match_case = match_case
 
@@ -301,7 +308,9 @@ class OTIOBaseResource(MethodView, ArgsMixin):
         naming convention. Create the sequence if it does not exist. If the
         name does not match the convention, raise KeyError.
         """
-        matched_values = re.match(self.regex_pattern, name)
+        matched_values = None
+        if len(name) <= MAX_CLIP_NAME_LENGTH:
+            matched_values = re.match(self.regex_pattern, name)
         if matched_values is None:
             raise KeyError(
                 "No matched value while extracting shot informations."

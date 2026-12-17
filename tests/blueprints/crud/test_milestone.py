@@ -1,4 +1,5 @@
 from tests.base import ApiDBTestCase
+from zou.app.services import projects_service
 from zou.app.utils import fields
 
 
@@ -245,3 +246,16 @@ class MilestoneTestCase(ApiDBTestCase):
             invalid = {"department_id": department_id}
             self.post("data/milestones", {**base, **invalid}, 400)
             self.put(f"data/milestones/{milestone['id']}", invalid, 400)
+
+    def test_a_client_reads_no_milestone(self):
+        """
+        The milestones of a production are closed to clients, so the single
+        route is closed to them too.
+        """
+        milestone = self.get_first("data/milestones")
+        self.generate_fixture_user_client()
+        projects_service.add_team_member(
+            self.project_id, self.user_client["id"]
+        )
+        self.log_in_client()
+        self.get(f"data/milestones/{milestone['id']}", 403)

@@ -53,33 +53,31 @@ def _get_locale(person):
     return person.get("locale") or organisation_service.get_default_locale()
 
 
-def _format_link(platform, url, label):
+def _build_messages(
+    email_message, chat_message, project, link_url, link_name, **texts
+):
     """
-    Return a chat link with the syntax of the given platform: markdown for
-    discord, <url|label> for slack and mattermost.
+    Build the message map per channel that send_notification expects. The
+    chat message is a template: {link} and the given texts replace its
+    fields. The users write these texts. Thus, escape them for each channel:
+    a comment must not make the bot of the studio send a misleading link.
+    The mattermost payload has the project name in addition to the text.
     """
-    if platform == "discord":
-        return f"[{label}]({url})"
-    return f"<{url}|{label}>"
-
-
-def _build_messages(email_message, chat_message, url, label, project):
-    """
-    Build the message map per channel that send_notification expects.
-    chat_message is a function that writes the chat text around the given
-    link. The mattermost payload has the project name in addition to the
-    slack text.
-    """
-    slack_message = chat_message(_format_link("slack", url, label))
-    discord_message = chat_message(_format_link("discord", url, label))
+    markdown_message = chat_message.format(
+        link=f"[{chats.escape_markdown(link_name)}]({link_url})",
+        **{key: chats.escape_markdown(text) for key, text in texts.items()},
+    )
     return {
         "email_message": email_message,
-        "slack_message": slack_message,
+        "slack_message": chat_message.format(
+            link=f"<{link_url}|{chats.escape_slack(link_name)}>",
+            **{key: chats.escape_slack(text) for key, text in texts.items()},
+        ),
         "mattermost_message": {
-            "message": slack_message,
+            "message": markdown_message,
             "project_name": project["name"],
         },
-        "discord_message": discord_message,
+        "discord_message": markdown_message,
     }
 
 
@@ -186,28 +184,28 @@ def send_comment_notification(person_id, author_id, comment, task):
                 comment_text=comment["text"],
                 **email_params,
             )
-
-            def chat_message(link):
-                return (
-                    f"*{author['full_name']}* wrote a comment on {link} and "
-                    f"set the status to *{task_status_name}*.\n\n"
-                    f"_{comment['text']}_\n"
-                )
-
+            chat_message = (
+                "*{author}* wrote a comment on {link} and set the status to "
+                "*{status}*.\n\n_{text}_\n"
+            )
         else:
             email_message = get_email_translation(
                 locale, "comment_body_status_only", **email_params
             )
-
-            def chat_message(link):
-                return (
-                    f"*{author['full_name']}* changed status of {link} to "
-                    f"*{task_status_name}*.\n"
-                )
+            chat_message = (
+                "*{author}* changed status of {link} to *{status}*.\n"
+            )
 
         title = get_email_translation(locale, "comment_title")
         messages = _build_messages(
-            email_message, chat_message, task_url, task_name, project
+            email_message,
+            chat_message,
+            project,
+            task_url,
+            task_name,
+            author=author["full_name"],
+            status=task_status_name,
+            text=comment["text"],
         )
         send_notification(person_id, subject, messages, title)
 
@@ -239,16 +237,15 @@ def send_mention_notification(person_id, author_id, comment, task):
             task_name=task_name,
             comment_text=comment["text"],
         )
-
-        def chat_message(link):
-            return (
-                f"*{author['full_name']}* mentioned you in a comment on "
-                f"{link}.\n\n_{comment['text']}_\n"
-            )
-
         title = get_email_translation(locale, "mention_title")
         messages = _build_messages(
-            email_message, chat_message, task_url, task_name, project
+            email_message,
+            "*{author}* mentioned you in a comment on {link}.\n\n_{text}_\n",
+            project,
+            task_url,
+            task_name,
+            author=author["full_name"],
+            text=comment["text"],
         )
         return send_notification(person_id, subject, messages, title)
     else:
@@ -276,13 +273,14 @@ def send_assignation_notification(person_id, author_id, task):
             task_url=task_url,
             task_name=task_name,
         )
-
-        def chat_message(link):
-            return f"*{author['full_name']}* assigned you to {link}.\n"
-
         title = get_email_translation(locale, "assignation_title")
         messages = _build_messages(
-            email_message, chat_message, task_url, task_name, project
+            email_message,
+            "*{author}* assigned you to {link}.\n",
+            project,
+            task_url,
+            task_name,
+            author=author["full_name"],
         )
         return send_notification(person_id, subject, messages, title)
     return True
@@ -348,16 +346,15 @@ def send_reply_notification(person_id, author_id, task, reply):
             task_name=task_name,
             reply_text=reply["text"],
         )
-
-        def chat_message(link):
-            return (
-                f"*{author['full_name']}* wrote a reply on {link}.\n\n"
-                f"_{reply['text']}_\n"
-            )
-
         title = get_email_translation(locale, "reply_title")
         messages = _build_messages(
-            email_message, chat_message, task_url, task_name, project
+            email_message,
+            "*{author}* wrote a reply on {link}.\n\n_{text}_\n",
+            project,
+            task_url,
+            task_name,
+            author=author["full_name"],
+            text=reply["text"],
         )
         send_notification(person_id, subject, messages, title)
     return True
@@ -433,19 +430,16 @@ def send_playlist_ready_notification(person_id, author_id, playlist):
                 count=len(playlist["shots"]),
             )
 
-        def chat_message(link):
-            return (
-                f"*{author['full_name']}* notifies you that a playlist "
-                f"{link} is ready for a review under {episode_segment}the "
-                f"project {project['name']}."
-            )
-
         messages = _build_messages(
             email_message,
-            chat_message,
+            "*{author}* notifies you that a playlist {link} is ready for a "
+            "review under {episode}the project {project_name}.",
+            project,
             playlist_url,
             playlist["name"],
-            project,
+            author=author["full_name"],
+            episode=episode_segment,
+            project_name=project["name"],
         )
         send_notification(
             person_id, subject, messages, title, force_email=True

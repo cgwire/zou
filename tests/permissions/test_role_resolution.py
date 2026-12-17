@@ -3,7 +3,9 @@ from unittest import mock
 from flask import g
 
 from tests.base import ApiDBTestCase
+from tests.permissions.cases import DemotedRoleTestCase
 from zou.app import app, db
+from zou.app.models.event import ApiEvent
 from zou.app.models.project import ProjectPersonLink
 from zou.app.services import permissions_service, user_service
 from zou.app.utils import permissions
@@ -94,3 +96,75 @@ class PermissionOverrideTestCase(ApiDBTestCase):
             g.project_role = "vendor"
             self.assertTrue(permissions.has_vendor_permissions())
             self.assertFalse(permissions.has_at_least_supervisor_permissions())
+
+
+class RoutesWithoutProjectTestCase(DemotedRoleTestCase):
+    """
+    A route that names no project finds no project role, so its checks read
+    the global role. Its answer must still leave out the productions where
+    the caller holds a weaker role.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_asset()
+        self.generate_fixture_person()
+        self.generate_fixture_assigner()
+        self.generate_fixture_task()
+        self.paths = [
+            f"data/persons/{self.person.id}/tasks",
+            "data/tasks/open-tasks",
+            "data/tasks/open-tasks/stats",
+            "data/assets",
+            "data/assets/with-tasks",
+        ]
+
+    def check_paths(self, is_visible):
+        task_id = str(self.task.id)
+        ids = [task_id, str(self.asset.id), str(self.task_type.id)]
+        for path in self.paths:
+            with self.subTest(path=path):
+                body = str(self.get(path))
+                self.assertEqual(any(id in body for id in ids), is_visible)
+
+    def test_a_manager_of_the_project_reads_it(self):
+        self.demote_manager("manager")
+        self.check_paths(True)
+        self.get("data/projects/news")
+
+    def test_a_client_of_the_project_does_not_read_it(self):
+        self.demote_manager("client")
+        self.check_paths(False)
+        self.get("data/projects/news", 403)
+
+    def test_a_vendor_of_the_project_does_not_read_it(self):
+        self.demote_manager("vendor")
+        self.check_paths(False)
+        self.get("data/projects/news", 403)
+        self.get(f"data/projects/{self.project.id}/news", 403)
+        self.get(
+            f"data/projects/{self.project.id}/quotas/{self.task_type.id}", 403
+        )
+
+    def test_the_event_log_covers_the_managed_projects_only(self):
+        ApiEvent.create(name="task:new", project_id=self.project.id, data={})
+        self.demote_manager("user")
+        self.assertEqual(self.get("data/events/last"), [])
+
+    def test_the_search_masks_with_the_role_on_the_project(self):
+        self.demote_manager("vendor")
+        row = {
+            "id": str(self.asset.id),
+            "project_id": str(self.project.id),
+            "data": {},
+        }
+        with mock.patch(
+            "zou.app.blueprints.search.resources.index_service.search_assets",
+            return_value=[row],
+        ):
+            results = self.post(
+                "data/search",
+                {"query": "tree", "index_names": ["assets"]},
+                200,
+            )
+        self.assertEqual(results["assets"], [])

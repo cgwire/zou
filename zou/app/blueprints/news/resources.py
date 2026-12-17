@@ -1,7 +1,10 @@
 from flask.views import MethodView
 from flask_jwt_extended import jwt_required
 
-from zou.app.exceptions import NewsNotFoundException
+from zou.app.exceptions import (
+    NewsNotFoundException,
+    WrongParameterException,
+)
 from zou.app.mixin import ArgsMixin
 from zou.app.services import (
     news_service,
@@ -38,6 +41,8 @@ class NewsMixin(ArgsMixin):
                 "before",
             ],
         )
+        if args["page"] < 1 or args["limit"] < 1:
+            raise WrongParameterException("page and limit start at 1.")
 
         current_user = persons_service.get_current_user_raw()
 
@@ -55,7 +60,7 @@ class NewsMixin(ArgsMixin):
             current_user=current_user,
         )
         result = news_service.get_last_news_for_project(
-            filters, page=args["page"], limit=args["limit"]
+            filters, page=args["page"], limit=min(args["limit"], 1000)
         )
         stats = news_service.get_news_stats_for_project(filters)
         result["stats"] = stats
@@ -73,6 +78,7 @@ class ProjectNewsResource(MethodView, NewsMixin):
         projects_service.get_project(project_id)
         permissions_service.check_project_access(project_id)
         permissions_service.block_access_to_client()
+        permissions_service.block_access_to_vendor()
         return self.get_news([project_id])
 
 
@@ -96,7 +102,19 @@ class NewsResource(MethodView, NewsMixin):
                 raise permissions.PermissionDenied
             permissions_service.resolve_project_role(project_id)
             open_project_ids = [project_id]
+        else:
+            hidden_project_ids = user_service.get_project_ids_with_roles(
+                "client", "vendor"
+            )
+            open_project_ids = [
+                open_project_id
+                for open_project_id in open_project_ids
+                if open_project_id not in hidden_project_ids
+            ]
+            if hidden_project_ids and not open_project_ids:
+                raise permissions.PermissionDenied
         permissions_service.block_access_to_client()
+        permissions_service.block_access_to_vendor()
 
         return self.get_news(project_ids=open_project_ids)
 

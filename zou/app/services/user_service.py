@@ -15,6 +15,7 @@ from zou.app.models.entity_type import EntityType
 from zou.app.models.notification import Notification
 from zou.app.models.person import Person
 from zou.app.models.playlist import Playlist
+from zou.app.models.preview_file import PreviewFile
 from zou.app.models.project import Project, ProjectPersonLink
 from zou.app.models.project_status import ProjectStatus
 from zou.app.models.subscription import Subscription
@@ -27,6 +28,7 @@ from zou.app.services import (
     entities_service,
     entity_types_service,
     files_service,
+    metadata_descriptors_service,
     organisation_service,
     permissions_service,
     persons_service,
@@ -56,12 +58,28 @@ def build_team_filter():
     return Project.team.contains(current_user)
 
 
-def build_related_projects_filter():
+def get_studio_projects():
+    """
+    Return the open projects whose team includes the user, without the ones
+    where the user is a client or a vendor. A route that names no project
+    finds no project role: it uses this list for the data that these roles do
+    not read.
+    """
+    outsider_project_ids = get_project_ids_with_roles("client", "vendor")
+    return [
+        project
+        for project in related_projects()
+        if project["id"] not in outsider_project_ids
+    ]
+
+
+def build_related_projects_filter(projects=None):
     """
     Return the query filter that keeps the open projects whose team
-    includes the user.
+    includes the user, or only the given projects.
     """
-    projects = related_projects()
+    if projects is None:
+        projects = related_projects()
     project_ids = [project["id"] for project in projects]
     if len(project_ids) > 0:
         return Project.id.in_(project_ids)
@@ -173,7 +191,9 @@ def get_assets_for_asset_type(project_id, asset_type_id):
         .filter(projects_service.build_open_project_filter())
     )
 
-    return Entity.serialize_list(query.all(), obj_type="Asset")
+    return mask_metadata_by_project(
+        "Asset", Entity.serialize_list(query.all(), obj_type="Asset")
+    )
 
 
 def get_asset_types_for_project(project_id):
@@ -217,7 +237,9 @@ def get_sequences_for_project(project_id):
         .filter(projects_service.build_open_project_filter())
     )
 
-    return Entity.serialize_list(query.all(), obj_type="Sequence")
+    return mask_metadata_by_project(
+        "Sequence", Entity.serialize_list(query.all(), obj_type="Sequence")
+    )
 
 
 def get_project_episodes(project_id):
@@ -245,7 +267,9 @@ def get_project_episodes(project_id):
         .filter(projects_service.build_open_project_filter())
     )
 
-    return Entity.serialize_list(query.all(), obj_type="Episode")
+    return mask_metadata_by_project(
+        "Episode", Entity.serialize_list(query.all(), obj_type="Episode")
+    )
 
 
 def get_shots_for_sequence(sequence_id):
@@ -265,7 +289,9 @@ def get_shots_for_sequence(sequence_id):
         .filter(projects_service.build_open_project_filter())
     )
 
-    return Entity.serialize_list(query.all(), obj_type="Shot")
+    return mask_metadata_by_project(
+        "Shot", Entity.serialize_list(query.all(), obj_type="Shot")
+    )
 
 
 def get_scenes_for_sequence(sequence_id):
@@ -285,7 +311,9 @@ def get_scenes_for_sequence(sequence_id):
         .filter(projects_service.build_open_project_filter())
     )
 
-    return Entity.serialize_list(query.all(), obj_type="Scene")
+    return mask_metadata_by_project(
+        "Scene", Entity.serialize_list(query.all(), obj_type="Scene")
+    )
 
 
 def get_open_projects(name=None):
@@ -357,6 +385,24 @@ def get_descriptor_visibilities(project_ids):
     return descriptor_visibilities
 
 
+def mask_metadata_by_project(entity_type, entities):
+    """
+    Hide, in place, the metadata that the current user must not see in a list
+    of entities of any project. Use the role of the user on each project.
+    """
+    entities_by_project = defaultdict(list)
+    for entity in entities:
+        entities_by_project[entity["project_id"]].append(entity)
+    for project_ids, *visibility in get_descriptor_visibilities(
+        list(entities_by_project)
+    ):
+        for project_id in project_ids:
+            metadata_descriptors_service.remove_hidden_metadata(
+                entity_type, visibility, entities_by_project[project_id]
+            )
+    return entities
+
+
 def get_open_project_ids():
     """
     Return all the open project ids whose team includes the current user.
@@ -365,18 +411,26 @@ def get_open_project_ids():
     return [project["id"] for project in get_open_projects()]
 
 
+def get_managed_open_project_ids():
+    """
+    Return the open project ids that the current user manages. A person
+    with the manager role can be a client or a vendor on one project. For
+    an admin, return all the open project ids.
+    """
+    project_ids = get_open_project_ids()
+    if permissions.has_admin_permissions():
+        return project_ids
+    managed_ids = set(get_project_ids_with_roles("manager"))
+    return [
+        project_id for project_id in project_ids if project_id in managed_ids
+    ]
+
+
 def get_projects(name=None):
     """
     Return all the projects whose team includes the current user.
     """
     return serialize_projects(get_projects_query(name))
-
-
-def get_project_ids():
-    """
-    Return the ids of all the projects whose team includes the current user.
-    """
-    return [str(project.id) for project in get_projects_query()]
 
 
 def get_projects_query(name=None):
@@ -937,6 +991,29 @@ def get_project_ids_with_roles(*roles):
     ]
 
 
+def build_related_preview_files_filter():
+    """
+    Return the filter that keeps the preview files that the current user can
+    read, for a query joined to their task and project. Use the role of the
+    user on each project: a vendor reads the previews of their tasks, and a
+    client reads no rejected preview and no preview of a hidden task type.
+    """
+    return and_(
+        build_related_projects_filter(),
+        or_(
+            Task.project_id.not_in(get_project_ids_with_roles("vendor")),
+            persons_service.build_assignee_filter(),
+        ),
+        or_(
+            Task.project_id.not_in(get_project_ids_with_roles("client")),
+            and_(
+                PreviewFile.validation_status != "rejected",
+                entities_service.build_client_visible_task_filter(),
+            ),
+        ),
+    )
+
+
 def build_supervision_scope_filter(roles, department_ids):
     """
     Return the task filter that the manager and supervisor roles of the
@@ -975,12 +1052,21 @@ def get_context():
     - persons
     - custom actions
     - the filters of the user.
-    All the data is for the current user.
+    All the data is for the current user. Only an admin gets the salaries.
     """
     if permissions.has_client_permissions():
         persons = get_persons_for_client()
     elif permissions.has_manager_permissions():
         persons = persons_service.get_persons()
+        if not permissions.has_admin_permissions():
+            persons = [
+                {
+                    key: value
+                    for key, value in person.items()
+                    if key != "daily_salary"
+                }
+                for person in persons
+            ]
     else:
         persons = persons_service.get_persons(minimal=True)
 

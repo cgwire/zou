@@ -195,8 +195,8 @@ def get_shots(criterions=None, **paging):
             shot["project_name"] = project_name
             shot["sequence_name"] = sequence_name
             shots.append(shot)
-        return metadata_descriptors_service.remove_not_allowed_metadata_for_vendor(
-            "Shot", criterions.get("vendor_departments"), shots
+        return metadata_descriptors_service.remove_hidden_metadata(
+            "Shot", criterions.get("descriptor_visibility"), shots
         )
 
     is_whole_list = query_utils.is_whole_list(**paging)
@@ -360,20 +360,18 @@ def prepare_shots_and_tasks(criterions=None, compact=False, for_client=None):
         for_client=for_client,
     )
 
-    not_allowed_map = None
-    if "vendor_departments" in criterions:
-        not_allowed_map = metadata_descriptors_service.get_not_allowed_descriptors_fields_for_vendor(
-            "Shot",
-            criterions["vendor_departments"],
-            set(row.project_id for row in shot_rows),
-        )
+    hidden_fields = metadata_descriptors_service.get_hidden_metadata_fields(
+        "Shot",
+        criterions.get("descriptor_visibility"),
+        set(row.project_id for row in shot_rows),
+    )
 
     def iterate():
         for row in shot_rows:
             data = fields.serialize_value(row.data or {})
-            if not_allowed_map is not None:
-                data = metadata_descriptors_service.remove_not_allowed_fields_from_metadata(
-                    not_allowed_map[row.project_id], data
+            if hidden_fields:
+                data = metadata_descriptors_service.remove_metadata_fields(
+                    hidden_fields[row.project_id], data
                 )
             tasks = [
                 build_task(task_row)

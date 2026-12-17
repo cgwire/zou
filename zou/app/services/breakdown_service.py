@@ -11,7 +11,7 @@ synchronized.
 
 from flask import current_app
 from slugify import slugify
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import DetachedInstanceError, StaleDataError
@@ -643,17 +643,32 @@ def get_episodes_casting_export_rows(project_id):
     return results
 
 
-def check_casting_assets(casting):
+def check_casting_assets(asset_ids, project_id):
     """
-    Make sure that the assets of the given casting exist. Call this before
-    you change a casting: an error in the middle leaves half of it.
+    Make sure that the given assets exist and that the given project can
+    cast them: they are its own assets, shared assets, or assets that it
+    already casts (an asset can stop being shared). Call this before you
+    change a casting: an error in the middle leaves half of it.
     """
-    asset_ids = {str(cast["asset_id"]) for cast in casting}
+    asset_ids = {str(asset_id) for asset_id in asset_ids}
+    CastIn = aliased(Entity)
+    is_already_cast = (
+        EntityLink.query.join(CastIn, CastIn.id == EntityLink.entity_in_id)
+        .filter(EntityLink.entity_out_id == Entity.id)
+        .filter(CastIn.project_id == project_id)
+        .exists()
+    )
     known_ids = {
         str(entity_id)
-        for (entity_id,) in Entity.query.filter(
-            Entity.id.in_(asset_ids)
-        ).with_entities(Entity.id)
+        for (entity_id,) in Entity.query.filter(Entity.id.in_(asset_ids))
+        .filter(
+            or_(
+                Entity.project_id == project_id,
+                Entity.is_shared.is_(True),
+                is_already_cast,
+            )
+        )
+        .with_entities(Entity.id)
     }
     if asset_ids != known_ids:
         unknown_ids = ", ".join(sorted(asset_ids - known_ids))
@@ -667,8 +682,10 @@ def update_casting(entity_id, casting):
     the assets that stay are kept. On an episode, the removed assets also
     leave the casting of its shots. Return the given casting.
     """
-    check_casting_assets(casting)
     entity = entities_service.get_entity_raw(entity_id)
+    check_casting_assets(
+        [cast["asset_id"] for cast in casting], entity.project_id
+    )
     entity_dict = entity.serialize(relations=True)
 
     # Keep a copy of the casting before the change, thus the emitted event
@@ -1172,6 +1189,9 @@ def add_asset_instance_to_scene(scene_id, asset_id, description=""):
     """
     Create an asset instance for the given asset and scene.
     """
+    check_casting_assets(
+        [asset_id], entities_service.get_entity_raw(scene_id).project_id
+    )
     instance = (
         AssetInstance.query.filter(AssetInstance.scene_id == scene_id)
         .filter(AssetInstance.asset_id == asset_id)
@@ -1285,6 +1305,10 @@ def add_asset_instance_to_asset(
     """
     Create an instance of the asset to instantiate inside the given asset.
     """
+    check_casting_assets(
+        [asset_to_instantiate_id],
+        entities_service.get_entity_raw(asset_id).project_id,
+    )
     instance = (
         AssetInstance.query.filter(AssetInstance.target_asset_id == asset_id)
         .filter(AssetInstance.asset_id == asset_to_instantiate_id)

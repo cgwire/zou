@@ -130,6 +130,39 @@ class EntityTestCase(ApiDBTestCase):
             with self.subTest(data=data):
                 self.put(f"data/entities/{self.asset.id}", {"data": data}, 400)
 
+    def test_the_parents_of_an_entity_stay_in_its_project(self):
+        sequence = self.generate_fixture_sequence()
+        shot = self.generate_fixture_shot()
+        second = self.generate_fixture_sequence("S02")
+        foreign = self.generate_fixture_sequence_standard()
+        path = f"data/entities/{shot.id}"
+        for field in ["parent_id", "source_id"]:
+            with self.subTest(field=field):
+                self.put(path, {field: str(foreign.id)}, 403)
+        self.put(path, self.get(path))
+        self.assertEqual(self.get(path)["parent_id"], str(sequence.id))
+        moved = self.put(path, {"parent_id": str(second.id)})
+        self.assertEqual(moved["parent_id"], str(second.id))
+
+    def test_an_entity_keeps_its_kind(self):
+        self.generate_fixture_asset_types()
+        path = f"data/entities/{self.asset_1_id}"
+        self.put(path, {"entity_type_id": str(self.shot_type.id)}, 400)
+        character_id = str(self.asset_type_character.id)
+        asset = self.put(path, {"entity_type_id": character_id})
+        self.assertEqual(asset["entity_type_id"], character_id)
+
+    def test_only_a_manager_shares_an_asset(self):
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        projects_service.add_team_member(self.project.id, artist_id)
+        Entity.get(self.asset_1_id).update({"created_by": artist_id})
+        path = f"data/entities/{self.asset_1_id}"
+        self.log_in_cg_artist()
+        self.put(path, {"is_shared": True}, 403)
+        self.put(path, {"name": "Renamed", "is_shared": False})
+        self.log_in_admin()
+        self.assertTrue(self.put(path, {"is_shared": True})["is_shared"])
+
     def test_update_entity_refusal_is_a_403(self):
         """
         A refusal used to fall into a catch-all and come back as a 400

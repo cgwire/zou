@@ -475,3 +475,19 @@ class CreateFromImportTestCase(ApiDBTestCase):
         self.assertEqual(
             [str(p.id) for p in task.assignees], [str(self.person.id)]
         )
+
+    def test_a_failed_import_keeps_the_values_out_of_the_error(self):
+        Person.create(
+            first_name="Ada",
+            last_name="One",
+            email="ada@gmail.com",
+            password=b"first-hash",
+        )
+        with self.assertRaises(IntegrityError) as context:
+            Person.create(
+                first_name="Ada",
+                last_name="Two",
+                email="ada@gmail.com",
+                password=b"secret-hash",
+            )
+        self.assertNotIn("secret-hash", str(context.exception))

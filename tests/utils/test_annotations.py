@@ -1320,6 +1320,61 @@ class AnnotationsRendererTestCase(unittest.TestCase):
         self.assertGreater(flat[2] - flat[0], flat[3] - flat[1])
         self.assertGreater(upright[3] - upright[1], upright[2] - upright[0])
 
+    def test_a_giant_text_is_cut_to_the_picture(self):
+        sizes = []
+        new_image = Image.new
+
+        def record(mode, size, *args):
+            sizes.append(size)
+            return new_image(mode, size, *args)
+
+        text = {
+            "type": "text",
+            "text": "I" * 500,
+            "left": 0,
+            "top": 0,
+            "fontSize": 5000,
+            "fill": "#000000",
+            "backgroundColor": "#ff0000",
+        }
+        path = self._temp_image()
+        with mock.patch.object(Image, "new", record):
+            annotations_renderer.render_annotation_on_image(
+                path, {"drawing": {"objects": [text]}}
+            )
+        # The renderer works at twice the size of the picture.
+        self.assertLessEqual(max(w for w, _ in sizes), 400)
+        self.assertLessEqual(max(h for _, h in sizes), 400)
+        self.assertPixelColored(Image.open(path).getpixel((2, 100)))
+
+    def test_an_endless_color_gives_the_default(self):
+        parse = annotations_renderer._parse_color
+        self.assertEqual(parse("rgba(1, 2, 3, 0.5)"), (1, 2, 3, 128))
+        self.assertEqual(parse("rgba(1, 2, 3, .5)"), (1, 2, 3, 128))
+        endless = f"rgba(1, 2, 3, {'1' * 32000}"
+        self.assertEqual(parse(endless, default=(0, 0, 0, 255))[3], 255)
+
+    def test_the_groups_stop_at_a_depth(self):
+        rect = {
+            "type": "rect",
+            "left": 50,
+            "top": 50,
+            "width": 100,
+            "height": 100,
+            "fill": "#ff0000",
+            "canvasWidth": 200,
+            "canvasHeight": 200,
+        }
+
+        def nested(levels):
+            obj = rect
+            for _ in range(levels):
+                obj = {"type": "group", "objects": [obj]}
+            return self._render(obj).getpixel((100, 100))
+
+        self.assertPixelColored(nested(5))
+        self.assertPixelWhite(nested(6))
+
     def test_load_font_skips_missing_and_broken_files(self):
         fd, good_path = tempfile.mkstemp(suffix=".ttf")
         with os.fdopen(fd, "wb") as font_file:

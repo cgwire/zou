@@ -2,7 +2,7 @@ from flask import request
 from flask.views import MethodView
 
 from zou.app.blueprints.export.csv.base import EntityCsvExportMixin
-from zou.app.services import assets_service
+from zou.app.services import assets_service, permissions_service
 from zou.app.utils import query
 from zou.app.utils.openapi import load_specs, swag_from
 
@@ -24,6 +24,7 @@ class AssetsCsvExport(EntityCsvExportMixin, MethodView):
         criterions = query.get_query_criterions_from_request(request)
         query.check_criterion_id_format(criterions, ["id", "episode_id"])
         criterions["project_id"] = project["id"]
+        permissions_service.scope_criterions_to_role(criterions)
         results = assets_service.get_assets_and_tasks(criterions)
         return sorted(
             results,

@@ -88,12 +88,33 @@ def get_department_from_task(task_id):
     return departments_service.get_department_from_task_type(task.task_type_id)
 
 
-def filter_tasks_by_projects(query, projects_filter, vendor_project_ids):
+def filter_tasks_by_projects(
+    query, projects_filter, vendor_project_ids, client_project_ids
+):
     """
     Return the given task query limited by the given project filter. On the
     given vendor projects, keep only the tasks assigned to the current user.
+    On the given client projects, remove the tasks of the concepts and the
+    tasks whose type is hidden from the clients.
     """
     query = query.join(Project).filter(projects_filter)
+    if client_project_ids:
+        # An alias, because the episode filter also joins Entity.
+        Concept = aliased(Entity)
+        concept_ids = db.session.query(Concept.id).filter(
+            Concept.entity_type_id.in_(
+                entity_types_service.get_concept_item_type_ids()
+            )
+        )
+        query = query.filter(
+            or_(
+                Task.project_id.not_in(client_project_ids),
+                and_(
+                    Task.entity_id.not_in(concept_ids),
+                    entities_service.build_client_visible_task_filter(),
+                ),
+            )
+        )
     if vendor_project_ids:
         query = query.filter(
             or_(
@@ -321,7 +342,11 @@ def _convert_rows_to_detailed_tasks(rows, relations=False):
     )
     if relations and task_dicts:
         attach_assignee_ids(task_dicts)
-    return entities_service.blank_tasks_for_current_user(task_dicts)
+    if not task_dicts:
+        return task_dicts
+    return entities_service.blank_tasks_for_current_user(
+        task_dicts, task_dicts[0]["project_id"]
+    )
 
 
 def attach_assignee_ids(task_dicts):
@@ -548,8 +573,10 @@ def get_tasks_for_entity_and_task_type(entity_id, task_type_id):
         .order_by(Task.name)
         .all()
     )
+    if not tasks:
+        return []
     return entities_service.blank_tasks_for_current_user(
-        Task.serialize_list(tasks)
+        Task.serialize_list(tasks), tasks[0].project_id
     )
 
 
@@ -636,13 +663,14 @@ def get_open_projects_tasks_query(project_ids):
     )
 
 
-def get_last_comment_map(task_ids):
+def get_last_comment_map(task_ids, for_client=False):
     """
     Return the last comment of each given task, in one query. Ignore the
-    comments that clients wrote.
+    comments that clients wrote. With for_client, read only the comments
+    that the studio published to the clients.
     """
     task_comment_map = {}
-    comments = (
+    query = (
         Comment.query.filter(Comment.object_id.in_(task_ids))
         .join(Person, Comment.person_id == Person.id)
         .join(Task, Comment.object_id == Task.id)
@@ -655,9 +683,10 @@ def get_last_comment_map(task_ids):
         )
         .filter(func.coalesce(ProjectPersonLink.role, Person.role) != "client")
         .order_by(Comment.object_id, Comment.created_at)
-        .all()
     )
-    for comment in comments:
+    if for_client:
+        query = query.filter(Comment.for_client)
+    for comment in query.all():
         task_id = fields.serialize_value(comment.object_id)
         task_comment_map[task_id] = {
             "text": comment.text,

@@ -66,7 +66,10 @@ class AssetResource(MethodView, ArgsMixin):
         asset = assets_service.get_full_asset(asset_id)
         permissions_service.check_project_access(asset["project_id"])
         permissions_service.check_entity_access(asset["id"])
-        return entities_service.blank_entity_tasks_for_current_user(asset)
+        return permissions_service.mask_entity_metadata(
+            "Asset",
+            entities_service.blank_entity_tasks_for_current_user(asset),
+        )
 
     @jwt_required()
     @swag_from(SPECS["AssetResource_delete"])
@@ -93,7 +96,7 @@ class AllAssetsResource(MethodView, ArgsMixin):
         """
         criterions = query.get_query_criterions_from_request(request)
         check_criterion_access(criterions)
-        permissions_service.scope_criterions_to_vendor(criterions)
+        permissions_service.scope_criterions_to_role(criterions)
         return assets_service.get_assets(
             criterions,
             only_user_projects=not permissions.has_admin_permissions(),
@@ -119,7 +122,7 @@ class AssetsAndTasksResource(MethodView):
         compact = criterions.pop("compact", "false") == "true"
         query.check_criterion_id_format(criterions)
         check_criterion_access(criterions)
-        permissions_service.scope_criterions_to_vendor(criterions)
+        permissions_service.scope_criterions_to_role(criterions)
         only_user_projects = not permissions.has_admin_permissions()
         etag = entities_service.get_project_board_etag(criterions)
         if etag is not None and http_cache.is_fresh(etag):
@@ -199,6 +202,7 @@ class ShotAssetTypesResource(MethodView):
         """
         shot = shots_service.get_shot(shot_id)
         permissions_service.check_project_access(shot["project_id"])
+        permissions_service.check_entity_access(shot_id)
         return assets_service.get_asset_types_for_shot(shot_id)
 
 
@@ -213,7 +217,7 @@ class ProjectAssetsResource(MethodView, ArgsMixin):
         permissions_service.check_project_access(project_id)
         criterions = query.get_query_criterions_from_request(request)
         criterions["project_id"] = project_id
-        permissions_service.scope_criterions_to_vendor(criterions)
+        permissions_service.scope_criterions_to_role(criterions)
         return assets_service.get_assets(criterions, **self.get_paging())
 
 
@@ -229,7 +233,7 @@ class ProjectAssetTypeAssetsResource(MethodView, ArgsMixin):
         criterions = query.get_query_criterions_from_request(request)
         criterions["project_id"] = project_id
         criterions["entity_type_id"] = asset_type_id
-        permissions_service.scope_criterions_to_vendor(criterions)
+        permissions_service.scope_criterions_to_role(criterions)
         return assets_service.get_assets(criterions, **self.get_paging())
 
 
@@ -353,6 +357,8 @@ class AssetShotAssetInstancesResource(MethodView):
         """
         asset = assets_service.get_asset(asset_id)
         permissions_service.check_project_access(asset["project_id"])
+        if permissions.has_vendor_permissions():
+            permissions_service.check_assigned_or_cast_entity_access(asset_id)
         return breakdown_service.get_shot_asset_instances_for_asset(asset_id)
 
 
@@ -365,6 +371,8 @@ class AssetSceneAssetInstancesResource(MethodView):
         """
         asset = assets_service.get_asset(asset_id)
         permissions_service.check_project_access(asset["project_id"])
+        if permissions.has_vendor_permissions():
+            permissions_service.check_assigned_or_cast_entity_access(asset_id)
         return breakdown_service.get_scene_asset_instances_for_asset(asset_id)
 
 
@@ -377,6 +385,8 @@ class AssetAssetInstancesResource(MethodView):
         """
         asset = assets_service.get_asset(asset_id)
         permissions_service.check_project_access(asset["project_id"])
+        if permissions.has_vendor_permissions():
+            permissions_service.check_assigned_or_cast_entity_access(asset_id)
         return breakdown_service.get_asset_instances_for_asset(asset_id)
 
     @jwt_required()
@@ -460,8 +470,13 @@ class ProjectAssetsSharedUsedResource(MethodView, ArgsMixin):
         Get shared assets used in project
         """
         permissions_service.check_project_access(project_id)
-        return assets_service.get_shared_assets_used_in_project(
-            project_id, **self.get_paging()
+        return permissions_service.mask_metadata(
+            "Asset",
+            assets_service.get_shared_assets_used_in_project(
+                project_id,
+                only_assigned=permissions.has_vendor_permissions(),
+                **self.get_paging(),
+            ),
         )
 
 
@@ -474,6 +489,12 @@ class ProjectEpisodeAssetsSharedUsedResource(MethodView, ArgsMixin):
         Get shared assets used in episode
         """
         permissions_service.check_project_access(project_id)
-        return assets_service.get_shared_assets_used_in_project(
-            project_id, episode_id, **self.get_paging()
+        return permissions_service.mask_metadata(
+            "Asset",
+            assets_service.get_shared_assets_used_in_project(
+                project_id,
+                episode_id,
+                only_assigned=permissions.has_vendor_permissions(),
+                **self.get_paging(),
+            ),
         )

@@ -696,3 +696,29 @@ class ExtractFrameTestCase(unittest.TestCase):
             movie.extract_frame_from_movie(
                 "./tests/fixtures/videos/test_preview_small.mp4", 500, 25
             )
+
+
+class MovieFormatTestCase(unittest.TestCase):
+    """
+    ffmpeg finds the format from the content: a text file named as a movie can
+    be a playlist that reads another file of the same folder.
+    """
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmpdir)
+        shutil.copyfile(
+            "./tests/fixtures/videos/test_preview_small.mp4",
+            os.path.join(self.tmpdir, "other.mp4"),
+        )
+        self.playlist_path = os.path.join(self.tmpdir, "upload.mov.tmp")
+        with open(self.playlist_path, "w") as playlist:
+            playlist.write("ffconcat version 1.0\nfile other.mp4\n")
+
+    def test_a_playlist_is_not_a_movie(self):
+        # ffprobe itself reads the other file.
+        self.assertEqual(len(ffmpeg.probe(self.playlist_path)["streams"]), 2)
+        with self.assertRaises(ffmpeg.Error):
+            movie.get_movie_size(self.playlist_path)
+        with self.assertRaises(ffmpeg.Error):
+            movie.generate_thumbnail(self.playlist_path)

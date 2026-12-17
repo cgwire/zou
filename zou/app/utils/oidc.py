@@ -19,6 +19,8 @@ def oidc_client_for(app):
         client_kwargs={
             "scope": config.OIDC_SCOPES,
             "code_challenge_method": "S256",
+            # A silent provider must not hold the worker.
+            "default_timeout": 10,
         },
     )
     return oauth

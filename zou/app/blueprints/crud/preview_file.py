@@ -13,7 +13,6 @@ from zou.app.services import (
     deletion_service,
     files_service,
     permissions_service,
-    persons_service,
     tasks_service,
     user_service,
 )
@@ -21,6 +20,10 @@ from zou.app.utils import fields, permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/preview_file.yml")
+
+# The assignee of a task uploads its previews, the managers and the
+# supervisors review them.
+REVIEW_FIELDS = ["annotations", "person_id", "validation_status"]
 
 
 class PreviewFilesResource(BaseModelsResource):
@@ -59,12 +62,8 @@ class PreviewFilesResource(BaseModelsResource):
 
     def add_project_permission_filter(self, query):
         if not permissions.has_admin_permissions():
-            if permissions.has_vendor_permissions():
-                access_filter = persons_service.build_assignee_filter()
-            else:
-                access_filter = user_service.build_related_projects_filter()
             query = files_service.filter_preview_files_by_open_projects(
-                query, access_filter
+                query, user_service.build_related_preview_files_filter()
             )
         return query
 
@@ -81,12 +80,14 @@ class PreviewFileResource(BaseModelResource):
     def check_read_permissions(self, preview_file):
         """
         Make sure that the preview file is in a project of the user. A vendor
-        must also work on its task.
+        must also work on its task. A client does not read the previews that
+        the studio rejected.
         """
-        task = tasks_service.get_task(preview_file["task_id"])
-        permissions_service.check_project_access(task["project_id"])
+        permissions_service.check_task_access(preview_file["task_id"])
         if permissions.has_vendor_permissions():
             permissions_service.check_working_on_task(preview_file["task_id"])
+        if not permissions_service.keep_previews_a_client_sees([preview_file]):
+            raise permissions.PermissionDenied
         return True
 
     @jwt_required()
@@ -110,15 +111,26 @@ class PreviewFileResource(BaseModelResource):
         permissions_service.check_project_access(task["project_id"])
         if not permissions.has_manager_permissions():
             try:
-                permissions_service.check_working_on_task(
-                    preview_file["task_id"]
-                )
-            except permissions.PermissionDenied:
                 # Supervisors validate the previews of their department.
                 permissions_service.check_supervisor_project_task_type_access(
                     task["project_id"], task["task_type_id"]
                 )
+            except permissions.PermissionDenied:
+                permissions_service.check_working_on_task(
+                    preview_file["task_id"]
+                )
+                self.check_assignee_changes(preview_file, data)
         return True
+
+    def check_assignee_changes(self, preview_file, data):
+        """
+        If an assignee changes the result of the review of their own
+        preview, raise PermissionDenied. gazu can send the whole preview
+        back, so look only at the values that change.
+        """
+        for field in REVIEW_FIELDS:
+            if field in data and data[field] != preview_file[field]:
+                raise permissions.PermissionDenied
 
     def pre_update(self, instance_dict, data):
         """

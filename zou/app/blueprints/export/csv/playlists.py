@@ -17,7 +17,7 @@ from zou.app.services import (
     task_types_service,
     tasks_service,
 )
-from zou.app.utils import csv_utils, date_helpers
+from zou.app.utils import csv_utils, date_helpers, permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
@@ -43,7 +43,10 @@ class PlaylistCsvExport(MethodView):
             preview_file = self.get_preview_file(shot)
             if preview_file is not None:
                 task_ids.append(preview_file["task_id"])
-        self.task_comment_map = tasks_service.get_last_comment_map(task_ids)
+        self.is_client = permissions.has_client_permissions()
+        self.task_comment_map = tasks_service.get_last_comment_map(
+            task_ids, for_client=self.is_client
+        )
         episode = self.get_episode(playlist)
 
         csv_content = []
@@ -114,7 +117,7 @@ class PlaylistCsvExport(MethodView):
             name,
             entity.get("nb_frames", ""),
             task_type["name"],
-            task["retake_count"],
+            "" if self.is_client else task["retake_count"],
             preview_file["revision"],
             task_status["name"],
             author,

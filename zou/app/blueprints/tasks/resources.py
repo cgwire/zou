@@ -138,12 +138,9 @@ class TaskPreviewsResource(MethodView):
         Get task previews
         """
         permissions_service.check_task_access(task_id)
-        previews = files_service.get_preview_files_for_task(task_id)
-        if permissions.has_client_permissions():
-            previews = [
-                p for p in previews if p["validation_status"] != "rejected"
-            ]
-        return previews
+        return permissions_service.keep_previews_a_client_sees(
+            files_service.get_preview_files_for_task(task_id)
+        )
 
 
 class TaskCommentsResource(MethodView):
@@ -177,6 +174,13 @@ class TaskCommentResource(MethodView):
         permissions_service.check_comment_access(
             comment["id"], comment=comment
         )
+        if not (
+            permissions.has_client_permissions()
+            or permissions.has_at_least_supervisor_permissions()
+        ):
+            comments_service.remove_client_replies(
+                [comment], tasks_service.get_task(task_id)["project_id"]
+            )
         return comment
 
     @jwt_required()
@@ -204,8 +208,9 @@ def get_person_tasks_projects(person_id):
     """
     Return the projects where the current user can list the tasks of the given
     person. An admin gets the open projects. The other roles get their own open
-    projects. Clients and vendors get none. A vendor can only ask about
-    themselves. If the person is a bot, raise PermissionDenied.
+    projects, without the ones where they are a client, or a vendor if the
+    person is not themselves. Clients and vendors get none. A vendor can only
+    ask about themselves. If the person is a bot, raise PermissionDenied.
     """
     permissions_service.check_person_is_not_bot(person_id)
     current_user = persons_service.get_current_user()
@@ -222,7 +227,14 @@ def get_person_tasks_projects(person_id):
         return []
     if permissions.has_admin_permissions():
         return projects_service.open_projects()
-    return user_service.related_projects()
+    if person_id != current_user["id"]:
+        return user_service.get_studio_projects()
+    client_project_ids = user_service.get_project_ids_with_roles("client")
+    return [
+        project
+        for project in user_service.related_projects()
+        if project["id"] not in client_project_ids
+    ]
 
 
 class PersonTasksResource(MethodView):
@@ -553,6 +565,15 @@ class TaskFullResource(MethodView):
             minimal_persons=not permissions.has_admin_permissions(),
             with_emails=permissions.has_manager_permissions(),
         )
+        task["entity"] = permissions_service.mask_entity_metadata(
+            entities_service.get_for_entity_from_task(task), task["entity"]
+        )
+        for entity_type in ("Sequence", "Episode"):
+            key = entity_type.lower()
+            if key in task:
+                task[key] = permissions_service.mask_entity_metadata(
+                    entity_type, task[key]
+                )
         if permissions.has_client_permissions():
             task = entities_service.blank_task_for_client(task)
             task["persons"] = []
@@ -756,9 +777,13 @@ class ProjectTasksResource(MethodView, ArgsMixin):
         # project, which the episode filter reads.
         current_user = persons_service.get_current_user()
         episode_id = self.get_episode_id()
+        is_client = permissions.has_client_permissions()
         etag = http_cache.build_etag(
             tasks_service.get_project_tasks_fingerprint(
-                project_id, episode_filter=episode_id is not None
+                project_id,
+                # The row of the project also changes with the task types that
+                # are hidden from the clients.
+                episode_filter=episode_id is not None or is_client,
             ),
             current_user["id"],
             permissions.get_effective_role(),
@@ -771,14 +796,17 @@ class ProjectTasksResource(MethodView, ArgsMixin):
             task_type_id=task_type_id,
             episode_id=episode_id,
             only_assigned=permissions.has_vendor_permissions(),
+            for_client=is_client,
             **self.get_paging(),
         )
         if isinstance(tasks, dict):
             tasks["data"] = entities_service.blank_tasks_for_current_user(
-                tasks["data"]
+                tasks["data"], project_id
             )
         else:
-            tasks = entities_service.blank_tasks_for_current_user(tasks)
+            tasks = entities_service.blank_tasks_for_current_user(
+                tasks, project_id
+            )
         return http_cache.json_response(tasks, etag)
 
 
@@ -798,7 +826,9 @@ class ProjectCommentsResource(MethodView, ArgsMixin):
         ):
             raise permissions.PermissionDenied
         return comments_service.get_comments_for_project(
-            project_id, **self.get_paging()
+            project_id,
+            with_clients=permissions.has_at_least_supervisor_permissions(),
+            **self.get_paging(),
         )
 
 

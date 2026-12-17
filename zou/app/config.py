@@ -47,6 +47,10 @@ if (
 
 AUTH_STRATEGY = os.getenv("AUTH_STRATEGY", "auth_local_classic")
 BCRYPT_LOG_ROUNDS = int(os.getenv("BCRYPT_LOG_ROUNDS", 12))
+# For each IP address and each period of 10 minutes: the failed logins, and
+# the requests for a reset link, a code by email or a FIDO challenge. All the
+# persons of a studio can have the same address. 0 disables the limit.
+AUTH_RATE_LIMIT = int(os.getenv("AUTH_RATE_LIMIT", 100))
 
 KEY_VALUE_STORE = {
     "host": os.getenv("KV_HOST", "localhost"),
@@ -67,6 +71,11 @@ JWT_REFRESH_COOKIE_PATH = "/auth/refresh-token"
 JWT_COOKIE_CSRF_PROTECT = False
 JWT_SESSION_COOKIE = False
 JWT_COOKIE_SAMESITE = "Lax"
+# A browser sends a Secure cookie over HTTPS only. The code takes https when
+# DOMAIN_PROTOCOL is not set, but a studio that uses HTTP without setting it
+# could not log in any more. So only an explicit https counts here.
+JWT_COOKIE_SECURE = os.getenv("DOMAIN_PROTOCOL") == "https"
+SESSION_COOKIE_SECURE = JWT_COOKIE_SECURE
 JWT_IDENTITY_CLAIM = "sub"
 
 CORS_ALLOWED_ORIGINS = env_to_list("CORS_ALLOWED_ORIGINS")
@@ -105,6 +114,9 @@ SQLALCHEMY_ENGINE_OPTIONS = {
     # When a connection returns to the pool, the pool ends its open
     # transaction with this method: "commit" (default) or "rollback".
     "pool_reset_on_return": os.getenv("DB_POOL_RESET_ON_RETURN", "commit"),
+    # Keep the bound values out of the error texts, thus out of the logs. A
+    # failed insert of a person contains the password hash.
+    "hide_parameters": True,
 }
 
 INDEXER = {
@@ -147,6 +159,11 @@ MAX_IMAGE_PIXELS = int(os.getenv("MAX_IMAGE_PIXELS", 20000 * 20000))
 # default is large, so multi-GB movie uploads continue to work, but a body
 # without a limit cannot fill the disk. Set it to 0 to disable the limit.
 MAX_CONTENT_LENGTH = int(os.getenv("MAX_CONTENT_LENGTH", 10 * 1024**3)) or None
+# The maximum size of a body that is not a file upload. The API reads such a
+# body in memory, before any login check on some routes. 0 removes the limit.
+MAX_JSON_CONTENT_LENGTH = int(
+    os.getenv("MAX_JSON_CONTENT_LENGTH", 50 * 1024**2)
+)
 TMP_DIR = os.getenv("TMP_DIR", os.path.join(tempfile.gettempdir(), "zou"))
 
 EVENT_STREAM_HOST = os.getenv("EVENT_STREAM_HOST", "localhost")

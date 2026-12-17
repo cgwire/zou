@@ -58,6 +58,7 @@ from zou.app.utils import (
     events,
     fields,
     fs,
+    http_cache,
     permissions,
     thumbnail as thumbnail_utils,
     validation as validation_utils,
@@ -591,13 +592,7 @@ def send_storage_file(
     except IOError as e:
         current_app.logger.error(e)
         raise FileNotFound
-    # A JWT or a share link token protects the preview bytes: do not let
-    # a shared proxy store them. Change the Werkzeug default `public,
-    # max-age=N` to `private, max-age=N`. Thus the browser continues to
-    # cache them, but intermediaries do not.
-    response.cache_control.public = False
-    response.cache_control.private = True
-    return response
+    return http_cache.make_private(response)
 
 
 class BaseNewPreviewFilePicture:
@@ -723,7 +718,8 @@ class BaseNewPreviewFilePicture:
         """
         file_name_parts = uploaded_file.filename.split(".")
         extension = file_name_parts.pop().lower()
-        original_file_name = ".".join(file_name_parts)
+        # The column holds 250 characters.
+        original_file_name = ".".join(file_name_parts)[:250]
         preview_file = None
         if extension in ALLOWED_PICTURE_EXTENSION:
             try:
@@ -960,10 +956,14 @@ class BaseBatchComment(BaseNewPreviewFilePicture, ArgsMixin):
 
         # Check all the comments before the first write. Then, if the route
         # refuses one comment, it posts no part of the batch.
-        for comment in args["comments"]:
+        for i, comment in enumerate(args["comments"]):
             if task_id is None:
                 permissions_service.check_task_action_access(
                     comment["task_id"]
+                )
+            if self.get_comment_files("preview_file", i):
+                permissions_service.check_task_work_access(
+                    task_id or comment["task_id"]
                 )
 
             project_id = tasks_service.get_task(task_id or comment["task_id"])[
@@ -1297,10 +1297,9 @@ class AttachmentThumbnailResource(MethodView):
             attachment_id
         )
         if self.attachment_file["comment_id"] is not None:
-            comment = comments_service.get_comment(
-                self.attachment_file["comment_id"]
+            permissions_service.check_comment_attachment_access(
+                self.attachment_file
             )
-            permissions_service.check_task_access(comment["object_id"])
         elif self.attachment_file["chat_message_id"] is not None:
             message = chats_service.get_chat_message(
                 self.attachment_file["chat_message_id"]
@@ -1382,6 +1381,10 @@ class BasePreviewFileThumbnailResource(BasePreviewPictureResource):
             entity["preview_file_id"] != preview_file_id
             or not entity["is_shared"]
             or permissions.has_vendor_permissions()
+            or (
+                self.picture_type == "original"
+                and permissions.has_client_permissions()
+            )
         ):
             permissions_service.check_project_access(task["project_id"])
             permissions_service.check_entity_access(task["entity_id"])
@@ -1489,7 +1492,10 @@ class BaseThumbnailResource(MethodView):
         tmp_folder = config.TMP_DIR
         uploaded_file = request.files["file"]
         thumbnail_path = thumbnail_utils.save_file(
-            tmp_folder, instance_id, uploaded_file
+            tmp_folder,
+            instance_id,
+            uploaded_file,
+            max_pixels=thumbnail_utils.MAX_AVATAR_PIXELS,
         )
         preview_files_service.store_thumbnail(
             instance_id, thumbnail_path, self.size, crop=self.crop
@@ -1571,7 +1577,11 @@ class OrganisationThumbnailResource(BaseThumbnailResource):
         )
 
     def is_exist(self, organisation_id):
+        # The route serves the thumbnail stored under the given id: another id
+        # would give the thumbnail of a preview file.
         self.model = organisation_service.get_organisation()
+        if self.model["id"] != organisation_id:
+            raise NotFound
 
 
 class ProjectThumbnailResource(BaseThumbnailResource):
@@ -1979,7 +1989,8 @@ class CreatePreviewBackgroundFileResource(MethodView):
 
         file_name_parts = uploaded_file.filename.split(".")
         extension = file_name_parts.pop().lower()
-        original_file_name = ".".join(file_name_parts)
+        # The column holds 250 characters.
+        original_file_name = ".".join(file_name_parts)[:250]
 
         if extension in ALLOWED_PREVIEW_BACKGROUND_EXTENSION:
             metadata = preview_files_service.save_preview_background_file(

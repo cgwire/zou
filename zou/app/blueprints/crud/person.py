@@ -86,6 +86,17 @@ PREVIEW_FIELDS = [
     "preview_open_until",
 ]
 
+# The fields that find the account at login or at a password reset.
+IDENTITY_FIELDS = [
+    "email",
+    "desktop_login",
+    "ldap_uid",
+    "oidc_issuer",
+    "oidc_subject",
+    "saml_issuer",
+    "saml_subject",
+]
+
 
 def check_country(data):
     """
@@ -314,11 +325,15 @@ class PersonsResource(BaseModelsResource):
         return data
 
     def post_creation(self, instance):
-        instance_dict = instance.serialize_safe(relations=True)
+        access_token = None
         if instance.is_bot:
-            instance_dict["access_token"] = (
-                persons_service.create_access_token_for_raw_person(instance)
+            # Before the serialization: this can set the expiration date.
+            access_token = persons_service.create_access_token_for_raw_person(
+                instance
             )
+        instance_dict = instance.serialize_safe(relations=True)
+        if access_token is not None:
+            instance_dict["access_token"] = access_token
         if instance.active:
             index_service.index_person(instance)
         persons_service.clear_person_cache()
@@ -379,6 +394,9 @@ class PersonResource(BaseModelResource, ArgsMixin):
             data.pop("login_failed_attemps", None)
             data.pop("last_login_failed", None)
             data.pop("is_generated_from_ldap", None)
+            # Not unique: the person who logs in with it could get the account
+            # of another person.
+            data.pop("desktop_login", None)
             data.pop("ldap_uid", None)
             data.pop("oidc_issuer", None)
             data.pop("oidc_subject", None)
@@ -386,6 +404,12 @@ class PersonResource(BaseModelResource, ArgsMixin):
             data.pop("saml_subject", None)
             data.pop("last_presence", None)
             data.pop("studio_id", None)
+            # A guest takes no seat and is not in the list of persons.
+            data.pop("is_guest", None)
+            data.pop("contract_type", None)
+            data.pop("daily_salary", None)
+            data.pop("position", None)
+            data.pop("seniority", None)
 
         persons_service.check_person_enums(data)
         check_country(data)
@@ -420,7 +444,10 @@ class PersonResource(BaseModelResource, ArgsMixin):
 
     def serialize_instance(self, instance, relations=True):
         if permissions.has_manager_permissions():
-            return instance.serialize_safe(relations=relations)
+            person = instance.serialize_safe(relations=relations)
+            if not permissions.has_admin_permissions():
+                person.pop("daily_salary")
+            return person
         elif permissions.has_client_permissions():
             return instance.present_client()
         else:
@@ -482,7 +509,33 @@ class PersonResource(BaseModelResource, ArgsMixin):
 
             if message is not None:
                 raise PersonInProtectedAccounts(message)
+        self.check_identity_change(instance_dict, data)
         return data
+
+    def check_identity_change(self, instance_dict, data):
+        """
+        Refuse a change of the email, of a login or of a SSO identity on a
+        protected account, or on the account of a different admin who has a
+        password. This change gives the account to another person, as a
+        change of password does (see
+        persons_service.check_password_change_allowed).
+        """
+        if (
+            instance_dict["id"] == persons_service.get_current_user()["id"]
+            or instance_dict.get("is_bot", False)
+            or not any(
+                field in data and data[field] != instance_dict[field]
+                for field in IDENTITY_FIELDS
+            )
+        ):
+            return
+        if instance_dict["email"] in config.PROTECTED_ACCOUNTS or (
+            instance_dict["role"] == "admin"
+            and instance_dict["password"] is not None
+        ):
+            raise PersonInProtectedAccounts(
+                "Can't change the email or the logins of this person."
+            )
 
     def post_update(self, instance_dict, data):
         persons_service.clear_person_cache()
@@ -512,6 +565,9 @@ class PersonResource(BaseModelResource, ArgsMixin):
                 persons_service.create_access_token_for_raw_person(
                     self.instance
                 )
+            )
+            instance_dict["expiration_date"] = (
+                self.instance.expiration_date.isoformat()
             )
         return instance_dict
 

@@ -1007,7 +1007,8 @@ ProjectQuotasResource_get:
     - Shots
   description: Get the quota statistics of each person of a project for a task
     type. A quota counts the shots that a person ended. The response also has
-    a total. Clients cannot use this route.
+    a total. An artist gets only their own statistics. Clients and vendors
+    cannot use this route.
   parameters:
     - in: path
       name: project_id

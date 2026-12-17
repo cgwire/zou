@@ -119,8 +119,8 @@ def get_edits(criterions=None, **paging):
             edit = edit_model.serialize(obj_type="Edit")
             edit["project_name"] = project_name
             edits.append(edit)
-        return metadata_descriptors_service.remove_not_allowed_metadata_for_vendor(
-            "Edit", criterions.get("vendor_departments"), edits
+        return metadata_descriptors_service.remove_hidden_metadata(
+            "Edit", criterions.get("descriptor_visibility"), edits
         )
 
     try:
@@ -205,20 +205,18 @@ def get_edits_and_tasks(criterions=None, for_client=None):
         for_client=for_client,
     )
 
-    not_allowed_map = None
-    if "vendor_departments" in criterions:
-        not_allowed_map = metadata_descriptors_service.get_not_allowed_descriptors_fields_for_vendor(
-            "Edit",
-            criterions["vendor_departments"],
-            set(row.project_id for row in edit_rows),
-        )
+    hidden_fields = metadata_descriptors_service.get_hidden_metadata_fields(
+        "Edit",
+        criterions.get("descriptor_visibility"),
+        set(row.project_id for row in edit_rows),
+    )
 
     edits = []
     for row in edit_rows:
         data = fields.serialize_value(row.data or {})
-        if not_allowed_map is not None:
-            data = metadata_descriptors_service.remove_not_allowed_fields_from_metadata(
-                not_allowed_map[row.project_id], data
+        if hidden_fields:
+            data = metadata_descriptors_service.remove_metadata_fields(
+                hidden_fields[row.project_id], data
             )
         edits.append(
             {

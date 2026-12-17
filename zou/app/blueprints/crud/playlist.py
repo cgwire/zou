@@ -126,6 +126,9 @@ class PlaylistsResource(BaseModelsResource):
         ):
             data["task_type_id"] = None
         if isinstance(data.get("shots"), list):
+            permissions_service.check_playlist_entities(
+                data["shots"], {"project_id": data.get("project_id")}
+            )
             preview_files_service.unpin_foreign_preview_files(data["shots"])
         data["created_by"] = persons_service.get_current_user()["id"]
         return data
@@ -185,6 +188,7 @@ class PlaylistResource(BaseModelResource):
                 if isinstance(shot, dict)
                 and (shot.get("entity_id") or shot.get("id"))
             ]
+            permissions_service.check_playlist_entities(shots, instance_dict)
             data["shots"] = preview_files_service.unpin_foreign_preview_files(
                 shots
             )

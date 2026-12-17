@@ -21,6 +21,12 @@ SQUARE_SIZE = 100, 100
 PREVIEW_SIZE = 1200, 0
 BIG_SQUARE_SIZE = 400, 400
 BIG_RECTANGLE_SIZE = 300, 200
+# An avatar of a few KB can ask for GBs once decoded. 50 megapixels is above
+# the pictures of the current phones.
+MAX_AVATAR_PIXELS = 50_000_000
+# The formats a browser or a camera produces. Pillow reads many more, and some
+# start an external program (Ghostscript for EPS).
+PICTURE_FORMATS = ["PNG", "JPEG", "GIF", "WEBP", "BMP", "TIFF"]
 SRGB_PROFILE = ImageCms.createProfile("sRGB")
 # Image.point() scales only I, I;16 and F. The byte order variants
 # (I;16B and the others) make it raise an error. A refused upload because
@@ -76,12 +82,13 @@ def to_srgb(im, mode="RGB"):
     return im.convert(mode) if im.mode != mode else im
 
 
-def save_file(tmp_folder, instance_id, file_to_save):
+def save_file(tmp_folder, instance_id, file_to_save, max_pixels=None):
     """
     Save the uploaded picture in the given folder. The function converts
     it to sRGB and writes it as PNG data under the extension of the
     upload. Use this function only for a temporary save of the file. If
-    the upload is not a readable picture, raise WrongParameterException.
+    the upload is not a readable picture, or if it has more pixels than
+    max_pixels, raise WrongParameterException.
     On any failure, remove the file.
     """
     extension = "." + file_to_save.filename.split(".")[-1].lower()
@@ -90,9 +97,14 @@ def save_file(tmp_folder, instance_id, file_to_save):
     try:
         file_to_save.save(file_path)
         try:
-            im = Image.open(file_path)
-            # Image.open() reads only the header. Decode the pixels now,
-            # so that a broken picture fails here and not at save() below.
+            im = Image.open(file_path, formats=PICTURE_FORMATS)
+            # Image.open() reads only the header.
+            if max_pixels is not None and im.width * im.height > max_pixels:
+                raise WrongParameterException(
+                    f"The picture has more than {max_pixels} pixels."
+                )
+            # Decode the pixels now, so that a broken picture fails here and
+            # not at save() below.
             im.load()
             im = to_srgb(im)
         except (

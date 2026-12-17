@@ -110,6 +110,7 @@ class EntitiesResource(BaseModelsResource, EntityEventMixin):
                 query,
                 user_service.build_related_projects_filter(),
                 user_service.get_project_ids_with_roles("vendor"),
+                user_service.get_project_ids_with_roles("client"),
             )
         return query
 
@@ -138,6 +139,15 @@ class EntitiesResource(BaseModelsResource, EntityEventMixin):
             entity["type"] = entity_types_service.get_base_entity_type_name(
                 entity
             )
+        for entity_type in {entity["type"] for entity in entities}:
+            user_service.mask_metadata_by_project(
+                entity_type,
+                [
+                    entity
+                    for entity in entities
+                    if entity["type"] == entity_type
+                ],
+            )
         return entities
 
 
@@ -163,6 +173,9 @@ class EntityResource(BaseModelResource, EntityEventMixin):
         permissions_service.check_project_access(entity["project_id"])
         permissions_service.check_entity_access(entity["id"])
 
+    def clean_get_result(self, entity):
+        return permissions_service.mask_metadata(entity["type"], [entity])[0]
+
     def check_update_permissions(self, entity, data):
         return permissions_service.check_metadata_department_access(
             entity, data
@@ -171,8 +184,10 @@ class EntityResource(BaseModelResource, EntityEventMixin):
     def pre_update(self, instance_dict, data):
         """
         Make sure that the update does not violate the unique constraint
-        on (name, project_id, entity_type_id, parent_id).
+        on (name, project_id, entity_type_id, parent_id), and that the
+        caller can set the new parents, type and sharing.
         """
+        self.check_moved_fields(instance_dict, data)
         current_name = instance_dict.get("name")
         current_project_id = instance_dict.get("project_id")
         current_entity_type_id = instance_dict.get("entity_type_id")
@@ -210,6 +225,38 @@ class EntityResource(BaseModelResource, EntityEventMixin):
                 )
 
         return data
+
+    def check_moved_fields(self, entity, data):
+        """
+        Check the fields that give the entity another place. gazu sends the
+        whole entity back, so check only the values that change:
+        - parent_id and source_id stay in the project of the entity
+        - entity_type_id stays in its family: an asset stays an asset, a
+          shot stays a shot
+        - is_shared needs a manager: it opens the asset to all projects.
+        """
+        changes = {
+            field: data[field]
+            for field in ("parent_id", "source_id", "entity_type_id")
+            if data.get(field) not in (None, "", "null", entity[field])
+        }
+        new_type_id = changes.pop("entity_type_id", None)
+        permissions_service.check_entities_belong_to_project(
+            changes.values(), entity["project_id"]
+        )
+        if new_type_id is not None and (
+            entity_types_service.get_base_entity_type_name(
+                {"entity_type_id": new_type_id}
+            )
+            != entity_types_service.get_base_entity_type_name(entity)
+        ):
+            raise WrongParameterException(
+                "An entity cannot change from one kind to another."
+            )
+        if bool(data.get("is_shared", entity["is_shared"])) != bool(
+            entity["is_shared"]
+        ):
+            permissions.check_manager_permissions()
 
     @jwt_required()
     @swag_from(SPECS["EntityResource_get"])
@@ -300,7 +347,7 @@ class EntityResource(BaseModelResource, EntityEventMixin):
             self.clear_entity_type_cache(entity_dict)
 
             self.emit_update_event(entity_dict)
-            return entity_dict, 200
+            return self.clean_get_result(entity_dict), 200
 
         except StatementError as exception:
             # This block answers only malformed values. The application

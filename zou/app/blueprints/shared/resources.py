@@ -45,6 +45,31 @@ from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
 
+# The share page of Kitsu shows these files from the originals route and from
+# the download route. A movie has its own route to play.
+DISPLAYED_EXTENSIONS = ALLOWED_PICTURE_EXTENSION | {
+    "diff",
+    "gif",
+    "glb",
+    "gltf",
+    "md",
+    "mp3",
+    "pdf",
+    "wav",
+}
+
+
+def check_file_allowed(extension):
+    """
+    If the share link does not allow the downloads, refuse each file that
+    the page does not show.
+    """
+    if (
+        not g.playlist_share_link["can_download"]
+        and extension not in DISPLAYED_EXTENSIONS
+    ):
+        raise permissions.PermissionDenied
+
 
 class SharedPlaylistResource(MethodView):
     @require_valid_playlist_share_link()
@@ -66,6 +91,10 @@ class SharedPlaylistGuestResource(MethodView):
         """
         Create or retrieve guest for shared playlist
         """
+        # A guest exists only to write.
+        if not g.playlist_share_link.get("can_comment", True):
+            return {"error": "Comments are disabled for this link"}, 403
+
         body = validation.validate_request_body(CreateGuestSchema)
 
         # If the body gives a guest_id, use that guest again, but only if
@@ -88,6 +117,7 @@ class SharedPlaylistGuestResource(MethodView):
         guest = playlist_sharing_service.create_guest(
             token, body.first_name, body.last_name
         )
+        playlist_sharing_service.bind_guest_to_browser(guest["id"])
         return guest, 201
 
 
@@ -156,6 +186,8 @@ class SharedPlaylistCommentsResource(MethodView):
             task_status_id=task_status_id,
             text=body.text or "",
             checklist=body.checklist or [],
+            # A hashtag would post on tasks outside the shared playlist.
+            with_hashtags=False,
         )
         return comment, 201
 
@@ -232,6 +264,11 @@ class SharedPlaylistCommentAttachmentsResource(MethodView):
         if not share_link.get("can_comment", True):
             return {"error": "Comments are disabled for this link"}, 403
 
+        # Before the form is read: the server stores the body while it reads.
+        request.max_content_length = (
+            playlist_sharing_service.MAX_ATTACHMENTS_PER_GUEST_COMMENT
+            * playlist_sharing_service.MAX_GUEST_ATTACHMENT_SIZE
+        )
         guest_id = request.form.get("guest_id") or (
             request.args.get("guest_id")
         )
@@ -457,6 +494,11 @@ class SharedPlaylistPreviewFileExtensionResource(MethodView):
             raise WrongParameterException(
                 f"Extension not allowed: {extension}"
             )
+        if extension != "png":
+            # The stored file is the same for each extension of the URL:
+            # check the one of the preview file.
+            preview_file = files_service.get_preview_file(preview_file_id)
+            check_file_allowed(preview_file["extension"])
         try:
             if extension == "png":
                 return send_preview_picture_file("original", preview_file_id)
@@ -500,6 +542,7 @@ class SharedPlaylistPreviewFileDownloadResource(MethodView):
             raise permissions.PermissionDenied
         preview_file = files_service.get_preview_file(preview_file_id)
         extension = preview_file["extension"]
+        check_file_allowed(extension)
         try:
             if extension == "png":
                 return send_preview_picture_file(

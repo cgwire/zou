@@ -28,6 +28,12 @@ class TasksCsvExportTestCase(ApiDBTestCase):
         csv_tasks = self.get_raw("/export/csv/tasks.csv")
         self.assertEqual(csv_tasks, self.headers + self.row)
 
+        projects_service.update_team_member_role(
+            self.project_id, self.user_manager["id"], "client"
+        )
+        csv_tasks = self.get_raw("/export/csv/tasks.csv")
+        self.assertEqual(csv_tasks, self.headers)
+
     def test_each_entity_shows_its_own_episode_and_sequence(self):
         """
         The task of a sequence had its episode in the Sequence column, and

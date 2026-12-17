@@ -280,8 +280,11 @@ class AssetWriteTestCase(AssetsTestCase):
     def test_update_asset(self):
         asset_id = str(self.asset.id)
         assets_service.get_asset(asset_id)
+        events = self.capture_events("asset:update")
         asset = assets_service.update_asset(asset_id, {"name": "New name"})
         self.assertEqual(asset["name"], "New name")
+        # Every connected account gets this event: it gives no content.
+        self.assertNotIn("data", events[0])
         # Read back through the memoized path, which the update has to drop.
         self.assertEqual(
             assets_service.get_asset(asset_id)["name"], "New name"
@@ -388,10 +391,10 @@ class SharedAssetTestCase(AssetsTestCase):
             self.shot.id,
             [
                 {"asset_id": str(borrowed.id), "nb_occurences": 1},
-                {"asset_id": str(private.id), "nb_occurences": 1},
                 {"asset_id": str(own.id), "nb_occurences": 1},
             ],
         )
+        breakdown_service.create_casting_link(self.shot.id, private.id)
 
         assets = assets_service.get_shared_assets_used_in_project(
             str(self.project.id)

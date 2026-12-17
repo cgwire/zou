@@ -1,7 +1,7 @@
 import secrets
 
 from babel.dates import format_datetime
-from flask import current_app, jsonify, make_response, redirect, request
+from flask import abort, current_app, jsonify, make_response, redirect, request
 from flask.views import MethodView
 from flask_jwt_extended import (
     create_access_token,
@@ -66,6 +66,7 @@ from zou.app.services import (
     task_types_service,
     templates_service,
 )
+from zou.app.stores import auth_tokens_store
 from zou.app.utils import (
     auth,
     date_helpers,
@@ -76,12 +77,18 @@ from zou.app.utils import (
     validation,
 )
 from zou.app.utils.email_i18n import get_email_translation
-from zou.app.utils.flask_utils import is_from_browser
+from zou.app.utils.flask_utils import get_forwarded_ip, is_from_browser
 from zou.app.utils.openapi import load_specs, swag_from
 from zou.app.utils.saml import get_subject_from_ava, saml_client_for
 from zou.app.utils.string import mask_email
 
 SPECS = load_specs(__file__, "openapi.yml")
+
+# In seconds: the time that a person has to log in on the page of the
+# provider.
+SAML_REQUEST_TTL = 3600
+# The provider sends this value back with its answer to a login request.
+SAML_RELAY_STATE = "zou-login"
 
 SSO_REFUSED = {
     "error": "This account cannot be signed in to with this identity. "
@@ -111,6 +118,15 @@ def _build_2fa_registration_response(response_data, user_id):
     return response
 
 
+def _limit_public_requests():
+    """
+    Answer 429 if the address of the client sent too many requests to the
+    public routes that send an email or disclose a 2FA challenge.
+    """
+    if not auth_service.count_request_of_client("public"):
+        abort(429, "Too many requests, retry in a few minutes.")
+
+
 def _check_existing_two_factor(body):
     """
     If the account already has 2FA, check one of its enabled factors before
@@ -124,12 +140,12 @@ def _check_existing_two_factor(body):
     if not auth_service.person_two_factor_authentication_enabled(person):
         return
     try:
-        is_factor_right = auth_service.check_two_factor_authentication(
+        is_factor_right = auth_service.recheck_two_factor_authentication(
             person,
-            body.totp,
-            body.email_otp,
-            body.fido_authentication_response,
-            body.recovery_code,
+            totp=body.totp,
+            email_otp=body.email_otp,
+            fido_authentication_response=body.fido_authentication_response,
+            recovery_code=body.recovery_code,
         )
     except MissingOTPException:
         is_factor_right = False
@@ -264,6 +280,8 @@ class LoginResource(MethodView):
         email = body.email
         password = body.password
         try:
+            if auth_service.has_client_too_many_failed_logins():
+                raise TooManyLoginFailedAttempts
             user = auth_service.check_auth(
                 app,
                 email,
@@ -292,11 +310,13 @@ class LoginResource(MethodView):
 
             return _build_login_response(user, email)
         except WrongUserException:
+            auth_service.count_request_of_client("login")
             current_app.logger.info(
                 f"User {mask_email(email)} is not registered."
             )
             return {"login": False, "message": "Wrong email or password."}, 400
         except WrongPasswordException:
+            auth_service.count_request_of_client("login")
             current_app.logger.info(
                 f"User {mask_email(email)} gave a wrong password."
             )
@@ -331,6 +351,8 @@ class LoginResource(MethodView):
                 401,
             )
         except TooManyLoginFailedAttempts:
+            # Not counted: a script that repeats one old password must not
+            # close the login to the rest of its studio.
             current_app.logger.info(
                 f"User {mask_email(email)} can't log in due to too many failed login attempts."
             )
@@ -360,6 +382,7 @@ class LoginResource(MethodView):
                 400,
             )
         except WrongOTPException:
+            auth_service.count_request_of_client("login")
             current_app.logger.info(
                 f"User {mask_email(email)} can't log in due to wrong OTP."
             )
@@ -503,7 +526,12 @@ class ChangePasswordResource(MethodView):
             )
             auth.validate_password(body.password, body.password_2)
             password = auth.encrypt_password(body.password)
-            persons_service.update_password(user["email"], password)
+            token = get_jwt()
+            persons_service.update_password(
+                user["email"],
+                password,
+                kept_jtis=[token["jti"], token.get("refresh_jti")],
+            )
             current_app.logger.info(
                 f"User {mask_email(user['email'])} has changed his password"
             )
@@ -518,7 +546,7 @@ class ChangePasswordResource(MethodView):
                 tzinfo=user["timezone"],
                 locale=locale,
             )
-            person_IP = request.headers.get("X-Forwarded-For", None) or ""
+            person_IP = get_forwarded_ip() or ""
             subject = get_email_translation(
                 locale,
                 "auth_password_changed_subject",
@@ -617,6 +645,7 @@ class ResetPasswordResource(MethodView):
         Request password reset
         """
         body = validation.validate_request_body(SendPasswordResetSchema)
+        _limit_public_requests()
 
         # Always give the same answer, whether or not the account exists or
         # is active. Then nobody can use this public endpoint to enumerate
@@ -643,7 +672,7 @@ class ResetPasswordResource(MethodView):
             tzinfo=user["timezone"],
             locale=locale,
         )
-        person_IP = request.headers.get("X-Forwarded-For", None) or ""
+        person_IP = get_forwarded_ip() or ""
         organisation = organisation_service.get_organisation()
         subject = get_email_translation(
             locale,
@@ -662,7 +691,7 @@ class ResetPasswordResource(MethodView):
         email_html_body = templates_service.generate_html_body(
             title, html, locale=locale
         )
-        emails.send_email(
+        emails.send_email_in_background(
             subject, email_html_body, user["email"], locale=locale
         )
         return {"success": "Reset token sent"}
@@ -740,12 +769,12 @@ class OTPMethodResource(MethodView):
             # uses up a recovery code or an email code.
             if not person[self.enabled_flag]:
                 raise self.not_enabled_exception
-            if not auth_service.check_two_factor_authentication(
+            if not auth_service.recheck_two_factor_authentication(
                 person,
-                body.totp,
-                body.email_otp,
-                body.fido_authentication_response,
-                body.recovery_code,
+                totp=body.totp,
+                email_otp=body.email_otp,
+                fido_authentication_response=body.fido_authentication_response,
+                recovery_code=body.recovery_code,
             ):
                 raise WrongOTPException
             self.disable_method(person["id"])
@@ -838,13 +867,12 @@ class EmailOTPResource(OTPMethodResource, ArgsMixin):
             ],
             location="values",
         )
+        _limit_public_requests()
 
         # Answer with the same status and the same body, whether or not the
         # account exists, is active and has OTP by email enabled. Then
         # nobody can use this public endpoint to enumerate the registered
-        # users. The response time is still longer in the one branch that
-        # sends the OTP email, because emails.send_email uses SMTP
-        # synchronously.
+        # users.
         generic_response = {"success": True}
         try:
             person = persons_service.get_person_by_email_desktop_login(
@@ -921,6 +949,7 @@ class FIDOResource(MethodView, ArgsMixin):
             ],
             location="values",
         )
+        _limit_public_requests()
 
         # An unknown address, a deactivated account and an account without
         # FIDO all get the same answer. Thus this public endpoint does not
@@ -1010,12 +1039,12 @@ class FIDOResource(MethodView, ArgsMixin):
             # key is already removed.
             if body.device_name not in person["fido_devices"]:
                 raise FIDODeviceNotFoundException
-            if not auth_service.check_two_factor_authentication(
+            if not auth_service.recheck_two_factor_authentication(
                 person,
-                body.totp,
-                body.email_otp,
-                body.fido_authentication_response,
-                body.recovery_code,
+                totp=body.totp,
+                email_otp=body.email_otp,
+                fido_authentication_response=body.fido_authentication_response,
+                recovery_code=body.recovery_code,
             ):
                 raise WrongOTPException
             auth_service.unregister_fido(person["id"], body.device_name)
@@ -1058,12 +1087,12 @@ class RecoveryCodesResource(MethodView):
                 person
             ):
                 raise NoTwoFactorAuthenticationEnabled
-            if not auth_service.check_two_factor_authentication(
+            if not auth_service.recheck_two_factor_authentication(
                 person,
-                body.totp,
-                body.email_otp,
-                body.fido_authentication_response,
-                body.recovery_code,
+                totp=body.totp,
+                email_otp=body.email_otp,
+                fido_authentication_response=body.fido_authentication_response,
+                recovery_code=body.recovery_code,
             ):
                 raise WrongOTPException
             otp_recovery_codes = auth_service.generate_new_recovery_codes(
@@ -1092,11 +1121,14 @@ class RecoveryCodesResource(MethodView):
 def get_or_create_sso_person(email, create_info):
     """
     Return the person with the given email. If there is none, create it with a
-    random password.
+    random password. If the user limit is reached, raise
+    IsUserLimitReachedException, as the LDAP login does.
     """
     try:
         return persons_service.get_person_by_email(email)
     except PersonNotFoundException:
+        if persons_service.is_user_limit_reached():
+            raise IsUserLimitReachedException()
         random_password = auth.encrypt_password(secrets.token_urlsafe(48))
         try:
             return persons_service.create_person(
@@ -1182,6 +1214,36 @@ def _open_sso_session(user, skip_2fa):
     return response
 
 
+def get_saml_request_ids(assertion):
+    """
+    Return the IDs of the login requests that the assertion answers. Read them
+    from the assertion, because the provider signs it. The ID on the response
+    around it can have no signature.
+    """
+    return {
+        confirmation.subject_confirmation_data.in_response_to
+        for confirmation in assertion.subject.subject_confirmation
+        if confirmation.subject_confirmation_data is not None
+        and confirmation.subject_confirmation_data.in_response_to
+    }
+
+
+def check_saml_request(request_ids):
+    """
+    If the request IDs are not the ID of one login request that this instance
+    sent to this browser, raise ValueError. Each request accepts one answer.
+    """
+    if len(request_ids) != 1:
+        raise ValueError("This assertion answers no known login request.")
+    key = f"saml-request-{request_ids.pop()}"
+    # Without this check, an attacker can start a login and make a victim
+    # post the answer: the victim gets the session of the attacker.
+    if config.DOMAIN_PROTOCOL == "https" and key not in request.cookies:
+        raise ValueError("Another browser started this login.")
+    if not auth_tokens_store.delete(key):
+        raise ValueError("This assertion answers no known login request.")
+
+
 class SAMLSSOResource(MethodView):
     @swag_from(SPECS["SAMLSSOResource_post"])
     def post(self):
@@ -1198,6 +1260,30 @@ class SAMLSSOResource(MethodView):
             )
             authn_response.get_identity()
             email = authn_response.get_subject().text
+            request_ids = get_saml_request_ids(authn_response.assertion)
+            if (
+                not request_ids
+                and request.form.get("RelayState") != SAML_RELAY_STATE
+            ):
+                # The login starts from the portal of the provider (a tile of
+                # Okta or Azure). An attacker can post such an assertion from
+                # the browser of a victim, thus do not use it: start a login
+                # from here. The provider knows the person and answers at
+                # once. The relay state prevents a loop with a provider that
+                # never gives the request ID.
+                return redirect(
+                    f"{config.DOMAIN_PROTOCOL}://{config.DOMAIN_NAME}"
+                    "/api/auth/saml/login"
+                )
+            check_saml_request(request_ids)
+            # A provider signs an assertion for one login: refuse a copy of
+            # it. It expires long before one day.
+            if not auth_tokens_store.add_once(
+                f"saml-assertion-{authn_response.assertion.id}",
+                "true",
+                ttl=24 * 3600,
+            ):
+                raise ValueError("This assertion was already used.")
         except Exception:
             # Expired or badly signed assertion, refusal of the provider...
             # pysaml2 has no common class for them, and returns None for a
@@ -1266,6 +1352,12 @@ class SAMLSSOResource(MethodView):
                 extra={"email": mask_email(email)},
             )
             return SSO_REFUSED, 400
+        except IsUserLimitReachedException:
+            current_app.logger.warning(
+                "SAML sign-in refused: user limit reached.",
+                extra={"email": mask_email(email)},
+            )
+            return SSO_REFUSED, 400
         if not user["active"]:
             current_app.logger.warning(
                 "SAML sign-in refused: the account is not active.",
@@ -1321,15 +1413,20 @@ class SAMLLoginResource(MethodView):
             return {"error": "SAML is not enabled."}, 400
 
         try:
-            _, info = get_saml_client().prepare_for_authenticate()
+            request_id, info = get_saml_client().prepare_for_authenticate(
+                relay_state=SAML_RELAY_STATE
+            )
         except client_base.SAMLError:
             # Try again with a new client.
             current_app.extensions["saml_client"] = saml_client_for(
                 config.SAML_METADATA_URL
             )
-            _, info = current_app.extensions[
+            request_id, info = current_app.extensions[
                 "saml_client"
-            ].prepare_for_authenticate()
+            ].prepare_for_authenticate(relay_state=SAML_RELAY_STATE)
+
+        key = f"saml-request-{request_id}"
+        auth_tokens_store.add(key, "true", ttl=SAML_REQUEST_TTL)
 
         redirect_url = None
 
@@ -1338,7 +1435,20 @@ class SAMLLoginResource(MethodView):
             if key == "Location":
                 redirect_url = value
 
-        return redirect(redirect_url, code=302)
+        response = make_response(redirect(redirect_url, code=302))
+        if config.DOMAIN_PROTOCOL == "https":
+            # The page of the provider posts the answer: the browser sends
+            # only a SameSite=None cookie with it, and such a cookie needs
+            # HTTPS. One cookie for each request: two tabs can log in.
+            response.set_cookie(
+                key,
+                "true",
+                max_age=SAML_REQUEST_TTL,
+                secure=True,
+                httponly=True,
+                samesite="None",
+            )
+        return response
 
 
 class OIDCLoginResource(MethodView):
@@ -1431,6 +1541,12 @@ class OIDCCallbackResource(MethodView):
                 current_app.logger.warning(
                     "OIDC sign-in refused: the account is not bound to "
                     "this identity.",
+                    extra={"email": mask_email(email), "issuer": issuer},
+                )
+                return SSO_REFUSED, 400
+            except IsUserLimitReachedException:
+                current_app.logger.warning(
+                    "OIDC sign-in refused: user limit reached.",
                     extra={"email": mask_email(email), "issuer": issuer},
                 )
                 return SSO_REFUSED, 400

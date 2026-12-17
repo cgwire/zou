@@ -54,6 +54,13 @@ class AssetInstanceTestCase(ApiDBTestCase):
         self.assertEqual(instance["asset_id"], str(self.asset.id))
         self.assertEqual(instance["description"], "Moved")
 
+    def test_the_shots_are_protected(self):
+        path = f"data/asset-instances/{self.asset_instance['id']}"
+        self.put(path, {"shots": [str(self.shot.id)], "description": "Cast"})
+        self.assertEqual(
+            self.get(f"data/shots/{self.shot.id}/asset-instances"), {}
+        )
+
     def test_a_client_updates_no_asset_instance(self):
         self.generate_fixture_user_client()
         projects_service.add_team_member(

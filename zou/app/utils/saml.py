@@ -34,8 +34,8 @@ def saml_client_for(metadata_url):
                         (acs_url, BINDING_HTTP_POST),
                     ],
                 },
-                # Do not verify that the incoming requests come from us
-                # through the built-in cache of pysaml2 for authn request IDs.
+                # The cache of pysaml2 for the authn request IDs stays in one
+                # process. The SSO route checks the ID in Redis instead.
                 "allow_unsolicited": True,
                 # Do not sign authn requests: signed requests are useful
                 # only if you control both the SP and the IdP.

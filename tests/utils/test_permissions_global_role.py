@@ -91,7 +91,6 @@ class GlobalRoleFallbackTestCase(TestCase):
     def test_person_permissions_follow_identity_type(self):
         for identity_type, expected in [
             ("person", True),
-            ("person_api", True),
             ("bot", False),
         ]:
             with app.test_request_context():

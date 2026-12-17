@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 import pyotp
 import pytest
+from flask_jwt_extended import decode_token
 
 from tests.base import ApiDBTestCase
 from tests.fake_dns import NO_MX_DOMAIN
@@ -270,6 +271,16 @@ class PersonTestCase(PersonFixtureTestCase):
             f"data/persons/{bot['id']}", {"expiration_date": None}
         )
         self.assertIn("access_token", renewed)
+        in_one_year = datetime.date.today() + datetime.timedelta(days=365)
+        for answer in (bot, renewed):
+            self.assertEqual(
+                answer["expiration_date"], in_one_year.isoformat()
+            )
+        claims = decode_token(renewed["access_token"])
+        end_of_day = datetime.datetime.combine(
+            in_one_year, datetime.time.max, tzinfo=datetime.timezone.utc
+        )
+        self.assertAlmostEqual(claims["exp"], end_of_day.timestamp(), delta=60)
 
         self.log_in_cg_artist()
         updated = self.put(
@@ -556,6 +567,63 @@ class PersonTestCase(PersonFixtureTestCase):
     def test_admin_cannot_delete_own_account(self):
         self.delete(f"data/persons/{self.user['id']}", 403)
         self.assertIsNotNone(Person.get(self.user["id"]))
+
+    def test_artist_cannot_change_own_desktop_login(self):
+        artist = self.generate_fixture_user_cg_artist()
+        self.log_in_cg_artist()
+        self.put(
+            f"data/persons/{artist['id']}",
+            {"desktop_login": "ema.doe", "phone": "0123"},
+        )
+        person = Person.get(artist["id"])
+        self.assertEqual(person.phone, "0123")
+        self.assertNotEqual(person.desktop_login, "ema.doe")
+
+    def test_artist_cannot_change_own_contract(self):
+        artist = self.generate_fixture_user_cg_artist()
+        before = Person.get(artist["id"]).serialize()
+        self.log_in_cg_artist()
+        self.put(
+            f"data/persons/{artist['id']}",
+            {
+                "contract_type": "freelance",
+                "daily_salary": 999,
+                "is_guest": True,
+                "position": "lead",
+                "seniority": "senior",
+                "phone": "0123",
+            },
+        )
+        person = Person.get(artist["id"]).serialize()
+        self.assertEqual(person["phone"], "0123")
+        for field in [
+            "contract_type",
+            "daily_salary",
+            "is_guest",
+            "position",
+            "seniority",
+        ]:
+            self.assertEqual(person[field], before[field], field)
+
+    def test_only_an_admin_reads_a_salary(self):
+        person = Person.get_by(email="ema.doe@example.com")
+        person.update({"daily_salary": 320})
+        self.generate_fixture_user_manager()
+
+        def get_salaries():
+            context = self.get("data/user/context")
+            return [
+                self.get(f"data/persons/{person.id}").get("daily_salary"),
+                *[
+                    member.get("daily_salary")
+                    for member in context["persons"]
+                    if member["id"] == str(person.id)
+                ],
+            ]
+
+        self.assertEqual(get_salaries(), [320, 320])
+        self.log_in_manager()
+        self.assertEqual(get_salaries(), [None, None])
 
     def test_artist_cannot_raise_own_role(self):
         artist_id = self.generate_fixture_user_cg_artist()["id"]
@@ -984,3 +1052,46 @@ class PersonOwnEmailTestCase(ApiDBTestCase):
         refused = self.put(self.path, data, 400)
         self.assertEqual(refused["message"], "Current password is wrong.")
         self.assertEqual(self.get_email(), self.artist["email"])
+
+
+class PersonIdentityChangeTestCase(ApiDBTestCase):
+    """
+    The email, the logins and the SSO identities give the account: an admin
+    cannot change them on a protected account, or on a different admin.
+    """
+
+    def setUp(self):
+        super().setUp()
+        person = self.generate_fixture_person()
+        self.path = f"data/persons/{person.id}"
+        self.person = person
+
+    def check_changes(self, code):
+        for field, value in {
+            "email": "new.address@example.com",
+            "desktop_login": "new.login",
+            "ldap_uid": "new-uid",
+            "oidc_subject": "new-oidc",
+            "saml_subject": "new-saml",
+        }.items():
+            with self.subTest(field=field):
+                self.put(self.path, {field: value}, code)
+
+    def test_a_different_admin(self):
+        self.person.update({"role": "admin"})
+        self.check_changes(403)
+        self.put(self.path, {"email": self.person.email, "phone": "0123"})
+
+    def test_an_admin_without_password(self):
+        self.person.update({"role": "admin", "password": None})
+        self.check_changes(200)
+
+    def test_a_protected_account(self):
+        self.addCleanup(
+            setattr, config, "PROTECTED_ACCOUNTS", config.PROTECTED_ACCOUNTS
+        )
+        config.PROTECTED_ACCOUNTS = [self.person.email]
+        self.check_changes(403)
+
+    def test_an_artist(self):
+        self.check_changes(200)

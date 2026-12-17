@@ -177,7 +177,8 @@ SharedPlaylistCommentAttachmentsResource_post:
   summary: Attach files to a guest comment
   description: Attach files to a comment. Only the guest who wrote the comment
     can attach files. Send the files in a multipart form. The route attaches
-    every file of the form, whatever the name of its field. Give guest_id in
+    every file of the form, whatever the name of its field. A comment can
+    have 10 attachments of 100 MB at most. Give guest_id in
     the form or in the query string. You do not need an account. The token of
     the link is the credential. If the link has a password, give it in the
     password query parameter.
@@ -692,8 +693,8 @@ SharedPlaylistPersonThumbnailResource_get:
 SharedPlaylistPreviewFileDownloadResource_get:
   summary: Download a shared preview file
   description: Download the file of a preview of the shared playlist as an
-    attachment. The preview must be in the playlist. You do not need an
-    account. The token of the link is the credential. If the link has a
+    attachment. The preview must be in the playlist, and the link must allow
+    the downloads, except for a file that the page shows. You do not need an account. The token of the link is the credential. If the link has a
     password, give it in the password query parameter.
   tags:
     - Playlists

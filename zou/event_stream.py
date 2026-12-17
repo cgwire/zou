@@ -46,6 +46,7 @@ from zou.app import config, create_app
 from zou.app.utils.redis import get_redis_url
 from zou.app.utils.socket_auth import (
     auth_error_message,
+    is_trusted_origin,
     load_socket_token,
     socket_token,
 )
@@ -253,11 +254,16 @@ def authenticated(handler):
     Run the given handler only for an authenticated connection, as
     @jwt_required() did for the handshake request only. If the token of
     the connection is not valid any more, close the connection. When the
-    client connects again, it gets the reason in its connect_error.
+    client connects again, it gets the reason in its connect_error. Ignore
+    an event whose data does not name its room.
     """
 
     @functools.wraps(handler)
-    def wrapper(*args, **kwargs):
+    def wrapper(data=None, *args, **kwargs):
+        if not isinstance(data, dict) or not isinstance(
+            data.get("playlist_id"), str
+        ):
+            return None
         try:
             _authenticate()
         except Exception as error:
@@ -265,7 +271,7 @@ def authenticated(handler):
             app.logger.info(f"Websocket event refused: {message}")
             disconnect()
             return None
-        return handler(*args, **kwargs)
+        return handler(data, *args, **kwargs)
 
     return wrapper
 
@@ -274,14 +280,23 @@ def authenticated(handler):
 def connected(auth):
     """
     Accept the handshake request (cookie or header), else the access token
-    of the auth payload. A refused connection gets the reason in its
+    of the auth payload. Do not read the cookie if a page of another site
+    opens the connection. A refused connection gets the reason in its
     connect_error. To refuse, raise the ConnectionRefusedError of
     flask_socketio. Flask-SocketIO sends any other exception, the builtin
     one too, to on_error and then accepts the connection.
     """
     try:
+        trusted = is_trusted_origin(request.headers)
+        if not trusted:
+            app.logger.warning(
+                f"The page {request.headers.get('Origin')} opens a socket on "
+                f"{request.headers.get('Host')}: its cookie is ignored. If "
+                "this page is Kitsu, check DOMAIN_NAME and the Host header "
+                "that the proxy sends."
+            )
         try:
-            verify_jwt_in_request()
+            verify_jwt_in_request(locations=None if trusted else ["headers"])
         except Exception as request_error:
             token = socket_token(auth)
             if token is None:

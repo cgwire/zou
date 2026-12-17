@@ -497,7 +497,7 @@ class CastingListingTestCase(BreakdownTestCase):
         elsewhere = self.generate_fixture_asset(
             "Lake", "", environment_id, project_id=self.project_standard.id
         )
-        self.cast(elsewhere.id, self.asset_id)
+        breakdown_service.create_casting_link(elsewhere.id, self.asset_id)
 
         casting = breakdown_service.get_asset_type_casting(
             self.project_id, environment_id
@@ -526,7 +526,7 @@ class CastingListingTestCase(BreakdownTestCase):
         elsewhere = self.generate_fixture_episode(
             name="E99", project_id=self.project_standard.id
         )
-        self.cast(elsewhere.id, self.asset_id)
+        breakdown_service.create_casting_link(elsewhere.id, self.asset_id)
 
         castings = breakdown_service.get_production_episodes_casting(
             self.project_id

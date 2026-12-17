@@ -16,18 +16,24 @@ from zou.app.services import (
     persons_service,
     task_types_service,
 )
+from zou.app.stores import auth_tokens_store
 from zou.app.utils import fields
 
 IDP = "https://idp.example.com/saml"
 JANE = {"first_name": ["Jane"], "last_name": ["Doe"]}
 
 
-def _fake_authn_response(email, ava, issuer=IDP):
-    response = mock.MagicMock()
+def _fake_authn_response(email, ava, issuer=IDP, request_id="a-request"):
+    # unsafe: mock refuses an attribute whose name starts with "assert".
+    response = mock.MagicMock(unsafe=True)
     response.get_identity.return_value = ava
     response.get_subject.return_value.text = email
     response.issuer.return_value = issuer
     response.ava = ava
+    response.assertion.id = str(fields.gen_uuid())
+    confirmation = mock.MagicMock()
+    confirmation.subject_confirmation_data.in_response_to = request_id
+    response.assertion.subject.subject_confirmation = [confirmation]
     return response
 
 
@@ -52,6 +58,8 @@ class SamlRoutesTestCase(ApiDBTestCase):
         super().tearDown()
 
     def _post_sso(self, email, ava, issuer=IDP):
+        auth_tokens_store.add("saml-request-a-request", "true", ttl=60)
+        self.app.set_cookie("saml-request-a-request", "true")
         self.flask_app.extensions[
             "saml_client"
         ].parse_authn_request_response.return_value = _fake_authn_response(
@@ -90,6 +98,57 @@ class SamlRoutesTestCase(ApiDBTestCase):
             response.headers["Location"], "https://idp.example.com/sso"
         )
 
+    def test_sso_needs_a_login_request(self):
+        client = self.flask_app.extensions["saml_client"]
+        request_id = str(fields.gen_uuid())
+        client.prepare_for_authenticate.return_value = (
+            request_id,
+            {"headers": [("Location", "https://idp.example.com/sso")]},
+        )
+
+        def post_sso(request_id, **data):
+            client.parse_authn_request_response.return_value = (
+                _fake_authn_response(
+                    "jane@example.com", JANE, request_id=request_id
+                )
+            )
+            return self.app.post(
+                "auth/saml/sso", data={"SAMLResponse": "fake", **data}
+            )
+
+        self.assertEqual(post_sso(request_id).status_code, 400)
+
+        # The tile of the portal: no session, but a login that starts here.
+        response = post_sso(None)
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            response.headers["Location"].endswith("/api/auth/saml/login")
+        )
+        self.assertNotIn("Set-Cookie", response.headers)
+
+        response = self.app.get("auth/saml/login")
+        cookie = response.headers["Set-Cookie"]
+        for attribute in ("Secure", "HttpOnly", "SameSite=None"):
+            self.assertIn(attribute, cookie)
+        relay_state = client.prepare_for_authenticate.call_args.kwargs[
+            "relay_state"
+        ]
+        # The browser of a victim gets the answer to the login of an attacker.
+        name = f"saml-request-{request_id}"
+        self.app.delete_cookie(name)
+        response = post_sso(request_id, RelayState=relay_state)
+        self.assertEqual(response.status_code, 400)
+        self.app.set_cookie(name, "true")
+        response = post_sso(request_id, RelayState=relay_state)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("access_token_cookie", response.headers["Set-Cookie"])
+        # A new assertion for the same request.
+        self.assertEqual(post_sso(request_id).status_code, 400)
+        # A provider that never gives the request ID: no endless redirect.
+        self.assertEqual(
+            post_sso(None, RelayState=relay_state).status_code, 400
+        )
+
     def test_login_builds_the_client_missing_at_startup(self):
         del self.flask_app.extensions["saml_client"]
         client = mock.MagicMock()
@@ -123,6 +182,23 @@ class SamlRoutesTestCase(ApiDBTestCase):
         # country is normalized to its canonical uppercase form.
         self.assertEqual(person["country"], "FR")
         self.assertIn("access_token_cookie", response.headers["Set-Cookie"])
+
+    def test_an_assertion_works_one_time_only(self):
+        first = self._post_sso("jane@example.com", JANE)
+        copy = self.app.post(
+            "auth/saml/sso",
+            data={"SAMLResponse": "fake"},
+            headers=self.base_headers,
+        )
+        self.assertEqual([first.status_code, copy.status_code], [302, 400])
+
+    def test_sso_creates_nobody_above_the_user_limit(self):
+        with mock.patch.object(
+            persons_service, "is_user_limit_reached", return_value=True
+        ):
+            response = self._post_sso("jane@example.com", JANE)
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(Person.get_by(email="jane@example.com"))
 
     def test_sso_provisions_new_user_without_names(self):
         self._post_sso("nameless@example.com", {"country": ["fr"]})

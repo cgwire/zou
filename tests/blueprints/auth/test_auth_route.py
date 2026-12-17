@@ -1,4 +1,5 @@
 import re
+import time
 from datetime import timedelta
 from unittest import mock
 
@@ -12,9 +13,11 @@ from ldap3.core.exceptions import (
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from tests.base import ApiDBTestCase
+from zou.app import config
 from zou.app.exceptions import (
     IsUserLimitReachedException,
     LdapGroupNotFoundException,
+    TooManyLoginFailedAttempts,
 )
 from zou.app.models.person import Person
 from zou.app.services import auth_service, ldap_service, persons_service
@@ -300,6 +303,61 @@ class AuthTestCase(ApiDBTestCase):
         result = self.post("auth/login", self.credentials, 400)
         self.assertTrue(result["too_many_failed_login_attemps"])
 
+    def test_one_address_cannot_try_all_the_accounts(self):
+        headers = {"X-Forwarded-For": "8.8.8.8"}
+        self.log_out()
+
+        def login(email, password="wrongpassword", headers=headers):
+            return self.app.post(
+                "auth/login",
+                json={"email": email, "password": password},
+                headers=headers,
+            )
+
+        auth_tokens_store.delete("rate-login-8.8.8.8")
+        with mock.patch.object(config, "AUTH_RATE_LIMIT", 3):
+            for index in range(3):
+                response = login(f"unknown-{index}@example.com")
+                self.assertNotIn("too_many", response.text)
+            response = login(**self.credentials)
+            self.assertTrue(response.json["too_many_failed_login_attemps"])
+            # The other addresses, and the address of the proxy, still log in.
+            for other in ({"X-Forwarded-For": "9.9.9.9"}, {}):
+                response = login(**self.credentials, headers=other)
+                self.assertEqual(response.status_code, 200)
+
+    def test_a_locked_account_does_not_lock_its_address(self):
+        headers = {"X-Forwarded-For": "8.8.8.8"}
+        self.log_out()
+        with mock.patch.object(
+            auth_service, "check_auth", side_effect=TooManyLoginFailedAttempts
+        ), mock.patch.object(
+            auth_service, "count_request_of_client"
+        ) as count_request:
+            response = self.app.post(
+                "auth/login", json=self.credentials, headers=headers
+            )
+        self.assertTrue(response.json["too_many_failed_login_attemps"])
+        count_request.assert_not_called()
+
+    def test_one_address_cannot_send_mails_without_end(self):
+        auth_tokens_store.delete("rate-public-8.8.8.8")
+        headers = {"X-Forwarded-For": "8.8.8.8"}
+        body = {"email": "unknown@example.com"}
+        with mock.patch.object(config, "AUTH_RATE_LIMIT", 2):
+            statuses = [
+                self.app.post(
+                    "auth/reset-password", json=body, headers=headers
+                ).status_code,
+                self.app.get(
+                    "auth/fido", query_string=body, headers=headers
+                ).status_code,
+                self.app.get(
+                    "auth/email-otp", query_string=body, headers=headers
+                ).status_code,
+            ]
+        self.assertEqual(statuses, [200, 400, 429])
+
     def test_unknown_address_costs_a_password_check(self):
         # Answering an unknown address without hashing returned in
         # milliseconds where a real one paid the ~100 ms bcrypt costs, which
@@ -503,7 +561,9 @@ class AuthTestCase(ApiDBTestCase):
     def test_reset_password_sends_nothing_to_an_inactive_account(self):
         self.person.update({"active": False})
         persons_service.clear_person_cache()
-        with mock.patch("zou.app.utils.emails.send_email") as send_email:
+        with mock.patch(
+            "zou.app.utils.emails.send_email_in_background"
+        ) as send_email:
             response = self.post(
                 "auth/reset-password", {"email": self.person.email}, 200
             )
@@ -516,7 +576,9 @@ class AuthTestCase(ApiDBTestCase):
         link works once, and setting the password cancels the other one.
         """
         email = self.user["email"]
-        with mock.patch("zou.app.utils.emails.send_email") as send_email:
+        with mock.patch(
+            "zou.app.utils.emails.send_email_in_background"
+        ) as send_email:
             self.post("auth/reset-password", {"email": email}, 200)
             self.post("auth/reset-password", {"email": email.upper()}, 200)
         first, second = [
@@ -646,6 +708,11 @@ class AuthTestCase(ApiDBTestCase):
         }
         response = self.put("auth/reset-password", data, 200)
 
+    def test_a_login_without_password_does_not_try_the_default_one(self):
+        self.person.update({"password": auth.encrypt_password("default")})
+        response = self.post("auth/login", {"email": self.person.email}, 400)
+        self.assertNotIn("token", response)
+
     def test_default_password_with_the_address_in_capitals(self):
         """
         Kitsu opens the reset page with the address as typed at login.
@@ -729,6 +796,17 @@ class Enforce2FATestCase(ApiDBTestCase):
         self.assertEqual(response.status_code, 403)
         data = json.loads(response.data.decode("utf-8"))
         self.assertTrue(data["two_factor_authentication_required"])
+
+    def test_a_session_older_than_the_policy_is_restricted(self):
+        self.app_instance.config["ENFORCE_2FA"] = False
+        tokens = self.post("auth/login", self.credentials, 200)
+        headers = self.get_auth_headers(tokens)
+        self.assertEqual(
+            self.app.get("data/persons", headers=headers).status_code, 200
+        )
+        self.app_instance.config["ENFORCE_2FA"] = True
+        response = self.app.get("data/persons", headers=headers)
+        self.assertEqual(response.status_code, 403)
 
     def test_restricted_token_allowed_on_totp(self):
         """
@@ -1280,7 +1358,9 @@ class EmailOTPTestCase(ApiDBTestCase):
         email = self.credentials["email"]
         key = f"email-otp-count-{email}"
         auth_tokens_store.delete(key)
-        with mock.patch.object(auth_service.emails, "send_email") as send:
+        with mock.patch.object(
+            auth_service.emails, "send_email_in_background"
+        ) as send:
             self.app.get(f"auth/email-otp?email={email}")
             count = auth_tokens_store.get(key)
             self.app.get(f"auth/email-otp?email={email}")
@@ -1595,6 +1675,22 @@ class TOTPTestCase(ApiDBTestCase):
         )
         self.assertTrue(data["wrong_OTP"])
 
+    def test_the_wrong_codes_of_an_open_session_lock_the_account(self):
+        _, headers = self.login()
+        secret = self.enable_totp(headers)
+        for _ in range(auth_service.MAX_LOGIN_FAILED_ATTEMPS):
+            self.call_2fa("delete", "auth/totp", headers, "000000", 400)
+
+        code = pyotp.TOTP(secret).now()
+        for method, path in [
+            ("delete", "auth/totp"),
+            ("put", "auth/recovery-codes"),
+        ]:
+            with self.subTest(path=path):
+                data = self.call_2fa(method, path, headers, code, 400)
+                self.assertTrue(data["too_many_failed_login_attemps"])
+        self.assertTrue(self.get_person().totp_enabled)
+
     def test_login_with_totp(self):
         """
         Login with TOTP code after enabling.
@@ -1740,6 +1836,37 @@ class ChangePasswordErrorsTestCase(ApiDBTestCase):
         headers = self.get_auth_headers(tokens)
         headers["Content-type"] = "application/json"
         return tokens, headers
+
+    def test_a_change_ends_the_other_sessions(self):
+        stolen, stolen_headers = self.login()
+        current, current_headers = self.login()
+        a_minute_later = time.time() + 60
+        with mock.patch.object(
+            auth_tokens_store.time, "time", return_value=a_minute_later
+        ):
+            response = self.app.post(
+                "auth/change-password",
+                data=json.dumps(
+                    {
+                        "old_password": "secretpassword",
+                        "password": "87654321",
+                        "password_2": "87654321",
+                    }
+                ),
+                headers=current_headers,
+            )
+        self.assertEqual(response.status_code, 200)
+        for tokens, code in [(current, 200), (stolen, 401)]:
+            for path, name in [
+                ("auth/authenticated", "access_token"),
+                ("auth/refresh-token", "refresh_token"),
+            ]:
+                with self.subTest(path=path, code=code):
+                    response = self.app.get(
+                        path,
+                        headers={"Authorization": f"Bearer {tokens[name]}"},
+                    )
+                    self.assertEqual(response.status_code, code)
 
     def test_a_refused_change_leaves_the_password_alone(self):
         """
