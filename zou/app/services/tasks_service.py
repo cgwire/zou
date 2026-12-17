@@ -72,10 +72,13 @@ from zou.app.utils import (
 )
 
 
-def clear_task_cache(task_id):
+def clear_task_cache(task_id=None):
     """
-    Remove all the memoized dicts of the given task.
+    Remove all the memoized dicts of the given task, or of all the tasks.
     """
+    if task_id is None:
+        cache.cache.delete_memoized(_get_task_cached)
+        return
     cache.cache.delete_memoized(_get_task_cached, str(task_id), False)
     cache.cache.delete_memoized(_get_task_cached, str(task_id), True)
 

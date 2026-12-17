@@ -8,6 +8,7 @@ from zou.app.exceptions import (
     WrongParameterException,
 )
 from zou.app.models.entity import Entity
+from zou.app.models.event import ApiEvent
 from zou.app.models.milestone import Milestone
 from zou.app.models.production_schedule_version import (
     ProductionScheduleVersion,
@@ -990,3 +991,4 @@ class ProductionScheduleVersionTestCase(ScheduleTestCase):
         self.assertEqual(
             [event["task_id"] for event in events], [str(self.task.id)]
         )
+        self.assertIsNotNone(ApiEvent.get(events[0]["id"]))

@@ -741,12 +741,6 @@ def apply_production_schedule_version_to_production(
     db.session.commit()
 
     for task_id, project_id in updated_tasks:
-        # A bulk UPDATE writes the dates and estimation, and the ORM does
-        # not see it. Thus remove the memoized tasks manually. The event
-        # below makes all clients get the tasks again at the same time.
-        # Without this, they all keep the old dates in cache until the TTL
-        # ends.
-        tasks_service.clear_task_cache(str(task_id))
         events.emit(
             "task:update",
             {"task_id": str(task_id)},
@@ -756,6 +750,11 @@ def apply_production_schedule_version_to_production(
     production_schedule_version = update_production_schedule_version(
         production_schedule_version_id, {"locked": True}
     )
+    # A bulk UPDATE writes the dates and estimation, and the ORM does not
+    # see it. Thus remove the memoized tasks manually. The events below make
+    # all clients get the tasks again at the same time. Without this, they
+    # all keep the old dates in cache until the TTL ends.
+    tasks_service.clear_task_cache()
 
     projects_service.update_project(
         production_schedule_version["project_id"],
@@ -767,7 +766,9 @@ def apply_production_schedule_version_to_production(
 
 def get_persons_tasks_dates(
     project_id=None, project_ids=None, busy_project_ids=None
+            commit=False,
 ):
+    db.session.commit()
     """
     For the schedule, return for each person the first start date of all
     the tasks assigned to this person, and the last due date. Inactive
