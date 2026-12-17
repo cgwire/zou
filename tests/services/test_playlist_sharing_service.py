@@ -27,7 +27,7 @@ from zou.app.services.playlist_sharing_service import (
     GuestCommentForbidden,
     GuestCommentNotFound,
 )
-from zou.app.utils import fields
+from zou.app.utils import auth, fields
 
 
 class SharedPlaylistTestCase(ApiDBTestCase):
@@ -215,6 +215,30 @@ class ShareTokenTestCase(SharedPlaylistTestCase):
                 emails=["reviewer@example.com"],
             )
         send.assert_not_called()
+
+    @pytest.mark.real_bcrypt
+    def test_a_correct_password_is_checked_one_time(self):
+        token = self.share(password="secret")
+        check = playlist_sharing_service.check_share_link_password
+        with patch.object(
+            auth, "check_password", wraps=auth.check_password
+        ) as check_password:
+            check(token, "secret")
+            check(token, "secret")
+            self.assertEqual(check_password.call_count, 1)
+            for _ in range(2):
+                self.assertRaises(
+                    PlaylistShareLinkNotFoundException, check, token, "wrong"
+                )
+            self.assertEqual(check_password.call_count, 3)
+
+            share_link = PlaylistShareLink.get_by(token=token)
+            share_link.update(
+                {"password": auth.encrypt_password("new").decode()}
+            )
+            self.assertRaises(
+                PlaylistShareLinkNotFoundException, check, token, "secret"
+            )
 
     @pytest.mark.real_bcrypt
     def test_a_password_that_cannot_be_checked_is_refused(self):

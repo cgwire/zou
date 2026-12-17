@@ -1,4 +1,6 @@
 import datetime
+import hashlib
+import hmac
 import os
 import uuid
 
@@ -37,11 +39,12 @@ from zou.app.services import (
     task_types_service,
     tasks_service,
 )
-from zou.app.utils import auth, events, fields, permissions
+from zou.app.utils import auth, cache, events, fields, permissions
 
 MAX_GUESTS_PER_SHARE_LINK = 20
 MAX_ATTACHMENTS_PER_GUEST_COMMENT = 10
 MAX_GUEST_ATTACHMENT_SIZE = 100 * 1024**2
+SHARE_PASSWORD_CACHE_TTL = 300
 
 # Entity types for which "parent" is a parent record (shot/seq/episode/…).
 # For other types, the entity type name is the logical parent (for
@@ -178,17 +181,30 @@ def check_share_link_password(token, password):
     If the link is protected and ``password`` is missing or wrong, raise
     PlaylistShareLinkNotFoundException. A link without a password accepts
     all passwords.
+
+    Each thumbnail and each movie range of the page does this check, and a
+    bcrypt check blocks the worker for 0.2 second. Thus, keep a correct
+    password in the cache, as a digest that a new password makes obsolete.
     """
     share_link = get_share_link_by_token_raw(token)
     if share_link.password:
         # Constant-time bcrypt verify. Never use a plain `!=`.
         if not password:
             raise PlaylistShareLinkNotFoundException
+        digest = hmac.new(
+            config.SECRET_KEY.encode(),
+            f"{share_link.password}:{password}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        cache_key = f"share-link-password-{digest}"
+        if cache.cache.get(cache_key):
+            return
         try:
             if not auth.check_password(share_link.password, password):
                 raise PlaylistShareLinkNotFoundException
         except (ValueError, TypeError):
             raise PlaylistShareLinkNotFoundException
+        cache.cache.set(cache_key, True, timeout=SHARE_PASSWORD_CACHE_TTL)
 
 
 def get_share_link_playlist(share_link):
