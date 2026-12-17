@@ -798,28 +798,23 @@ def _bundle_annotated_frames_into_pdf(entries):
     Join all the PNG files into a multi-page PDF with Pillow. PDF does not
     support alpha. Thus, flatten each frame to RGB. At 150 DPI, the pages
     of HD frames have a good size and the file stays small.
+
+    Add the pages one at a time: 300 frames in 4K take more than 7 GB in
+    memory.
     """
     if not entries:
         raise AnnotationNotFoundException(_NO_FRAME_EXTRACTED_MSG)
     fd, pdf_path = tempfile.mkstemp(suffix=".pdf")
     os.close(fd)
-    images = []
     try:
-        for _, src_path in entries:
-            images.append(Image.open(src_path).convert("RGB"))
-        head, tail = images[0], images[1:]
-        head.save(
-            pdf_path,
-            "PDF",
-            save_all=True,
-            append_images=tail,
-            resolution=150.0,
-        )
+        for index, (_, src_path) in enumerate(entries):
+            with Image.open(src_path) as image:
+                image.convert("RGB").save(
+                    pdf_path, "PDF", append=index > 0, resolution=150.0
+                )
     except Exception:
         preview_files_service.remove_temp_files(pdf_path)
         raise
     finally:
-        for img in images:
-            img.close()
         _cleanup_entries(entries)
     return pdf_path
