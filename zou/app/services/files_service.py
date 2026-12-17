@@ -1310,15 +1310,39 @@ def get_preview_background_files():
     return fields.serialize_models(PreviewBackgroundFile.get_all())
 
 
-def reset_default_preview_background_files(preview_background_file_id):
+def has_preview_background_file_content(preview_background_file_id):
+    """
+    Tell whether the file of the given preview background file is uploaded.
+    Read the database, not the cached copy: the answer decides which other
+    backgrounds keep the default flag.
+    """
+    extension = (
+        PreviewBackgroundFile.query.with_entities(
+            PreviewBackgroundFile.extension
+        )
+        .filter_by(id=preview_background_file_id)
+        .scalar()
+    )
+    return bool(extension)
+
+
+def reset_default_preview_background_files(
+    preview_background_file_id, keep_waiting=False
+):
     """
     Set is_default=False on all the preview background files, except the
-    file that has the given ID.
+    file that has the given ID. If keep_waiting is true, leave the flag of
+    those whose file is not uploaded yet.
     """
     query = PreviewBackgroundFile.query.filter(
         PreviewBackgroundFile.id != preview_background_file_id,
         PreviewBackgroundFile.is_default == True,
     )
+    if keep_waiting:
+        query = query.filter(
+            PreviewBackgroundFile.extension != None,
+            PreviewBackgroundFile.extension != "",
+        )
     unseated = [
         str(preview_background.id) for preview_background in query.all()
     ]

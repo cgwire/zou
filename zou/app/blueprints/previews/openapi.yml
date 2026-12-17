@@ -284,8 +284,11 @@ CreatePreviewBackgroundFileResource_post:
   description: Upload the file of a preview background. The route also makes a
     thumbnail. Send the file in a multipart form. You must be an
     administrator. If the preview background file is the default, the other
-    files stop being the default. A refused file deletes the preview
-    background file.
+    backgrounds stop being the default. If it already had a file, the other
+    backgrounds whose file is not uploaded yet keep the flag. If the file is
+    refused or cannot be stored, the route deletes the background when it
+    had no file yet, unless a production or a project template uses it. A
+    background that already has its file keeps it.
   tags:
     - Previews
   parameters:
@@ -319,7 +322,8 @@ CreatePreviewBackgroundFileResource_post:
                 description: File size in bytes
                 example: 2048000
     400:
-      description: The file is missing, or its format is not valid
+      description: The file is missing, its format is not valid, or it cannot
+        be stored
     403:
       description: You are not an administrator
   requestBody:
