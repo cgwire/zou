@@ -1,8 +1,10 @@
 import os
+from unittest import mock
 
 from PIL import Image
 
 from tests.base import TEST_FOLDER, ApiDBTestCase
+from zou.app.services import preview_files_service
 from zou.app.utils import fs
 
 
@@ -51,3 +53,11 @@ class RouteTileTestCase(ApiDBTestCase):
         # (8 * ceil(16/9 * 100) = 1424) instead of the source's 2.39 ratio.
         # Its 12 frames fill 2 rows of 8.
         self.assertEqual(result_image.size, (1424, 200))
+
+        path = f"/actions/preview-files/{self.preview_file_id}/extract-tile"
+        with mock.patch.object(
+            preview_files_service, "extract_tile_from_preview_file"
+        ) as extract_tile:
+            self.download_file(path, result_file_path)
+        extract_tile.assert_not_called()
+        self.assertEqual(Image.open(result_file_path).size, (1424, 200))

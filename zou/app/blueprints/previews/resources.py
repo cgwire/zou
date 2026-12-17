@@ -1946,6 +1946,8 @@ class ExtractTileFromPreview(MethodView):
         """
         preview_file = files_service.get_preview_file(preview_file_id)
         permissions_service.check_task_access(preview_file["task_id"])
+        if file_store.exists_picture("tiles", preview_file_id):
+            return send_picture_file("tiles", preview_file_id)
         extracted_tile_path = (
             preview_files_service.extract_tile_from_preview_file(preview_file)
         )
