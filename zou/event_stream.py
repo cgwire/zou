@@ -419,8 +419,12 @@ def on_room_updated(data, only_newcomer=False):
     room, room_id = _get_room_from_data(data)
     if not _is_in_room(room_id):
         return
-    rooms_data[room_id] = _update_room_playing_status(data, room)
-    event_data = {"only_newcomer": only_newcomer, **rooms_data[room_id]}
+    room = _update_room_playing_status(data, room)
+    # The last person who leaves removes the state of the room. Do not store
+    # the state of a room that nobody joined: nothing removes it.
+    if room["people"]:
+        rooms_data[room_id] = room
+    event_data = {"only_newcomer": only_newcomer, **room}
     emit("preview-room:room-updated", event_data, room=room_id)
 
 
