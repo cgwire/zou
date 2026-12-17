@@ -1,10 +1,14 @@
+from unittest.mock import patch
+
 from tests.base import ApiDBTestCase
+from zou.app.exceptions import WrongParameterException
 from zou.app.models.comment import Comment
 from zou.app.models.news import News
 from zou.app.models.notification import Notification
 from zou.app.models.person import Person
 from zou.app.services import (
     comments_service,
+    permissions_service,
     projects_service,
     subscriptions_service,
     tasks_service,
@@ -126,16 +130,78 @@ class CommentDraftsTestCase(ApiDBTestCase):
         self.assertFalse(Comment.get(comment["id"]).is_draft)
 
     def test_a_non_manager_posts_no_draft(self):
+        # A refusal, not a published comment: the author thinks that the
+        # text stays hidden.
         self.log_in_cg_artist()
-        comment = self.post(
+        self.post_draft("artist note", code=403)
+        self.assertEqual(Comment.get_all_by(object_id=self.task.id), [])
+
+    def test_a_null_flag_publishes_as_false_does(self):
+        draft = self.post_draft()
+        self.put(f"/data/comments/{draft['id']}", {"is_draft": None})
+        self.assertTrue(
+            len(Notification.get_all_by(comment_id=draft["id"])) > 0
+        )
+
+    def test_a_mention_in_a_draft_gives_no_access_to_the_task(self):
+        self.task.assignees = []
+        self.task.save()
+        draft = self.post_draft(f"@{self.artist.full_name} look at this")
+        self.assertEqual(draft["mentions"], [str(self.artist.id)])
+        self.assertFalse(self.is_artist_mentioned())
+
+        self.put(f"/data/comments/{draft['id']}", {"is_draft": False})
+        self.assertTrue(self.is_artist_mentioned())
+
+    def test_a_mention_lets_a_supervisor_answer_a_draft(self):
+        supervisor = Person.get(self.user_supervisor["id"])
+        self.project.team.append(supervisor)
+        self.project.save()
+        projects_service.clear_project_cache(str(self.project.id))
+        self.post_draft(f"@{supervisor.full_name} do you agree?")
+        self.assertTrue(
+            permissions_service.is_person_mentioned_on_task(
+                str(supervisor.id), str(self.task.id)
+            )
+        )
+
+    def test_the_copy_of_the_client_comments_ignores_the_drafts(self):
+        # A manager can post a draft in the name of a client.
+        client_id = self.user_client["id"]
+        projects_service.add_team_member(str(self.project.id), client_id)
+        self.post(
             f"/actions/tasks/{self.task.id}/comment",
             {
                 "task_status_id": str(self.task_status.id),
-                "comment": "artist note",
+                "comment": "from the client",
+                "person_id": client_id,
                 "is_draft": True,
             },
         )
-        self.assertFalse(comment["is_draft"])
+        self.assertEqual(
+            comments_service.get_last_client_comments(
+                str(self.project.id), [str(self.task.id)]
+            ),
+            [],
+        )
+
+    def test_a_failed_hashtag_copy_keeps_the_notifications(self):
+        self._make_sibling_task(self.task_type_modeling.id)
+        draft = self.post_draft("hidden note #modeling")
+        with patch.object(
+            comments_service,
+            "repost_comment_to_hashtag_tasks",
+            side_effect=WrongParameterException("No more retakes"),
+        ):
+            self.put(f"/data/comments/{draft['id']}", {"is_draft": False}, 400)
+        self.assertTrue(
+            len(Notification.get_all_by(comment_id=draft["id"])) > 0
+        )
+
+    def is_artist_mentioned(self):
+        return permissions_service.is_person_mentioned_on_task(
+            str(self.artist.id), str(self.task.id)
+        )
 
     def test_the_task_comments_hide_the_drafts_of_the_team(self):
         draft = self.post_draft()

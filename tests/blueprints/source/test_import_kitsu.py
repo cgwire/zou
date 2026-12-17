@@ -307,7 +307,7 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
         self.assertIsNotNone(AttachmentFile.get(new_id))
         self._post_kitsu("/import/kitsu/attachment-files", payload)
 
-    def test_import_comments_names_the_task_the_author_and_the_flag(self):
+    def test_import_comments_names_the_task_the_author_and_the_flags(self):
         # Kitsu reloads an imported comment from its task, and a client
         # skips the ones it cannot read.
         payload = [
@@ -319,6 +319,7 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
                 "person_id": str(self.person.id),
                 "task_status_id": str(self.task_status.id),
                 "for_client": True,
+                "is_draft": True,
             }
         ]
         added = self.capture_events("comment:new")
@@ -327,10 +328,15 @@ class ImportKitsuRoutesTestCase(ApiDBTestCase):
 
         self.assertEqual(
             [
-                (event["task_id"], event["person_id"], event["for_client"])
+                (
+                    event["task_id"],
+                    event["person_id"],
+                    event["for_client"],
+                    event["is_draft"],
+                )
                 for event in added
             ],
-            [(self.task_id, str(self.person.id), True)],
+            [(self.task_id, str(self.person.id), True, True)],
         )
 
     def test_non_admin_is_denied(self):

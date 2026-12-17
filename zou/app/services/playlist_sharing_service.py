@@ -529,7 +529,9 @@ def get_shared_attachment(token, attachment_id):
     if comment.get("person_id"):
         person = persons_service.get_person(comment["person_id"])
         author_is_guest = bool(person.get("is_guest"))
-    if not (comment.get("for_client") or author_is_guest):
+    if comment.get("is_draft") or not (
+        comment.get("for_client") or author_is_guest
+    ):
         raise GuestCommentNotFound
 
     return attachment

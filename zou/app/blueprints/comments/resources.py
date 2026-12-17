@@ -117,7 +117,9 @@ class CommentTaskResource(MethodView):
             person_id = None
             created_at = None
             for_client = False
-            is_draft = False
+            if is_draft:
+                # Do not publish it: the author thinks that it stays hidden.
+                raise permissions.PermissionDenied
         if (
             is_draft
             and str(task_status_id).lower()

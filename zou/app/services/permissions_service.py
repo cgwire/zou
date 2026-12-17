@@ -580,7 +580,8 @@ def is_person_mentioned_on_task(person_id, task_id):
     Comments and replies store their mentions differently. A comment links
     them with comment_mentions and comment_department_mentions. A reply
     keeps them in the replies JSONB. Both count: a person named in a reply
-    is also part of the conversation.
+    is also part of the conversation. The mentions of a draft count only for
+    a person who can read it.
     """
     person = persons_service.get_person(person_id, relations=True)
     department_ids = person.get("departments") or []
@@ -588,6 +589,13 @@ def is_person_mentioned_on_task(person_id, task_id):
     query = Comment.query.filter(Comment.object_id == task_id).outerjoin(
         mentions_table, mentions_table.c.comment == Comment.id
     )
+    project_id = tasks_service.get_task(task_id)["project_id"]
+    if get_project_role(person_id, project_id) not in (
+        "admin",
+        "manager",
+        "supervisor",
+    ):
+        query = query.filter(Comment.is_draft.isnot(True))
     conditions = [
         mentions_table.c.person == person_id,
         # Containment on a JSONB array is a subset test. Thus this matches

@@ -149,9 +149,11 @@ class CommentResource(BaseModelResource):
 
     def pre_update(self, instance_dict, data):
         self.task_status_change = False
+        # A null flag also publishes: the comment lists then show the comment.
         self.publishing = (
             instance_dict.get("is_draft", False)
-            and data.get("is_draft", None) is False
+            and "is_draft" in data
+            and not data["is_draft"]
         )
         if data.get("is_draft", False) and not instance_dict.get(
             "is_draft", False
@@ -228,7 +230,6 @@ class CommentResource(BaseModelResource):
             # publishing runs the notifications and the news a comment of
             # the task gets on creation.
             task = tasks_service.get_task(task_id, relations=True)
-            comments_service.repost_comment_to_hashtag_tasks(comment)
             comments_service.notify_comment_posted(task, comment, False)
             # The draft was no activity of the task: it becomes the last
             # comment now, unless a newer one already does.
@@ -239,6 +240,9 @@ class CommentResource(BaseModelResource):
                 tasks_service.update_task(
                     task["id"], {"last_comment_date": comment["created_at"]}
                 )
+            # Last: an error in a copy must not leave this comment without its
+            # notifications.
+            comments_service.repost_comment_to_hashtag_tasks(comment)
         return comment
 
     def emit_update_event(self, instance_dict):

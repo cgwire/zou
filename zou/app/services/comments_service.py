@@ -1619,6 +1619,7 @@ def get_last_client_comments(project_id, task_ids):
         .filter(Task.project_id == project_id)
         .filter(Comment.object_id.in_(task_ids))
         .filter(func.coalesce(ProjectPersonLink.role, Person.role) == "client")
+        .filter(Comment.is_draft.isnot(True))
         .order_by(Comment.object_id, Comment.created_at.desc())
         .distinct(Comment.object_id)
         .all()
