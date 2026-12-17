@@ -3,7 +3,7 @@ import math
 from typing import Any, Optional
 
 from sqlalchemy import func
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, defer
 
 from zou.app.models.comment import Comment
 from zou.app.models.entity import Entity
@@ -314,7 +314,10 @@ def get_last_news_for_project(
         ]
         revisions = [news["preview_file_revision"] for news in result]
         preview_files = (
-            PreviewFile.query.filter(PreviewFile.task_id.in_(task_ids))
+            PreviewFile.query.options(
+                defer(PreviewFile.annotations), defer(PreviewFile.data)
+            )
+            .filter(PreviewFile.task_id.in_(task_ids))
             .filter(PreviewFile.revision.in_(revisions))
             .order_by(
                 PreviewFile.task_id, PreviewFile.revision, PreviewFile.position
