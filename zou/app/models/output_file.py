@@ -4,6 +4,7 @@ from sqlalchemy_utils import ChoiceType, UUIDType
 
 from zou.app import db
 from zou.app.models.base import BaseMixin
+from zou.app.models.preview_file import VALIDATION_STATUSES
 from zou.app.models.serializer import SerializerMixin
 
 QUALITIES = [
@@ -39,6 +40,9 @@ class OutputFile(db.Model, BaseMixin, SerializerMixin):
     # content for this file, the value is None.
     uploaded_at = db.Column(db.DateTime())
     quality = db.Column(ChoiceType(QUALITIES), nullable=True)
+    validation_status = db.Column(
+        ChoiceType(VALIDATION_STATUSES), default="neutral", nullable=False
+    )
 
     file_status_id = db.Column(
         UUIDType(binary=False),

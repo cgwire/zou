@@ -3,6 +3,7 @@ from flask_jwt_extended import jwt_required
 from zou.app.blueprints.crud.base import BaseModelResource, BaseModelsResource
 from zou.app.exceptions import WrongParameterException
 from zou.app.models.output_file import QUALITIES, OutputFile
+from zou.app.models.preview_file import VALIDATION_STATUSES
 from zou.app.services import (
     deletion_service,
     entities_service,
@@ -23,6 +24,13 @@ def check_quality(data):
         raise WrongParameterException("Invalid quality")
 
 
+def check_validation_status(data):
+    if "validation_status" in data and data["validation_status"] not in [
+        status for status, _ in VALIDATION_STATUSES
+    ]:
+        raise WrongParameterException("Invalid validation_status")
+
+
 class OutputFilesResource(BaseModelsResource):
     def __init__(self):
         BaseModelsResource.__init__(self, OutputFile)
@@ -41,6 +49,7 @@ class OutputFilesResource(BaseModelsResource):
     def update_data(self, data):
         data = super().update_data(data)
         check_quality(data)
+        check_validation_status(data)
         return data
 
     def add_project_permission_filter(self, query):
@@ -87,7 +96,17 @@ class OutputFileResource(BaseModelResource):
         entity = entities_service.get_entity(output_file["entity_id"])
         permissions_service.check_project_access(entity["project_id"])
         permissions_service.block_access_to_client()
-        if not permissions.has_manager_permissions():
+        if permissions.has_manager_permissions():
+            return True
+        try:
+            # An output file can have no task type: the rule of the
+            # supervisor needs one.
+            if not output_file["task_type_id"]:
+                raise permissions.PermissionDenied
+            permissions_service.check_supervisor_project_task_type_access(
+                entity["project_id"], output_file["task_type_id"]
+            )
+        except permissions.PermissionDenied:
             permissions_service.check_working_on_entity(
                 output_file["temporal_entity_id"] or output_file["entity_id"]
             )
@@ -130,6 +149,7 @@ class OutputFileResource(BaseModelResource):
         if not permissions.has_manager_permissions():
             data.pop("person_id", None)
         check_quality(data)
+        check_validation_status(data)
         return data
 
     def post_update(self, instance_dict, data):
