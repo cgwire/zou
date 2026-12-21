@@ -57,9 +57,11 @@ OutputFileResource_put:
     temporal_entity_id, asset_instance_id, source_file_id. Only a manager of
     the project can change person_id, which is ignored for other users. You
     must be in the project team of its entity, and be a manager of the
-    project or work on a task of its entity. For an asset instance output,
-    that task must be on its temporal entity, not on the asset. A client of
-    the project cannot use this route.
+    project, a supervisor of the department of its task type, or work on a
+    task of its entity. For an asset instance output, that task must be on
+    its temporal entity, not on the asset. A client of the project cannot
+    use this route. The validation_status must be validated, rejected or
+    neutral.
   parameters:
     - in: path
       name: instance_id
@@ -85,6 +87,9 @@ OutputFileResource_put:
             quality:
               type: string
               example: high
+            validation_status:
+              type: string
+              example: validated
             path:
               type: string
               example: /shots/sh010/lighting/output_file_v002.exr
@@ -112,7 +117,8 @@ OutputFileResource_put:
                 format: date-time
                 example: '2024-01-15T10:30:00Z'
     400:
-      description: The body is not valid, or the quality is unknown
+      description: The body is not valid, or the quality or the validation_status
+        is unknown
     403:
       description: You are not in the project team, you are a client, or you
         are not a manager of the project and you do not work on its entity (on

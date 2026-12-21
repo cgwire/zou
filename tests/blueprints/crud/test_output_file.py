@@ -1,6 +1,10 @@
 from tests.base import ApiDBTestCase
 from zou.app.models.output_file import OutputFile
-from zou.app.services import projects_service, tasks_service
+from zou.app.services import (
+    persons_service,
+    projects_service,
+    tasks_service,
+)
 from zou.app.utils import events, fields
 
 
@@ -96,6 +100,53 @@ class OutputFileTestCase(ApiDBTestCase):
         self.put(f"data/output-files/{output_file['id']}", data, 403)
         tasks_service.assign_task(str(self.task.id), user_cg_artist_id)
         self.put(f"data/output-files/{output_file['id']}", data)
+
+    def test_update_validation_status(self):
+        output_file = self.get_first("data/output-files")
+        path = f"data/output-files/{output_file['id']}"
+        self.assertEqual(output_file["validation_status"], "neutral")
+        self.put(path, {"validation_status": "validated"})
+        self.assertEqual(self.get(path)["validation_status"], "validated")
+
+    def test_update_validation_status_wrong_value(self):
+        output_file = self.get_first("data/output-files")
+        self.put(
+            f"data/output-files/{output_file['id']}",
+            {"validation_status": "approved"},
+            400,
+        )
+
+    def test_update_data(self):
+        output_file = self.get_first("data/output-files")
+        path = f"data/output-files/{output_file['id']}"
+        data = {"preview_file_id": "a24a6ea4-ce75-4665-a070-57453082c250"}
+        self.put(path, {"data": data})
+        self.assertEqual(self.get(path)["data"], data)
+
+    def update_as_supervisor(self, code, department=None):
+        output_file = self.get_first("data/output-files")
+        # The task type of the fixture task belongs to Modeling.
+        OutputFile.get(output_file["id"]).update(
+            {"task_type_id": self.task_type.id}
+        )
+        supervisor = self.generate_fixture_user_supervisor()
+        projects_service.add_team_member(self.project.id, supervisor["id"])
+        if department is not None:
+            persons_service.add_to_department(
+                str(department.id), supervisor["id"]
+            )
+        self.log_in_supervisor()
+        self.put(
+            f"data/output-files/{output_file['id']}",
+            {"validation_status": "validated"},
+            code,
+        )
+
+    def test_a_supervisor_of_the_department_updates_an_output_file(self):
+        self.update_as_supervisor(200, self.department)
+
+    def test_a_supervisor_of_another_department_updates_no_output_file(self):
+        self.update_as_supervisor(403, self.department_animation)
 
     def update_as_assignee(self, code, role=None, in_team=True):
         output_file = self.get_first("data/output-files")
