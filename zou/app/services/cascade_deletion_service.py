@@ -1,8 +1,9 @@
 import uuid
 
-from sqlalchemy import or_, select
+from sqlalchemy import column, delete, inspect, or_, select, table
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
+from sqlalchemy_utils import UUIDType
 
 from zou.app import config, db
 from zou.app.exceptions import (
@@ -214,6 +215,7 @@ def remove_episode(episode_id, force=False):
 def remove_project(project_id):
     """
     Remove a project and all the data that it owns:
+    - rows of the plugins
     - previews
     - tasks
     - budgets
@@ -229,6 +231,10 @@ def remove_project(project_id):
     - news
     - the preview account of the project.
     """
+
+    # First, because each step below commits: if a plugin table refuses the
+    # removal, the project must still be complete.
+    _remove_plugin_rows(project_id)
 
     # Load the previews one at a time: their annotations can have a size of
     # many megabytes.
@@ -306,6 +312,32 @@ def remove_project(project_id):
     project.delete()
     events.emit("project:delete", {"project_id": project.id})
     return project_id
+
+
+def _remove_plugin_rows(project_id):
+    """
+    Remove the rows of the plugin tables that reference the given project.
+    Zou does not know these tables, but their foreign keys block the removal
+    of the project. Read them from the database: the models of a plugin that
+    failed to load are absent, but its tables are still there.
+    """
+    inspector = inspect(db.session.connection())
+    # The tables that reference other tables come first.
+    for name, _ in reversed(inspector.get_sorted_table_and_fkc_names()):
+        if name is None or not name.startswith("plugin_"):
+            continue
+        for foreign_key in inspector.get_foreign_keys(name):
+            if foreign_key["referred_table"] == "project":
+                project_column = column(
+                    foreign_key["constrained_columns"][0],
+                    UUIDType(binary=False),
+                )
+                db.session.execute(
+                    delete(table(name, project_column)).where(
+                        project_column == project_id
+                    )
+                )
+    db.session.commit()
 
 
 def remove_empty_project(project_id):

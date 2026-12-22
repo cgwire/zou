@@ -1,7 +1,9 @@
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import Column, ForeignKey, Table, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy_utils import UUIDType
 
 from tests.base import ApiDBTestCase
 from tests.services.cases import (
@@ -234,6 +236,62 @@ class RemoveEpisodeTestCase(DeletionTestCase):
 
 
 class RemoveProjectTestCase(DeletionTestCase):
+    def create_plugin_table(self, name, parent):
+        """
+        Create a table as a plugin does, with a foreign key to the parent
+        table. The rollback of the test drops it.
+        """
+        table = Table(
+            f"plugin_test_{name}",
+            db.metadata,
+            Column("id", UUIDType(binary=False), primary_key=True),
+            Column(
+                "parent_id",
+                UUIDType(binary=False),
+                ForeignKey(f"{parent}.id"),
+            ),
+        )
+        self.addCleanup(db.metadata.remove, table)
+        table.create(db.session.connection())
+        return table
+
+    def test_remove_project_with_plugin_rows(self):
+        # Regression: a whiteboard kept the project row, after the removal
+        # of all its tasks and entities.
+        self.generate_fixture_project_standard()
+        boards = self.create_plugin_table("board", "project")
+        other_id = self.project_standard.id
+        db.session.execute(
+            boards.insert(),
+            [
+                {"id": self.project.id, "parent_id": self.project.id},
+                {"id": other_id, "parent_id": other_id},
+            ],
+        )
+        project_id = str(self.project.id)
+
+        cascade_deletion_service.remove_project(project_id)
+
+        self.assertIsNone(Project.get(project_id))
+        self.assertEqual(
+            db.session.execute(boards.select()).all(), [(other_id, other_id)]
+        )
+
+    def test_remove_project_refused_by_a_plugin_removes_nothing(self):
+        boards = self.create_plugin_table("board", "project")
+        pages = self.create_plugin_table("page", "plugin_test_board")
+        row_id = self.project.id
+        for table in [boards, pages]:
+            db.session.execute(
+                table.insert(), {"id": row_id, "parent_id": row_id}
+            )
+
+        with patch.object(deletion_service, "remove_task") as remove_task:
+            with self.assertRaises(IntegrityError):
+                cascade_deletion_service.remove_project(str(row_id))
+
+        remove_task.assert_not_called()
+
     def test_remove_project_with_production_schedule_version(self):
         # Regression: deleting a project that had a production schedule
         # version failed on the FK constraint because the version (and its
