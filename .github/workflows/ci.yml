@@ -203,10 +203,12 @@ jobs:
         run: >-
           pip install --upgrade pip setuptools &&
           pip install -r requirements.txt
+      # CVE-2026-137940: a crash in ImageMath of Pillow, which Zou does not
+      # use. No Pillow release fixes it yet: remove the exception then.
       - name: Run pip-audit 🔒
         run: >-
           pip install pip-audit &&
-          pip-audit --skip-editable
+          pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 
   publish-test:
     name: Publish to TestPyPI 📦

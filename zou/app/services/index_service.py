@@ -15,6 +15,7 @@ from zou.app.services import (
     metadata_descriptors_service,
     projects_service,
 )
+from zou.app.utils import dbhelpers
 
 logger = logging.getLogger(__name__)
 
@@ -208,6 +209,9 @@ def search_assets(query, project_ids=None, limit=3, offset=0):
     with more data, for example the project name and the asset type name. By
     default, return a maximum of 3 results.
     """
+    # Meilisearch can take seconds to answer. Do not hold a connection of the
+    # pool for that time: a burst of searches uses them all.
+    dbhelpers.release_connection()
     index = get_asset_index()
 
     results = indexing.search(
@@ -281,6 +285,7 @@ def search_shots(query, project_ids=None, limit=3, offset=0):
     with more data: the project name, the sequence name and, for a TV show,
     the episode. By default, return a maximum of 3 results.
     """
+    dbhelpers.release_connection()
     index = get_shot_index()
 
     results = indexing.search(
@@ -382,6 +387,7 @@ def search_persons(query, limit=3, offset=0, minimal=True):
     persons as the /data/persons list shows them to a user who is not an
     admin.
     """
+    dbhelpers.release_connection()
     index = get_person_index()
     results = indexing.search(index, query, limit=limit, offset=offset)
     if not results:

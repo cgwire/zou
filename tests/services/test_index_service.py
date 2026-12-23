@@ -5,7 +5,7 @@ import pytest
 
 from tests.base import ApiDBTestCase, indexer_is_up
 from tests.services.cases import AssetsTestCase, PersonsTestCase, ShotsTestCase
-from zou.app import config
+from zou.app import config, db
 from zou.app.indexer import indexing
 from zou.app.models.entity import Entity
 from zou.app.models.person import Person
@@ -451,6 +451,29 @@ class SearchPersonsSerializationTestCase(ApiDBTestCase):
             person = self.search(minimal=minimal)
             self.assertNotIn("totp_secret", person)
             self.assertNotIn("password", person)
+
+
+class SearchConnectionTestCase(ApiDBTestCase):
+    def test_a_search_holds_no_connection_while_the_indexer_answers(self):
+        in_transaction = []
+
+        def get_index(name):
+            in_transaction.append(db.session.registry().in_transaction())
+
+        for search in [
+            index_service.search_assets,
+            index_service.search_shots,
+            index_service.search_persons,
+        ]:
+            Person.query.first()
+            self.assertTrue(db.session.registry().in_transaction())
+            with (
+                patch.object(indexing, "get_index", get_index),
+                patch.object(indexing, "search", return_value=[]),
+            ):
+                search("rabbit")
+
+        self.assertEqual(in_transaction, [False, False, False])
 
 
 class IndexerClientTestCase(unittest.TestCase):
