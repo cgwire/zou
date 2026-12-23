@@ -26,6 +26,7 @@ from zou.app.blueprints.projects.resources import (
     ProductionPreviewBackgroundFileRemoveResource,
     ProductionPreviewBackgroundFileResource,
     ProductionScheduleItemsResource,
+    ProductionScheduleSegmentsResource,
     ProductionScheduleVersionApplyToProductionResource,
     ProductionScheduleVersionSetTaskLinksFromProductionScheduleVersionResource,
     ProductionScheduleVersionSetTaskLinksFromTasksResource,
@@ -168,6 +169,10 @@ routes = [
     (
         "/data/projects/<project_id>/schedule-items/task-types",
         ProductionTaskTypeScheduleItemsResource,
+    ),
+    (
+        "/data/projects/<project_id>/schedule-segments",
+        ProductionScheduleSegmentsResource,
     ),
     (
         "/data/projects/<project_id>/schedule-items/<task_type_id>/asset-types",
