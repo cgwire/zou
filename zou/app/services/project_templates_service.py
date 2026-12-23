@@ -56,6 +56,7 @@ PRODUCTION_SETTING_FIELDS = [
     "is_client_stats_visible",
     "is_client_task_list_visible",
     "is_client_task_panel_visible",
+    "is_client_playlist_version_change_allowed",
 ]
 
 TASK_TYPE_LINK_COLUMNS = (

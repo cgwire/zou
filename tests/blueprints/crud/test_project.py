@@ -216,16 +216,26 @@ class ProjectTestCase(ApiDBTestCase):
         ]
         for flag in flags:
             self.assertTrue(project[flag])
+        self.assertFalse(project["is_client_playlist_version_change_allowed"])
         self.generate_fixture_user_manager()
         projects_service.add_team_member(
             project["id"], self.user_manager["id"]
         )
         self.log_in_manager()
         path = f"data/projects/{project['id']}"
-        self.put(path, {"is_client_stats_visible": False})
+        self.put(
+            path,
+            {
+                "is_client_stats_visible": False,
+                "is_client_playlist_version_change_allowed": True,
+            },
+        )
         project_again = self.get(path)
         self.assertFalse(project_again["is_client_stats_visible"])
         self.assertTrue(project_again["is_client_task_list_visible"])
+        self.assertTrue(
+            project_again["is_client_playlist_version_change_allowed"]
+        )
 
     def test_update_project_bitrates(self):
         project = self.get_first("data/projects")

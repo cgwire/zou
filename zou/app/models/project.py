@@ -268,6 +268,9 @@ class Project(db.Model, BaseMixin, SerializerMixin):
     is_client_stats_visible = db.Column(db.Boolean(), default=True)
     is_client_task_list_visible = db.Column(db.Boolean(), default=True)
     is_client_task_panel_visible = db.Column(db.Boolean(), default=True)
+    is_client_playlist_version_change_allowed = db.Column(
+        db.Boolean(), default=False
+    )
     is_preview_download_allowed = db.Column(db.Boolean(), default=False)
     is_set_preview_automated = db.Column(db.Boolean(), default=False)
     homepage = db.Column(db.String(80), default="assets")

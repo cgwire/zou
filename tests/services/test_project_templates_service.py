@@ -714,6 +714,7 @@ class ProjectTemplateServiceTestCase(ApiDBTestCase):
                 "is_client_stats_visible": False,
                 "is_client_task_list_visible": False,
                 "is_client_task_panel_visible": False,
+                "is_client_playlist_version_change_allowed": True,
             }
         )
         ProjectTaskTypeLink.create(
@@ -727,6 +728,9 @@ class ProjectTemplateServiceTestCase(ApiDBTestCase):
         self.assertIs(template["is_client_stats_visible"], False)
         self.assertIs(template["is_client_task_list_visible"], False)
         self.assertIs(template["is_client_task_panel_visible"], False)
+        self.assertIs(
+            template["is_client_playlist_version_change_allowed"], True
+        )
         template_link = ProjectTemplateTaskTypeLink.get_by(
             project_template_id=template["id"],
             task_type_id=self.task_type_modeling.id,
@@ -743,6 +747,7 @@ class ProjectTemplateServiceTestCase(ApiDBTestCase):
         self.assertIs(target.is_client_stats_visible, False)
         self.assertIs(target.is_client_task_list_visible, False)
         self.assertIs(target.is_client_task_panel_visible, False)
+        self.assertIs(target.is_client_playlist_version_change_allowed, True)
         link = ProjectTaskTypeLink.get_by(
             project_id=target.id, task_type_id=self.task_type_modeling.id
         )
