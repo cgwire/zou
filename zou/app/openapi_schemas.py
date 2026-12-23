@@ -892,6 +892,11 @@ ProjectSchema = {
             "type": "boolean",
             "default": True,
         },
+        "is_client_playlist_version_change_allowed": {
+            "type": "boolean",
+            "default": False,
+            "description": "True if the clients can change the version of an entry of a playlist in Kitsu",
+        },
     },
 }
 
