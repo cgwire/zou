@@ -44,7 +44,7 @@ def with_lock(lock_key, timeout=30, wait_timeout=35):
             lock_key, timeout=timeout, blocking_timeout=wait_timeout
         )
         acquired = lock.acquire()
-    except (redis.ConnectionError, redis.TimeoutError):
+    except redis_client.UNAVAILABLE_ERRORS:
         # Degraded mode: if Redis is unreachable, run the operation
         # without a distributed lock. Do not fail.
         logger.warning(f"Redis unreachable, running {lock_key} unlocked.")
@@ -60,7 +60,7 @@ def with_lock(lock_key, timeout=30, wait_timeout=35):
                 logger.warning(
                     f"Lock {lock_key} expired before the end of its work."
                 )
-            except (redis.ConnectionError, redis.TimeoutError):
+            except redis_client.UNAVAILABLE_ERRORS:
                 pass
 
 

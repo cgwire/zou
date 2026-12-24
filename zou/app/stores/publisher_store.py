@@ -1,7 +1,6 @@
 import logging
 import time
 
-import redis
 from flask_socketio import SocketIO
 
 from zou.app import config
@@ -86,7 +85,7 @@ def init():
             cors_allowed_origins=[],
             cors_credentials=False,
         )
-    except (redis.ConnectionError, redis.TimeoutError):
+    except redis_client.UNAVAILABLE_ERRORS:
         logger.warning("Redis unreachable: live events are not published.")
 
     return socketio

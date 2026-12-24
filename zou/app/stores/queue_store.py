@@ -1,6 +1,5 @@
 import logging
 
-import redis
 from rq import Queue, Worker
 
 from zou.app import config
@@ -15,7 +14,7 @@ if config.ENABLE_JOB_QUEUE:
     queue_store = redis_client.get_client(config.KV_JOB_DB_INDEX)
     try:
         queue_store.ping()
-    except redis.ConnectionError:
+    except redis_client.UNAVAILABLE_ERRORS:
         if config.DEBUG:
             # Use this fallback for development only: fakeredis never runs
             # the jobs. In production, a job queue without Redis loses all

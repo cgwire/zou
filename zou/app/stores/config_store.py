@@ -1,7 +1,5 @@
 import logging
 
-import redis
-
 from zou.app import config
 from zou.app.stores import redis_client
 
@@ -22,7 +20,7 @@ config_store = redis_client.get_client(config.KV_CONFIG_DB_INDEX)
 def _get_redis_raw(key):
     try:
         return config_store.get(key)
-    except redis.ConnectionError:
+    except redis_client.UNAVAILABLE_ERRORS:
         logger.warning(f"Redis unavailable while reading {key}")
     return None
 
@@ -32,7 +30,7 @@ def _get(key, fallback):
         value = config_store.get(key)
         if value is not None:
             return value
-    except redis.ConnectionError:
+    except redis_client.UNAVAILABLE_ERRORS:
         logger.warning(f"Redis unavailable while reading {key}")
     return fallback
 
@@ -42,7 +40,7 @@ def _sync(key, env_value):
         current = config_store.get(key)
         if current is None or str(current) != str(env_value):
             config_store.set(key, env_value)
-    except redis.ConnectionError:
+    except redis_client.UNAVAILABLE_ERRORS:
         logger.warning(f"Redis unavailable while syncing {key}")
     return env_value
 

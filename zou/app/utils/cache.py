@@ -14,7 +14,6 @@ import logging
 import uuid
 from functools import wraps
 
-import redis
 from flask_caching import Cache
 
 from zou.app import config
@@ -55,7 +54,7 @@ def get_cache_config():
         return {"CACHE_TYPE": config.CACHE_TYPE}
     try:
         redis_client.get_client(config.MEMOIZE_DB_INDEX).ping()
-    except redis.ConnectionError:
+    except redis_client.UNAVAILABLE_ERRORS:
         # SimpleCache is per process: with more than one worker, each
         # worker keeps its own copy, and delete_memoized() only invalidates
         # the local copy. Thus, after a mutation by one worker, the other

@@ -29,6 +29,9 @@ TIMEOUT_OPTIONS = {
     ),
 }
 
+# What a command raises if Redis is down, or if it does not answer.
+UNAVAILABLE_ERRORS = (redis.ConnectionError, redis.TimeoutError)
+
 _clients = {}
 
 

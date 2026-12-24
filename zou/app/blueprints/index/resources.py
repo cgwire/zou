@@ -2,7 +2,6 @@ import datetime
 import time
 
 import psutil
-import redis
 import requests
 from flask import Response
 from flask.views import MethodView
@@ -88,7 +87,7 @@ class BaseStatusResource(MethodView):
             )
             store.get("test")
             return True
-        except redis.ConnectionError:
+        except redis_client.UNAVAILABLE_ERRORS:
             return False
 
     def _check_event_stream(self):
