@@ -1431,8 +1431,8 @@ class SAMLLoginResource(MethodView):
         redirect_url = None
 
         # Select the IdP URL to send the AuthN request to
-        for key, value in info["headers"]:
-            if key == "Location":
+        for header, value in info["headers"]:
+            if header == "Location":
                 redirect_url = value
 
         response = make_response(redirect(redirect_url, code=302))
