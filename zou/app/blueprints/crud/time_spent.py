@@ -8,6 +8,23 @@ from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/time_spent.yml")
 
+# The same limit as TimeSpentSchema: one year, in minutes.
+MAX_DURATION = 365 * 24 * 60
+
+
+def check_duration(data):
+    """
+    If data has a duration that is not finite or that is longer than a year,
+    raise WrongParameterException: it makes the duration of the task
+    infinite. The database refuses the other wrong values.
+    """
+    try:
+        is_valid = float(data.get("duration") or 0) <= MAX_DURATION
+    except (TypeError, ValueError):
+        is_valid = False
+    if not is_valid:
+        raise WrongParameterException("Invalid duration")
+
 
 class TimeSpentsResource(BaseModelsResource):
     def __init__(self):
@@ -49,6 +66,7 @@ class TimeSpentsResource(BaseModelsResource):
     def check_creation_integrity(self, data):
         if data.get("task_id") is None:
             raise WrongParameterException("A task_id is required.")
+        check_duration(data)
 
     def post_creation(self, instance):
         time_spents_service.update_task_duration(str(instance.task_id))
@@ -89,6 +107,7 @@ class TimeSpentResource(BaseModelResource):
         return super().delete(instance_id)
 
     def pre_update(self, instance_dict, data):
+        check_duration(data)
         self.previous_task_id = instance_dict["task_id"]
         return data
 
