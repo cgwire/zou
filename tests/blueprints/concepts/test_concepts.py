@@ -187,3 +187,16 @@ class ConceptRoutesTestCase(ApiDBTestCase):
         self.assertFalse(
             self.get(f"data/concepts/{concept['id']}")["canceled"]
         )
+
+    def test_create_a_concept_with_links(self):
+        self.generate_fixture_asset_type()
+        self.generate_fixture_asset()
+        path = f"data/projects/{self.project.id}/concepts"
+        links = [str(self.asset.id)]
+        concept = self.post(
+            path, {"name": "Linked", "entity_concept_links": links}
+        )
+        self.assertEqual(concept["entity_concept_links"], links)
+        self.post(
+            path, {"name": "Bad", "entity_concept_links": ["not-an-id"]}, 400
+        )
