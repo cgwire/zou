@@ -208,6 +208,39 @@ class StatusAutomationsServiceTestCase(ApiDBTestCase):
             str(self.task_modeling.task_status_id), wip_status["id"]
         )
 
+    def test_a_client_fires_an_automation_on_a_hidden_task_type(self):
+        """
+        The client does not see the output task, but the automation moves it.
+        """
+        self.generate_fixture_user_client()
+        projects_service.add_team_member(
+            self.project_id, self.user_client["id"]
+        )
+        projects_service.add_task_type_setting(
+            self.project_id,
+            str(self.task_type_modeling.id),
+            is_client_visible=False,
+        )
+        self.task_status_done.update({"is_client_allowed": True})
+        wip_status_id = self.wip_status_id()
+
+        self.log_in_client()
+        self.post(
+            f"actions/tasks/{self.task_concept.id}/comment",
+            {"task_status_id": str(self.task_status_done.id), "comment": "ok"},
+        )
+
+        self.assertEqual(
+            str(Task.get(self.task_modeling.id).task_status_id), wip_status_id
+        )
+        self.assertEqual(
+            self.get(
+                f"data/entities/{self.entity.id}"
+                f"/task-types/{self.task_type_modeling.id}/tasks"
+            ),
+            [],
+        )
+
     def test_status_automation_to_ready_for(self):
         comments_service.create_comment(
             self.person.id,
