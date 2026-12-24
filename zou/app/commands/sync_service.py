@@ -448,6 +448,8 @@ def push_project_data(
             batch_size=batch_size,
             throttle=throttle,
             silent=silent,
+            # The entities that a concept is linked to.
+            relations=label == "Concept",
             label=f"/import/kitsu/entities ({label})",
         )
 
@@ -474,6 +476,7 @@ def push_project_data(
         batch_size=batch_size,
         throttle=throttle,
         silent=silent,
+        relations=True,
     )
     failed += _push_query(
         "/import/kitsu/subscriptions",

@@ -20,8 +20,13 @@ from zou.app.models.news import News
 from zou.app.models.playlist import Playlist
 from zou.app.models.project import Project
 from zou.app.models.studio import Studio
+from zou.app.models.task import Task
 from zou.app.models.task_status import TaskStatus
-from zou.app.services import closures_service, news_service
+from zou.app.services import (
+    closures_service,
+    concepts_service,
+    news_service,
+)
 
 
 class EventMapTestCase(unittest.TestCase):
@@ -890,6 +895,55 @@ class PushProjectDataTestCase(ApiDBTestCase):
         ]
         self.assertEqual([item["id"] for item in pushed], [preview_file_id])
         self.assertNotIn("source_file_id", pushed[0])
+
+    def test_the_pushed_rows_can_be_imported(self):
+        """
+        The target checks its foreign keys: a row goes after the rows that it
+        points to, and it carries its assignees and its links.
+        """
+        self.generate_base_context()
+        self.generate_fixture_asset()
+        self.generate_fixture_task()
+        concept = concepts_service.create_concept(
+            self.project.id,
+            "Linked",
+            entity_concept_links=[str(self.asset.id)],
+        )
+        with mock.patch.object(
+            sync_service.gazu, "set_host"
+        ), mock.patch.object(sync_service.gazu, "log_in"), mock.patch.object(
+            sync_service, "_push_project", return_value=0
+        ), mock.patch.object(
+            sync_service.gazu.client, "post"
+        ) as post:
+            sync_service.push_project_data(
+                "http://target", "login", "password", self.project.name
+            )
+
+        pushed = {
+            item["id"]: item
+            for call in post.call_args_list
+            for item in call.args[1]
+        }
+        task, linked = pushed[str(self.task.id)], pushed[concept["id"]]
+        self.assertEqual(task["assignees"], [str(self.person.id)])
+        self.assertEqual(linked["entity_concept_links"], [str(self.asset.id)])
+
+        self.task.set_assignees([])
+        Entity.get(concept["id"]).delete()
+        Task.create_from_import(task)
+        Entity.create_from_import(linked)
+        self.assertEqual(
+            [person.id for person in Task.get(self.task.id).assignees],
+            [self.person.id],
+        )
+        self.assertEqual(
+            [
+                link.id
+                for link in Entity.get(concept["id"]).entity_concept_links
+            ],
+            [self.asset.id],
+        )
 
     def test_every_kind_of_entity_is_pushed(self):
         """
