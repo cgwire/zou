@@ -24,7 +24,9 @@ from zou.app.models.department import Department
 from zou.app.models.desktop_login_log import DesktopLoginLog
 from zou.app.models.person import (
     CONTRACT_TYPES,
+    POSITION_TYPES,
     ROLE_TYPES,
+    SENIORITY_TYPES,
     TWO_FACTOR_AUTHENTICATION_TYPES,
     Person,
 )
@@ -598,8 +600,10 @@ def check_expiration_date(value, current=None):
 
 def check_person_enums(data):
     """
-    If data has a role, a contract type or a two factor authentication type
-    that is not in the person choices, raise WrongParameterException.
+    If data has a role, a contract type, a two factor authentication type, a
+    position or a seniority that is not in the person choices, raise
+    WrongParameterException. ChoiceType would store an unknown code and fail
+    each time it reads the row.
     """
     for field, choices in (
         ("role", ROLE_TYPES),
@@ -607,6 +611,22 @@ def check_person_enums(data):
         ("two_factor_authentication", TWO_FACTOR_AUTHENTICATION_TYPES),
     ):
         if field in data and data[field] not in [key for key, _ in choices]:
+            raise WrongParameterException(f"Invalid {field}")
+    check_position_and_seniority(data)
+
+
+def check_position_and_seniority(data):
+    """
+    If data has a position or a seniority that is not in the choices, raise
+    WrongParameterException. Both can be empty.
+    """
+    for field, choices in (
+        ("position", POSITION_TYPES),
+        ("seniority", SENIORITY_TYPES),
+    ):
+        if data.get(field) is not None and data[field] not in [
+            key for key, _ in choices
+        ]:
             raise WrongParameterException(f"Invalid {field}")
 
 

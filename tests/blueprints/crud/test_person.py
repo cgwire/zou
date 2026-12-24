@@ -579,6 +579,29 @@ class PersonTestCase(PersonFixtureTestCase):
         self.assertEqual(person.phone, "0123")
         self.assertNotEqual(person.desktop_login, "ema.doe")
 
+    def test_an_unknown_position_or_seniority_is_refused(self):
+        """
+        The column stores any code, then each read of the persons fails.
+        """
+        person = Person.get_by(email="ema.doe@example.com")
+        path = f"data/persons/{person.id}"
+        for field in ["position", "seniority"]:
+            with self.subTest(field=field):
+                self.put(path, {field: "Senior"}, 400)
+                self.post(
+                    "data/persons",
+                    {
+                        "first_name": "New",
+                        "last_name": "Person",
+                        "email": "new.person@example.com",
+                        field: "Senior",
+                    },
+                    400,
+                )
+        self.put(path, {"position": "lead", "seniority": None})
+        self.assertEqual(self.get(path)["position"], "lead")
+        self.assertEqual(len(self.get("data/persons")), 4)
+
     def test_artist_cannot_change_own_contract(self):
         artist = self.generate_fixture_user_cg_artist()
         before = Person.get(artist["id"]).serialize()
