@@ -914,11 +914,20 @@ class PushProjectDataTestCase(ApiDBTestCase):
         ), mock.patch.object(sync_service.gazu, "log_in"), mock.patch.object(
             sync_service, "_push_project", return_value=0
         ), mock.patch.object(
+            sync_service, "_push_query", wraps=sync_service._push_query
+        ) as push_query, mock.patch.object(
             sync_service.gazu.client, "post"
         ) as post:
             sync_service.push_project_data(
                 "http://target", "login", "password", self.project.name
             )
+
+        paths = [
+            call.args[0].rpartition("/")[2]
+            for call in push_query.call_args_list
+        ]
+        for needed in ["comments", "playlists"]:
+            self.assertLess(paths.index(needed), paths.index("notifications"))
 
         pushed = {
             item["id"]: item

@@ -486,13 +486,6 @@ def push_project_data(
         silent=silent,
     )
     failed += _push_query(
-        "/import/kitsu/notifications",
-        Notification.query.join(Task).filter(Task.project_id == project_id),
-        batch_size=batch_size,
-        throttle=throttle,
-        silent=silent,
-    )
-    failed += _push_query(
         "/import/kitsu/time-spents",
         TimeSpent.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
@@ -547,6 +540,14 @@ def push_project_data(
         throttle=throttle,
         silent=silent,
         relations=True,
+    )
+    # A notification points to a comment or to a playlist.
+    failed += _push_query(
+        "/import/kitsu/notifications",
+        Notification.query.join(Task).filter(Task.project_id == project_id),
+        batch_size=batch_size,
+        throttle=throttle,
+        silent=silent,
     )
     failed += _push_query(
         "/import/kitsu/build-jobs",
