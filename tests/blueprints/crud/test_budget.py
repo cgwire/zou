@@ -111,6 +111,35 @@ class BudgetEntryTestCase(ApiDBTestCase):
         self.delete(f"data/budget-entries/{entry['id']}")
         self.get_404(f"data/budget-entries/{entry['id']}")
 
+    def test_an_unknown_position_or_seniority_is_refused(self):
+        """
+        As on the routes of the project: the column stores any code, then
+        each read of the entries fails.
+        """
+        entry = self.new_entry()
+        for field in ["position", "seniority"]:
+            with self.subTest(field=field):
+                self.post(
+                    "data/budget-entries",
+                    {
+                        "budget_id": self.budget_id,
+                        "department_id": self.department_id,
+                        field: "Lead",
+                    },
+                    400,
+                )
+                self.put(
+                    f"data/budget-entries/{entry['id']}", {field: "Lead"}, 400
+                )
+        self.put(
+            f"data/budget-entries/{entry['id']}",
+            {"position": "lead", "seniority": None},
+        )
+        self.assertEqual(
+            [held["position"] for held in self.get("data/budget-entries")],
+            ["lead"],
+        )
+
     def test_budget_id_is_protected(self):
         """
         A BudgetEntry has no project_id for the base class to protect, so

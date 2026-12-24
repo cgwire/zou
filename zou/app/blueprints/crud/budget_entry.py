@@ -2,6 +2,7 @@ from flask_jwt_extended import jwt_required
 
 from zou.app.blueprints.crud.base import BaseModelResource, BaseModelsResource
 from zou.app.models.budget_entry import BudgetEntry
+from zou.app.services import persons_service
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi/budget_entry.yml")
@@ -28,6 +29,9 @@ class BudgetEntriesResource(BaseModelsResource):
         """
         return super().post()
 
+    def check_creation_integrity(self, data):
+        persons_service.check_position_and_seniority(data)
+
 
 class BudgetEntryResource(BaseModelResource):
 
@@ -52,6 +56,11 @@ class BudgetEntryResource(BaseModelResource):
         Update budget entry
         """
         return super().put(instance_id)
+
+    def update_data(self, data, instance_id):
+        data = super().update_data(data, instance_id)
+        persons_service.check_position_and_seniority(data)
+        return data
 
     @jwt_required()
     @swag_from(SPECS["BudgetEntryResource_delete"])
