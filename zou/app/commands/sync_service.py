@@ -188,6 +188,7 @@ main_events = [
     "project-status",
     "asset-type",
     "person",
+    "preview-background-file",
     "project",
 ]
 

@@ -1,10 +1,18 @@
+import logging
+
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy_utils import ChoiceType, UUIDType
 
 from zou.app import db
 from zou.app.models.base import BaseMixin
 from zou.app.models.person import DEFAULT_BOARD_ROLES, ROLE_TYPES
+from zou.app.models.preview_background_file import PreviewBackgroundFile
+from zou.app.models.production_schedule_version import (
+    ProductionScheduleVersion,
+)
 from zou.app.models.serializer import SerializerMixin
+
+logger = logging.getLogger(__name__)
 
 PROJECT_STYLES = [
     ("2d", "2D Animation"),
@@ -432,6 +440,25 @@ class Project(db.Model, BaseMixin, SerializerMixin):
         preview_background_files_ids = data.pop(
             "preview_background_files", None
         )
+        # The sync never sends the schedule versions, and sync-push does not
+        # send the backgrounds: without its row, the foreign key refuses the
+        # whole project.
+        for field, model in (
+            ("default_preview_background_file_id", PreviewBackgroundFile),
+            ("from_schedule_version_id", ProductionScheduleVersion),
+        ):
+            if data.get(field) is not None and model.get(data[field]) is None:
+                logger.warning(
+                    f"Project {data['id']}: {field} {data[field]} is unknown "
+                    "here, skipped."
+                )
+                del data[field]
+        if preview_background_files_ids is not None:
+            preview_background_files_ids = [
+                file_id
+                for file_id in preview_background_files_ids
+                if PreviewBackgroundFile.get(file_id) is not None
+            ]
 
         if previous_project is None:
             previous_project = cls.create(**data)

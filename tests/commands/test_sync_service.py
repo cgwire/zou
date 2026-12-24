@@ -18,6 +18,7 @@ from zou.app.models.entity_type import EntityType
 from zou.app.models.event import ApiEvent
 from zou.app.models.news import News
 from zou.app.models.playlist import Playlist
+from zou.app.models.preview_background_file import PreviewBackgroundFile
 from zou.app.models.project import Project
 from zou.app.models.studio import Studio
 from zou.app.models.task import Task
@@ -827,6 +828,47 @@ class RunMainDataSyncTestCase(ApiDBTestCase):
                 for event in sync_service.main_events
             ],
         )
+
+    def test_the_backgrounds_come_before_the_productions(self):
+        paths = self.run_sync()
+        self.assertLess(
+            paths.index("preview-background-files"), paths.index("projects")
+        )
+
+    def test_a_production_does_not_need_the_rows_that_are_not_synced(self):
+        """
+        The schedule versions are never synced, and sync-push does not send
+        the backgrounds.
+        """
+        background = PreviewBackgroundFile.create(name="Known")
+        unknown_id = str(uuid.uuid4())
+        for default_id, expected_id in [
+            (unknown_id, None),
+            (str(background.id), background.id),
+        ]:
+            with self.subTest(default_id=default_id):
+                Project.create_from_import(
+                    {
+                        "id": self.remote_project_id,
+                        "name": "Remote Production",
+                        "project_status_id": str(self.open_status.id),
+                        "default_preview_background_file_id": default_id,
+                        "from_schedule_version_id": str(uuid.uuid4()),
+                        "preview_background_files": [
+                            unknown_id,
+                            str(background.id),
+                        ],
+                    }
+                )
+                project = Project.get(self.remote_project_id)
+                self.assertEqual(
+                    project.default_preview_background_file_id, expected_id
+                )
+                self.assertIsNone(project.from_schedule_version_id)
+                self.assertEqual(
+                    [held.id for held in project.preview_background_files],
+                    [background.id],
+                )
 
     def test_a_source_older_than_the_closures_syncs_the_rest(self):
         """
