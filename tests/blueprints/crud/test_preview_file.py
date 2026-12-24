@@ -233,6 +233,28 @@ class PreviewFileTestCase(ApiDBTestCase):
         self.put(path, self.get(path))
         self.put(path, {"status": "broken"})
 
+    def test_an_unknown_status_is_refused(self):
+        """
+        The column stores any code, then each read of the preview fails.
+        """
+        path = f"data/preview-files/{self.preview_file1_1.id!s}"
+        for field in ["status", "validation_status"]:
+            for value in ["done", None]:
+                with self.subTest(field=field, value=value):
+                    self.put(path, {field: value}, 400)
+                    self.post(
+                        "data/preview-files",
+                        {
+                            "name": "Unknown status",
+                            "person_id": self.person.id,
+                            "task_id": self.task.id,
+                            field: value,
+                        },
+                        400,
+                    )
+        self.put(path, {"status": "ready", "validation_status": "validated"})
+        self.assertEqual(self.get(path)["status"], "ready")
+
     def test_update_preview_file_for_vendor(self):
         """
         Test route PUT data/preview-files/<preview_file_id> for vendor.
