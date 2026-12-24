@@ -70,7 +70,7 @@ class CacheTestCase(unittest.TestCase):
 class CacheConfigTestCase(unittest.TestCase):
     def test_the_memory_replaces_a_redis_that_does_not_answer(self):
         for error in [redis.ConnectionError, redis.TimeoutError]:
-            with self.subTest(error=error), mock.patch.object(
+            with self.subTest(error=error.__name__), mock.patch.object(
                 cache.config, "CACHE_TYPE", None
             ), mock.patch.object(cache.redis_client, "get_client") as client:
                 client.return_value.ping.side_effect = error()

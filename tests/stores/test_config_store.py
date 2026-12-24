@@ -321,7 +321,7 @@ class ConfigStoreTestCase(ApiDBTestCase):
             down = mock.Mock()
             down.get.side_effect = error("down")
             down.set.side_effect = error("down")
-            with self.subTest(error=error), mock.patch.object(
+            with self.subTest(error=error.__name__), mock.patch.object(
                 config_store, "config_store", down
             ):
                 self.assertEqual(
