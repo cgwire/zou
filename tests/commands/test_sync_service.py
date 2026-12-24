@@ -970,6 +970,8 @@ class PushProjectDataTestCase(ApiDBTestCase):
         ]
         for needed in ["comments", "playlists"]:
             self.assertLess(paths.index(needed), paths.index("notifications"))
+        # A comment carries its previews: the target skips the unknown ones.
+        self.assertLess(paths.index("preview-files"), paths.index("comments"))
 
         pushed = {
             item["id"]: item
