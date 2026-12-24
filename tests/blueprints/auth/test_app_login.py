@@ -137,6 +137,31 @@ class AppLoginTestCase(ApiDBTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.exchange(code).status_code, 400)
 
+    def test_a_logout_after_a_refresh_refuses_the_older_tokens(self):
+        """
+        A logout gets the last access token only: the code and the access
+        tokens from before the refresh hold the same refresh token.
+        """
+        access_token, refresh_token = auth_service.create_auth_tokens(
+            self.user["id"], {"identity_type": "person"}
+        )
+        old_headers = {"Authorization": f"Bearer {access_token}"}
+        code = self.mint(headers=old_headers)
+        response = self.app.get(
+            "auth/refresh-token",
+            headers={"Authorization": f"Bearer {refresh_token}"},
+        )
+        new_token = response.get_json()["access_token"]
+        response = self.app.get(
+            "auth/logout", headers={"Authorization": f"Bearer {new_token}"}
+        )
+        self.assertEqual(response.status_code, 200)
+        with self.subTest("code"):
+            self.assertEqual(self.exchange(code).status_code, 400)
+        with self.subTest("access token"):
+            response = self.app.get("auth/authenticated", headers=old_headers)
+            self.assertEqual(response.status_code, 401)
+
     def test_a_code_without_session_is_refused(self):
         auth_tokens_store.add(
             "app-login-code-old",

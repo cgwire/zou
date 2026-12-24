@@ -165,14 +165,21 @@ def revoke_sessions(person_id, ttl, kept_jtis=()):
 
 def is_session_revoked(payload):
     """
-    Return True if the session token of the given JWT payload is in the
-    blocklist, or if it comes from before the last call to revoke_sessions
-    for its person.
+    Return True if the session token of the given JWT payload or its
+    refresh token is in the blocklist, or if it comes from before the last
+    call to revoke_sessions for its person.
     """
-    is_token_revoked, revocation = revoked_tokens_store.mget(
-        payload["jti"], f"revoked-sessions-{payload['sub']}"
+    jti = payload["jti"]
+    # A logout gets only the last access token of the session. The older
+    # ones hold the same refresh token.
+    is_token_revoked, is_refresh_revoked, revocation = (
+        revoked_tokens_store.mget(
+            jti,
+            payload.get("refresh_jti") or jti,
+            f"revoked-sessions-{payload['sub']}",
+        )
     )
-    if is_token_revoked == "true":
+    if "true" in (is_token_revoked, is_refresh_revoked):
         return True
     if revocation is None:
         return False
