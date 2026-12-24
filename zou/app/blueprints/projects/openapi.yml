@@ -557,12 +557,14 @@ ProductionBudgetEntriesResource_post:
               example: 100.00
             position:
               type: string
-              description: Position name
-              example: Artist
+              enum: [supervisor, lead, artist]
+              description: Position code
+              example: artist
             seniority:
               type: string
-              description: Seniority level
-              example: Mid
+              enum: [senior, mid, junior]
+              description: Seniority code
+              example: mid
   responses:
     201:
       description: The new budget entry
@@ -738,12 +740,14 @@ ProductionBudgetEntryResource_put:
               example: 100.00
             position:
               type: string
-              description: Position name
-              example: Artist
+              enum: [supervisor, lead, artist]
+              description: Position code
+              example: artist
             seniority:
               type: string
-              description: Seniority level
-              example: Mid
+              enum: [senior, mid, junior]
+              description: Seniority code
+              example: mid
             exceptions:
               type: object
               description: Map of amount exceptions. Key is the date and value

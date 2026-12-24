@@ -27,6 +27,21 @@ class RouteTimeSpentTestCase(ApiDBTestCase):
             400,
         )
 
+    def test_a_duration_that_is_not_a_real_number_is_refused(self):
+        """
+        An infinite duration makes the duration of the task infinite, and
+        the quotas of the whole task type fail.
+        """
+        path = (
+            f"/actions/tasks/{self.task.id}/time-spents/2017-09-23"
+            f"/persons/{self.person.id}"
+        )
+        for duration in ["inf", "nan", "1e999", 1e308]:
+            for route in [path, f"{path}/add"]:
+                with self.subTest(duration=duration, route=route):
+                    self.post(route, {"duration": duration}, 400)
+        self.assertEqual(self.get("data/time-spents"), [])
+
     def test_admin_sets_time_of_someone_not_assigned(self):
         user_id = str(self.user["id"])
         task_id = str(self.task.id)

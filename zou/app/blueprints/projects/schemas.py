@@ -17,6 +17,10 @@ from zou.app.utils.validation import (
 # Same as ROLE_TYPES without admin: admin is only a global role.
 ProjectRole = Literal["user", "supervisor", "manager", "client", "vendor"]
 
+# Same as POSITION_TYPES and SENIORITY_TYPES.
+Position = Literal["supervisor", "lead", "artist"]
+Seniority = Literal["senior", "mid", "junior"]
+
 
 class ProjectTeamSchema(BaseSchema):
     """
@@ -227,8 +231,8 @@ class BudgetEntrySchema(BaseSchema):
     start_date: date
     months_duration: int
     daily_salary: float
-    position: Optional[str] = None
-    seniority: Optional[str] = None
+    position: Optional[Position] = None
+    seniority: Optional[Seniority] = None
 
 
 class BudgetEntryUpdateSchema(BaseSchema):
@@ -241,8 +245,8 @@ class BudgetEntryUpdateSchema(BaseSchema):
     start_date: Optional[date] = None
     months_duration: Optional[int] = None
     daily_salary: Optional[float] = None
-    position: Optional[str] = None
-    seniority: Optional[str] = None
+    position: Optional[Position] = None
+    seniority: Optional[Seniority] = None
     exceptions: Optional[dict] = Field(default={})
 
     @field_validator("start_date", "months_duration", "daily_salary")

@@ -188,6 +188,7 @@ main_events = [
     "project-status",
     "asset-type",
     "person",
+    "preview-background-file",
     "project",
 ]
 
@@ -448,6 +449,8 @@ def push_project_data(
             batch_size=batch_size,
             throttle=throttle,
             silent=silent,
+            # The entities that a concept is linked to.
+            relations=label == "Concept",
             label=f"/import/kitsu/entities ({label})",
         )
 
@@ -474,17 +477,11 @@ def push_project_data(
         batch_size=batch_size,
         throttle=throttle,
         silent=silent,
+        relations=True,
     )
     failed += _push_query(
         "/import/kitsu/subscriptions",
         Subscription.query.join(Task).filter(Task.project_id == project_id),
-        batch_size=batch_size,
-        throttle=throttle,
-        silent=silent,
-    )
-    failed += _push_query(
-        "/import/kitsu/notifications",
-        Notification.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
         throttle=throttle,
         silent=silent,
@@ -498,16 +495,6 @@ def push_project_data(
     )
 
     failed += _push_query(
-        "/import/kitsu/comments",
-        Comment.query.join(Task, Comment.object_id == Task.id).filter(
-            Task.project_id == project_id
-        ),
-        batch_size=batch_size,
-        throttle=throttle,
-        silent=silent,
-        relations=True,
-    )
-    failed += _push_query(
         "/import/kitsu/preview-files",
         PreviewFile.query.join(Task).filter(Task.project_id == project_id),
         batch_size=batch_size,
@@ -518,6 +505,17 @@ def push_project_data(
         # the field, so that the FK does not make the batch fail on the
         # target.
         strip_fields=["source_file_id"],
+    )
+    # A comment points to its previews.
+    failed += _push_query(
+        "/import/kitsu/comments",
+        Comment.query.join(Task, Comment.object_id == Task.id).filter(
+            Task.project_id == project_id
+        ),
+        batch_size=batch_size,
+        throttle=throttle,
+        silent=silent,
+        relations=True,
     )
 
     failed += _push_query(
@@ -544,6 +542,14 @@ def push_project_data(
         throttle=throttle,
         silent=silent,
         relations=True,
+    )
+    # A notification points to a comment or to a playlist.
+    failed += _push_query(
+        "/import/kitsu/notifications",
+        Notification.query.join(Task).filter(Task.project_id == project_id),
+        batch_size=batch_size,
+        throttle=throttle,
+        silent=silent,
     )
     failed += _push_query(
         "/import/kitsu/build-jobs",

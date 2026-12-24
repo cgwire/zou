@@ -128,13 +128,14 @@ class SamlRoutesTestCase(ApiDBTestCase):
 
         response = self.app.get("auth/saml/login")
         cookie = response.headers["Set-Cookie"]
+        name = f"saml-request-{request_id}"
+        self.assertTrue(cookie.startswith(f"{name}=true;"), cookie)
         for attribute in ("Secure", "HttpOnly", "SameSite=None"):
             self.assertIn(attribute, cookie)
         relay_state = client.prepare_for_authenticate.call_args.kwargs[
             "relay_state"
         ]
         # The browser of a victim gets the answer to the login of an attacker.
-        name = f"saml-request-{request_id}"
         self.app.delete_cookie(name)
         response = post_sso(request_id, RelayState=relay_state)
         self.assertEqual(response.status_code, 400)

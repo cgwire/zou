@@ -57,6 +57,31 @@ class TimeSpentTestCase(ApiDBTestCase):
         self.post("data/time-spents", data, 400)
         self.assertEqual(len(self.get("data/time-spents")), 3)
 
+    def test_a_duration_that_is_not_finite_or_too_long_is_refused(self):
+        """
+        As on the task routes: an infinite duration makes the duration of
+        the task infinite, and the quotas of its task type fail.
+        """
+        time_spent = self.get_first("data/time-spents")
+        task_duration = Task.get(self.task.id).duration
+        data = {
+            "person_id": self.person.id,
+            "task_id": self.task.id,
+            "date": "2017-09-23",
+        }
+        for duration in ["inf", "nan", 1e308]:
+            with self.subTest(duration=duration):
+                self.post(
+                    "data/time-spents", {**data, "duration": duration}, 400
+                )
+                self.put(
+                    f"data/time-spents/{time_spent['id']}",
+                    {"duration": duration},
+                    400,
+                )
+        self.assertEqual(len(self.get("data/time-spents")), 3)
+        self.assertEqual(Task.get(self.task.id).duration, task_duration)
+
     def test_update_time_spent(self):
         time_spent = self.get_first("data/time-spents")
         data = {"duration": 7200}

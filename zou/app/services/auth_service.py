@@ -1126,19 +1126,19 @@ def create_auth_tokens(identity, additional_claims=None):
     return access_token, refresh_token
 
 
-def create_app_login_code(person_id, code_challenge, skip_2fa_setup=False):
+def create_app_login_code(session, code_challenge):
     """
     Store a one-time browser login code for the given PKCE challenge, and
-    return it. It stays valid for APP_LOGIN_CODE_TTL seconds.
+    return it. It stays valid for APP_LOGIN_CODE_TTL seconds, while the
+    session that asks for it (the payload of its access token) is valid.
     """
     code = secrets.token_urlsafe(32)
     auth_tokens_store.add(
         f"app-login-code-{code}",
         json.dumps(
             {
-                "person_id": person_id,
+                "session": session,
                 "code_challenge": code_challenge,
-                "skip_2fa_setup": skip_2fa_setup,
             }
         ),
         ttl=APP_LOGIN_CODE_TTL,
@@ -1152,6 +1152,7 @@ def exchange_app_login_code(code, code_verifier):
     token pair. Return None if one of these conditions is true:
     - the code is unknown or expired
     - the verifier does not match its challenge
+    - the session that asked for the code is revoked
     - the person is inactive.
     """
     key = f"app-login-code-{code}"
@@ -1172,15 +1173,20 @@ def exchange_app_login_code(code, code_verifier):
     if not hmac.compare_digest(challenge, data["code_challenge"]):
         return None
 
+    # A code made before an upgrade from 1.2.0 or older has no session.
+    session = data.get("session")
+    if session is None or auth_tokens_store.is_session_revoked(session):
+        return None
+
     try:
-        person = persons_service.get_person(data["person_id"])
+        person = persons_service.get_person(session["sub"])
     except PersonNotFoundException:
         return None
     if not person["active"]:
         return None
 
     additional_claims = {"identity_type": "person"}
-    if data["skip_2fa_setup"]:
+    if session.get("skip_2fa_setup"):
         additional_claims["skip_2fa_setup"] = True
     access_token, refresh_token = create_auth_tokens(
         person["id"], additional_claims

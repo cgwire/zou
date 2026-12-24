@@ -251,7 +251,9 @@ class AssetAssetsResource(MethodView):
         asset = assets_service.get_asset(asset_id)
         permissions_service.check_project_access(asset["project_id"])
         permissions_service.check_entity_access(asset_id)
-        return breakdown_service.get_entity_casting(asset_id)
+        return permissions_service.mask_metadata(
+            "Asset", breakdown_service.get_entity_casting(asset_id)
+        )
 
 
 class AssetTasksResource(MethodView, ArgsMixin):

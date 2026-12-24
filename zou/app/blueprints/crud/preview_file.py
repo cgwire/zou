@@ -4,7 +4,11 @@ from sqlalchemy.exc import IntegrityError, StatementError
 
 from zou.app.blueprints.crud.base import BaseModelResource, BaseModelsResource
 from zou.app.exceptions import WrongParameterException
-from zou.app.models.preview_file import PreviewFile
+from zou.app.models.preview_file import (
+    STATUSES,
+    VALIDATION_STATUSES,
+    PreviewFile,
+)
 from zou.app.services import (
     deletion_service,
     files_service,
@@ -21,6 +25,19 @@ SPECS = load_specs(__file__, "openapi/preview_file.yml")
 # The assignee of a task uploads its previews, the managers and the
 # supervisors review them.
 REVIEW_FIELDS = ["annotations", "person_id", "validation_status"]
+
+
+def check_statuses(data):
+    """
+    If data has a status or a validation status that is not in the choices,
+    raise WrongParameterException.
+    """
+    for field, choices in (
+        ("status", STATUSES),
+        ("validation_status", VALIDATION_STATUSES),
+    ):
+        if field in data and data[field] not in [key for key, _ in choices]:
+            raise WrongParameterException(f"Invalid {field}")
 
 
 class PreviewFilesResource(BaseModelsResource):
@@ -66,6 +83,9 @@ class PreviewFilesResource(BaseModelsResource):
 
     def check_read_permissions(self, options=None):
         return True
+
+    def check_creation_integrity(self, data):
+        check_statuses(data)
 
 
 class PreviewFileResource(BaseModelResource):
@@ -128,6 +148,11 @@ class PreviewFileResource(BaseModelResource):
         for field in REVIEW_FIELDS:
             if field in data and data[field] != preview_file[field]:
                 raise permissions.PermissionDenied
+
+    def update_data(self, data, instance_id):
+        data = super().update_data(data, instance_id)
+        check_statuses(data)
+        return data
 
     def pre_update(self, instance_dict, data):
         """

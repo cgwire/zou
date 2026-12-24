@@ -74,4 +74,11 @@ class TimeSpentSchema(BaseSchema):
     Body to create or update the time spent on a task.
     """
 
-    duration: float = Field(..., gt=0, description="Duration in minutes")
+    # The limit is one year: it only keeps the sums finite.
+    duration: float = Field(
+        ...,
+        gt=0,
+        le=365 * 24 * 60,
+        allow_inf_nan=False,
+        description="Duration in minutes",
+    )

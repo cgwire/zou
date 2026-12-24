@@ -43,6 +43,15 @@ class SalaryScaleTestCase(ApiDBTestCase):
         self.assertEqual(salary_scale_again["salary"], 640)
         self.put_404(f"data/salary-scales/{fields.gen_uuid()}", {"salary": 1})
 
+    def test_an_unknown_position_or_seniority_is_refused(self):
+        self.generate_fixture_department()
+        salary_scale = self.get_first("data/salary-scales")
+        path = f"data/salary-scales/{salary_scale['id']}"
+        for field in ["position", "seniority"]:
+            with self.subTest(field=field):
+                self.put(path, {field: "Lead"}, 400)
+        self.assertEqual(self.get(path), salary_scale)
+
     def test_delete_salary_scale(self):
         self.generate_fixture_department()
         salary_scale = self.get_first("data/salary-scales")

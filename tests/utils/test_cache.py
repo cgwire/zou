@@ -3,6 +3,8 @@ import unittest
 import uuid
 from unittest import mock
 
+import redis
+
 from zou.app.utils import cache
 
 
@@ -63,3 +65,15 @@ class CacheTestCase(unittest.TestCase):
         self.assertNotEqual(
             result_after_str_invalidation, result_after_uuid_invalidation
         )
+
+
+class CacheConfigTestCase(unittest.TestCase):
+    def test_the_memory_replaces_a_redis_that_does_not_answer(self):
+        for error in [redis.ConnectionError, redis.TimeoutError]:
+            with self.subTest(error=error.__name__), mock.patch.object(
+                cache.config, "CACHE_TYPE", None
+            ), mock.patch.object(cache.redis_client, "get_client") as client:
+                client.return_value.ping.side_effect = error()
+                self.assertEqual(
+                    cache.get_cache_config(), {"CACHE_TYPE": "simple"}
+                )

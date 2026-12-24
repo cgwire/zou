@@ -897,6 +897,29 @@ class ProjectBudgetRoutesTestCase(ApiDBTestCase):
         self.assertEqual(result["months_duration"], 6)
         self.assertEqual(result["department_id"], str(self.department.id))
 
+    def test_an_unknown_position_or_seniority_is_refused(self):
+        self.generate_fixture_department()
+        budget = self._create_budget("Unknown Codes")
+        path = (
+            f"/data/projects/{self.project_id}/budgets/{budget['id']}/entries"
+        )
+        data = {
+            "department_id": str(self.department.id),
+            "start_date": "2024-01-01",
+            "months_duration": 6,
+            "daily_salary": 500,
+            "position": "lead",
+            "seniority": None,
+        }
+        entry = self.post(path, data, 200)
+        for field in ["position", "seniority"]:
+            with self.subTest(field=field):
+                self.post(path, {**data, field: "Lead"}, 400)
+                self.put(f"{path}/{entry['id']}", {field: "Lead"}, 400)
+        self.assertEqual(
+            [held["position"] for held in self.get(path)], ["lead"]
+        )
+
     def test_delete_budget_entry(self):
         self.generate_fixture_department()
         budget = self._create_budget("Delete Entry Budget")

@@ -467,9 +467,7 @@ class AppLoginCodeResource(MethodView):
         """
         body = validation.validate_request_body(AppLoginCodeSchema)
         code = auth_service.create_app_login_code(
-            persons_service.get_current_user()["id"],
-            body.code_challenge,
-            bool(get_jwt().get("skip_2fa_setup")),
+            get_jwt(), body.code_challenge
         )
         return {"code": code}, 201
 
@@ -1431,8 +1429,8 @@ class SAMLLoginResource(MethodView):
         redirect_url = None
 
         # Select the IdP URL to send the AuthN request to
-        for key, value in info["headers"]:
-            if key == "Location":
+        for header, value in info["headers"]:
+            if header == "Location":
                 redirect_url = value
 
         response = make_response(redirect(redirect_url, code=302))

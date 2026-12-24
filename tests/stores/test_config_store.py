@@ -317,11 +317,16 @@ class ConfigStoreTestCase(ApiDBTestCase):
         Without Redis, the getters return the environment values and the
         sync at startup does not fail.
         """
-        down = mock.Mock()
-        down.get.side_effect = redis.ConnectionError("down")
-        down.set.side_effect = redis.ConnectionError("down")
-        with mock.patch.object(config_store, "config_store", down):
-            self.assertEqual(config_store.get_user_limit(), config.USER_LIMIT)
-            self.assertEqual(
-                config_store.sync_config()["user_limit"], config.USER_LIMIT
-            )
+        for error in [redis.ConnectionError, redis.TimeoutError]:
+            down = mock.Mock()
+            down.get.side_effect = error("down")
+            down.set.side_effect = error("down")
+            with self.subTest(error=error.__name__), mock.patch.object(
+                config_store, "config_store", down
+            ):
+                self.assertEqual(
+                    config_store.get_user_limit(), config.USER_LIMIT
+                )
+                self.assertEqual(
+                    config_store.sync_config()["user_limit"], config.USER_LIMIT
+                )

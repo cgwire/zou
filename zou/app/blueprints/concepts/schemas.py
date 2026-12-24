@@ -18,7 +18,7 @@ class NewConceptSchema(BaseSchema):
     name: str = Field(..., min_length=1, description="The concept name")
     data: Optional[dict] = None
     description: Optional[str] = None
-    entity_concept_links: List[dict] = Field(default=[])
+    entity_concept_links: List[IdStr] = Field(default=[])
     parent_id: Optional[IdStr] = Field(
         default=None, description="The concept folder to create it in"
     )

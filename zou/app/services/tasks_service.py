@@ -566,18 +566,15 @@ def get_comment_by_preview_file_id(preview_file_id):
 
 def get_tasks_for_entity_and_task_type(entity_id, task_type_id):
     """
-    Return all tasks of the given entity for the given task type.
+    Return all tasks of the given entity for the given task type. The
+    automations use them too: a route removes what the caller must not see.
     """
     tasks = (
         Task.query.filter_by(entity_id=entity_id, task_type_id=task_type_id)
         .order_by(Task.name)
         .all()
     )
-    if not tasks:
-        return []
-    return entities_service.blank_tasks_for_current_user(
-        Task.serialize_list(tasks), tasks[0].project_id
-    )
+    return Task.serialize_list(tasks)
 
 
 def get_tasks_for_project_and_task_type(project_id, task_type_id):
