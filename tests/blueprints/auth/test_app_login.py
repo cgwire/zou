@@ -1,6 +1,8 @@
 import base64
 import hashlib
+import json
 import secrets
+import time
 from unittest import mock
 
 from tests.base import ApiDBTestCase
@@ -8,6 +10,7 @@ from zou.app.models.login_log import LoginLog
 from zou.app.models.person import Person
 from zou.app.services import auth_service, persons_service
 from zou.app.stores import auth_tokens_store
+from zou.app.utils import auth
 
 BROWSER_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_10_1)"
@@ -117,6 +120,36 @@ class AppLoginTestCase(ApiDBTestCase):
         Person.get(self.user["id"]).update({"active": False})
         persons_service.clear_person_cache()
         self.assertEqual(self.exchange(code).status_code, 400)
+
+    def test_a_password_change_refuses_the_pending_code(self):
+        code = self.mint()
+        with mock.patch.object(
+            auth_tokens_store.time, "time", return_value=time.time() + 30
+        ):
+            persons_service.update_password(
+                self.user["email"], auth.encrypt_password("87654321")
+            )
+        self.assertEqual(self.exchange(code).status_code, 400)
+
+    def test_a_logout_refuses_the_pending_code(self):
+        code = self.mint()
+        response = self.app.get("auth/logout", headers=self.base_headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.exchange(code).status_code, 400)
+
+    def test_a_code_without_session_is_refused(self):
+        auth_tokens_store.add(
+            "app-login-code-old",
+            json.dumps(
+                {
+                    "person_id": str(self.user["id"]),
+                    "code_challenge": self.challenge,
+                    "skip_2fa_setup": False,
+                }
+            ),
+            ttl=60,
+        )
+        self.assertEqual(self.exchange("old").status_code, 400)
 
     def test_bot_cannot_mint(self):
         bot = Person.create(

@@ -467,9 +467,7 @@ class AppLoginCodeResource(MethodView):
         """
         body = validation.validate_request_body(AppLoginCodeSchema)
         code = auth_service.create_app_login_code(
-            persons_service.get_current_user()["id"],
-            body.code_challenge,
-            bool(get_jwt().get("skip_2fa_setup")),
+            get_jwt(), body.code_challenge
         )
         return {"code": code}, 201
 
