@@ -179,7 +179,9 @@ class ShotAssetsResource(MethodView):
         shot = shots_service.get_shot(shot_id)
         permissions_service.check_project_access(shot["project_id"])
         permissions_service.check_entity_access(shot["id"])
-        return breakdown_service.get_entity_casting(shot_id)
+        return permissions_service.mask_metadata(
+            "Asset", breakdown_service.get_entity_casting(shot_id)
+        )
 
 
 class ShotTaskTypesResource(MethodView):
