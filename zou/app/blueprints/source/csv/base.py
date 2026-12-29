@@ -431,6 +431,67 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
             return None
         return self.read_cell(row, column, PRIORITY_FORMAT)
 
+    def prepare_task_statuses(self, project_id):
+        """
+        Load the task statuses, and the IDs of those that the production
+        offers: for all its task types, and for each one that has its own.
+        """
+        self.task_statuses = task_types_service.get_task_statuses()
+        self.production_status_ids = [
+            status["id"]
+            for status in projects_service.get_project_task_statuses(
+                project_id
+            )
+        ]
+        self.task_type_status_ids = (
+            projects_service.get_task_statuses_by_task_type(project_id)
+        )
+
+    def get_task_status_ids(self, cell, task_type_id):
+        """
+        Return the IDs of the task statuses that a cell stands for: first the
+        one to set, then those that a task keeps if it already has them. If no
+        status matches, raise RowException.
+
+        A cell holds the name or the short name of a status, in any case.
+        Several statuses can match, for example an archived one and its
+        replacement. The one to set is a status that the production offers,
+        then an active one, then the one with this exact short name, then with
+        this exact name. A status of the concepts is the last choice: these
+        imports have no concept. A task keeps a status that is as good as this
+        one, or that has this exact short name, as the exports write it.
+        """
+        task_statuses = [
+            status
+            for status in self.task_statuses
+            if cell.lower()
+            in (status["name"].lower(), status["short_name"].lower())
+        ]
+        if not task_statuses:
+            raise RowException(f"Task status not found for {cell}")
+        offered_ids = (
+            self.task_type_status_ids.get(task_type_id)
+            or self.production_status_ids
+        )
+
+        def get_rank(status):
+            # The flags can be null. An empty list of offered IDs means all.
+            return (
+                bool(status["for_concept"]),
+                status["id"] not in offered_ids,
+                bool(status["archived"]),
+                status["short_name"] != cell,
+                status["name"] != cell,
+            )
+
+        task_statuses.sort(key=get_rank)
+        best_rank = get_rank(task_statuses[0])
+        return [
+            status["id"]
+            for status in task_statuses
+            if get_rank(status) == best_rank or status["short_name"] == cell
+        ]
+
     def get_tasks_update(self, row, task_types):
         """
         Return the task changes of the row: one entry for each task type with a
@@ -440,16 +501,11 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
         tasks_update = []
         for task_type in task_types:
             task_status_name = row.get(task_type["name"], None)
-            task_status_id = None
+            task_status_ids = []
             if task_status_name not in [None, ""]:
-                for status_id, status_names in self.task_statuses.items():
-                    if task_status_name.lower() in status_names:
-                        task_status_id = status_id
-                        break
-                if task_status_id is None:
-                    raise RowException(
-                        f"Task status not found for {task_status_name}"
-                    )
+                task_status_ids = self.get_task_status_ids(
+                    task_status_name, task_type["id"]
+                )
 
             # An empty cell holds no comment, as a missing column does.
             task_comment_text = (
@@ -459,7 +515,7 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
             task_priority = self.get_priority(row, task_type["name"])
 
             creates_task = (
-                task_status_id is not None
+                len(task_status_ids) > 0
                 or task_comment_text is not None
                 or len(task_assignees) > 0
             )
@@ -467,7 +523,7 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
                 tasks_update.append(
                     {
                         "task_type_id": task_type["id"],
-                        "task_status_id": task_status_id,
+                        "task_status_ids": task_status_ids,
                         "comment": task_comment_text,
                         "assignees": task_assignees,
                         "priority": task_priority,
@@ -489,18 +545,22 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
                 tasks_service.assign_task(
                     task["id"], person_id, self.current_user_id
                 )
-        # The status guard needs the explicit None check: an entry created
-        # for its assignations alone must not post an empty comment at the
-        # default status.
-        if task_update["comment"] is not None or (
-            task_update["task_status_id"] is not None
-            and task_update["task_status_id"] != task["task_status_id"]
+        # A row without a status, or with a cell that stands for the status of
+        # the task, keeps it: it posts no empty comment.
+        current_status_id = task["task_status_id"]
+        task_status_ids = task_update["task_status_ids"]
+        task_status_id = current_status_id
+        if task_status_ids and current_status_id not in task_status_ids:
+            task_status_id = task_status_ids[0]
+        if (
+            task_update["comment"] is not None
+            or task_status_id != current_status_id
         ):
             try:
                 comments_service.create_comment(
                     self.current_user_id,
                     task["id"],
-                    task_update["task_status_id"] or task["task_status_id"],
+                    task_status_id,
                     task_update["comment"] or "",
                     [],
                     {},

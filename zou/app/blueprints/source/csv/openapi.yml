@@ -3,18 +3,21 @@ AssetsCsvImportResource_post:
   tags:
     - Import
   description: Create assets in a project from a CSV file. A line can also set
-    the metadata of an asset, and the status, a comment, the assignees, and the
-    priority of its tasks. Assignees are added to the people a task already
-    has. The priority column of a task type, such as Modeling priority, takes a
-    whole number from 0 to 3. An empty cell keeps the priority. If a metadata
-    column has the same name, the cell sets the metadata. Send the CSV file in
-    a multipart form. The route finds the separator of the file. Each line is
-    imported in order. If a line is not valid, the import stops. Without
-    update=true, an asset that exists is not changed, but the route creates the
-    tasks it misses. The route creates the tasks that the workflow of the asset
-    type accepts. A status, a comment, or an assignee can also create a task
-    out of this workflow. A priority alone cannot. You must be a manager of the
-    project.
+    the metadata of an asset, and the status, a comment, the assignees, and
+    the priority of its tasks. Assignees are added to the people a task
+    already has. The status of a task is given by name or short name. If
+    several task statuses match, the route takes one that the project offers,
+    then an active one. A task keeps its status if the cell holds its exact
+    short name. The priority column of a task type, such as Modeling priority,
+    takes a whole number from 0 to 3. An empty cell keeps the priority. If a
+    metadata column has the same name, the cell sets the metadata. Send the
+    CSV file in a multipart form. The route finds the separator of the file.
+    Each line is imported in order. If a line is not valid, the import stops.
+    Without update=true, an asset that exists is not changed, but the route
+    creates the tasks it misses. The route creates the tasks that the workflow
+    of the asset type accepts. A status, a comment, or an assignee can also
+    create a task out of this workflow. A priority alone cannot. You must be a
+    manager of the project.
   parameters:
     - in: path
       name: project_id
@@ -170,14 +173,17 @@ EditsCsvImportResource_post:
     name of the edit. It can also give its episode (TV shows only, the route
     creates the missing episodes), its description, its metadata, and the
     status, a comment, the assignees, and the priority of its tasks. Assignees
-    are added to the people a task already has. The priority column of a task
-    type, such as Edit priority, takes a whole number from 0 to 3. An empty
-    cell keeps the priority. A priority alone does not create a missing task.
-    If a metadata column has the same name, the cell sets the metadata. Send
-    the CSV file in a multipart form. The route finds the separator of the
-    file. Each line is imported in order. If a line is not valid, the import
-    stops. Without update=true, the lines of the entities that exist are
-    skipped. You must be a manager of the project.
+    are added to the people a task already has. The status of a task is given
+    by name or short name. If several task statuses match, the route takes one
+    that the project offers, then an active one. A task keeps its status if
+    the cell holds its exact short name. The priority column of a task type,
+    such as Edit priority, takes a whole number from 0 to 3. An empty cell
+    keeps the priority. A priority alone does not create a missing task. If a
+    metadata column has the same name, the cell sets the metadata. Send the
+    CSV file in a multipart form. The route finds the separator of the file.
+    Each line is imported in order. If a line is not valid, the import stops.
+    Without update=true, the lines of the entities that exist are skipped. You
+    must be a manager of the project.
   parameters:
     - in: path
       name: project_id
@@ -269,8 +275,11 @@ EpisodesCsvImportResource_post:
     (running, complete, standby, or canceled, in any case; running when the
     cell is empty on a new episode), its metadata, and the status, a comment,
     the assignees, and the priority of its tasks. Assignees are added to the
-    people a task already has. The priority column of a task type, such as
-    Script priority, takes a whole number from 0 to 3. An empty cell keeps the
+    people a task already has. The status of a task is given by name or short
+    name. If several task statuses match, the route takes one that the project
+    offers, then an active one. A task keeps its status if the cell holds its
+    exact short name. The priority column of a task type, such as Script
+    priority, takes a whole number from 0 to 3. An empty cell keeps the
     priority. A priority alone does not create a missing task. If a metadata
     column has the same name, the cell sets the metadata. Send the CSV file in
     a multipart form. The route finds the separator of the file. Each line is
@@ -481,9 +490,12 @@ SequencesCsvImportResource_post:
     missing episodes). Outside a TV show, the Episode column must stay empty.
     A line can also give the description and the metadata of the sequence, and
     the status, a comment, the assignees, and the priority of its tasks.
-    Assignees are added to the people a task already has. The priority column
-    of a task type, such as Storyboard priority, takes a whole number from 0
-    to 3. An empty cell keeps the priority. A priority alone does not create a
+    Assignees are added to the people a task already has. The status of a task
+    is given by name or short name. If several task statuses match, the route
+    takes one that the project offers, then an active one. A task keeps its
+    status if the cell holds its exact short name. The priority column of a
+    task type, such as Storyboard priority, takes a whole number from 0 to 3.
+    An empty cell keeps the priority. A priority alone does not create a
     missing task. If a metadata column has the same name, the cell sets the
     metadata. Send the CSV file in a multipart form. The route finds the
     separator of the file. Each line is imported in order. If a line is not
@@ -579,7 +591,10 @@ ShotsCsvImportResource_post:
     episode, the sequence, the frames, and the metadata of a shot, and the
     status, a comment, the assignees, and the priority of its tasks. Assignees
     are added to the people a task already has. The route creates the missing
-    episodes and sequences. The priority column of a task type, such as Layout
+    episodes and sequences. The status of a task is given by name or short
+    name. If several task statuses match, the route takes one that the project
+    offers, then an active one. A task keeps its status if the cell holds its
+    exact short name. The priority column of a task type, such as Layout
     priority, takes a whole number from 0 to 3. An empty cell keeps the
     priority. A priority alone does not create a missing task. If a metadata
     column has the same name, the cell sets the metadata. Send the CSV file in

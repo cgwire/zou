@@ -8,7 +8,6 @@ from zou.app.services import (
     projects_service,
     shots_service,
 )
-from zou.app.services.task_types_service import get_task_statuses
 from zou.app.services.tasks_service import (
     create_task,
     create_tasks,
@@ -76,10 +75,7 @@ class BaseCsvEntityImportResource(BaseCsvProjectImportResource):
                 project_id, self.entity_type_name
             )
         ]
-        self.task_statuses = {
-            status["id"]: [status[n].lower() for n in ("name", "short_name")]
-            for status in get_task_statuses()
-        }
+        self.prepare_task_statuses(project_id)
         self.current_user_id = persons_service.get_current_user()["id"]
 
     def create_and_update_tasks(self, tasks_update, entity, creation=False):

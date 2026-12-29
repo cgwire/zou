@@ -5,7 +5,13 @@ from tests.base import ApiDBTestCase
 from zou.app.models.comment import Comment
 from zou.app.models.metadata_descriptor import MetadataDescriptor
 from zou.app.models.task import Task
-from zou.app.services import edits_service, projects_service, shots_service
+from zou.app.models.task_status import TaskStatus
+from zou.app.services import (
+    edits_service,
+    projects_service,
+    shots_service,
+    task_types_service,
+)
 
 
 class ImportCsvEditsTestCase(ApiDBTestCase):
@@ -167,6 +173,137 @@ class ImportCsvEditsTestCase(ApiDBTestCase):
         self.assertEqual(
             sorted(comment.text for comment in Comment.query.all()),
             ["", "Approved"],
+        )
+
+    def generate_namesake_task_statuses(self):
+        """
+        Create an edit with its task, and statuses that share a name, the
+        wrong ones first: the database returns them in this order. Return the
+        IDs of the statuses by short name.
+        """
+        self.enable_edit_tasks()
+        self.upload_file(self.path, self.write_csv("Name\nOpening\n"))
+        task_statuses = {
+            short_name: TaskStatus.create(
+                name=name, short_name=short_name, color="#FFFFFF", **values
+            )
+            for name, short_name, values in (
+                ("Approved", "approved", {"for_concept": True}),
+                ("Retake", "retake", {"archived": True}),
+                ("WIP", "IN", {"archived": True}),
+                ("OK", "okay", {}),
+                ("Delivered", "ok", {}),
+                ("READY", "ready", {}),
+                ("Retake", "RTK", {}),
+                ("Done", "OK", {}),
+                ("Wip", "wip", {}),
+                ("Approved", "APP", {}),
+                ("Ready", "RDY", {}),
+                ("Review", "REV", {}),
+                ("Review", "REV2", {}),
+            )
+        }
+        # The statuses older than these columns hold no value in them.
+        task_statuses["wip"].update({"archived": None, "for_concept": None})
+        task_types_service.clear_task_status_cache(
+            str(task_statuses["wip"].id)
+        )
+        return {
+            short_name: str(task_status.id)
+            for short_name, task_status in task_statuses.items()
+        }
+
+    def import_status(self, task_status_id, cell, comment=""):
+        """
+        Give the status to the task, then import the two cells with the update
+        option. Return the short name of the status that the task gets.
+        """
+        task = Task.query.one()
+        task.update({"task_status_id": task_status_id})
+        self.upload_file(
+            f"{self.path}?update=true",
+            self.write_csv(
+                f"Name,Edit,Edit comment\nOpening,{cell},{comment}\n"
+            ),
+        )
+        return TaskStatus.get(Task.get(task.id).task_status_id).short_name
+
+    def test_a_status_cell_finds_the_active_status_among_namesakes(self):
+        task_statuses = self.generate_namesake_task_statuses()
+        for current, cell, expected in (
+            ("wip", "Retake", "RTK"),
+            ("wip", "retake", "RTK"),
+            ("retake", "Retake", "RTK"),
+            ("RTK", "WIP", "wip"),
+            # An archived status that has no active namesake.
+            ("wip", "IN", "IN"),
+            # The status of the concepts has the short name.
+            ("wip", "approved", "APP"),
+            # The short name of a status is the name of another one, and the
+            # short name of a third one in another case.
+            ("wip", "OK", "OK"),
+            # Another status has this name and this short name in another case.
+            ("ready", "Ready", "RDY"),
+        ):
+            with self.subTest(current=current, cell=cell):
+                self.assertEqual(
+                    self.import_status(task_statuses[current], cell), expected
+                )
+
+    def test_a_status_cell_finds_a_status_of_the_production_first(self):
+        task_statuses = self.generate_namesake_task_statuses()
+        for short_name in ("retake", "RTK"):
+            projects_service.add_task_status_setting(
+                self.project.id, task_statuses[short_name]
+            )
+            self.assertEqual(
+                self.import_status(task_statuses["wip"], "Retake"), short_name
+            )
+
+        # The production lists a status of the concepts for its concepts only.
+        projects_service.add_task_status_setting(
+            self.project.id, task_statuses["approved"]
+        )
+        self.assertEqual(
+            self.import_status(task_statuses["wip"], "Approved"), "APP"
+        )
+
+        # The task type has its own list.
+        projects_service.set_task_type_task_statuses(
+            self.project.id,
+            str(self.task_type_edit.id),
+            [task_statuses["retake"]],
+        )
+        self.assertEqual(
+            self.import_status(task_statuses["wip"], "Retake"), "retake"
+        )
+
+    def test_a_task_keeps_the_status_that_its_cell_stands_for(self):
+        task_statuses = self.generate_namesake_task_statuses()
+        for short_name, cell in (
+            # The exports write the short name.
+            ("retake", "retake"),
+            ("approved", "approved"),
+            ("RTK", "RTK"),
+            ("wip", "wip"),
+            # Two active statuses have this name.
+            ("REV", "Review"),
+            ("REV2", "Review"),
+        ):
+            with self.subTest(short_name=short_name, cell=cell):
+                self.assertEqual(
+                    self.import_status(task_statuses[short_name], cell),
+                    short_name,
+                )
+        self.assertEqual(Comment.query.all(), [])
+
+        # A comment does not move the task either.
+        self.assertEqual(
+            self.import_status(task_statuses["retake"], "retake", "Too dark"),
+            "retake",
+        )
+        self.assertEqual(
+            [comment.text for comment in Comment.query.all()], ["Too dark"]
         )
 
     def test_a_status_not_available_for_the_task_type_stops_the_import(self):
