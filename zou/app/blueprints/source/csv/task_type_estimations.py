@@ -454,24 +454,6 @@ class TaskTypeEstimationsCsvImportResource(BaseCsvProjectImportResource):
                         f"({days[later_field]})"
                     )
 
-    def read_cell(self, row, column, value_format):
-        """
-        Return the parsed value of a cell, or None if the cell is empty. If the
-        value does not parse, refuse it with the name of its column and the
-        expected form.
-        """
-        value = (row.get(column) or "").strip()
-        if value == "":
-            return None
-        parse, expected = value_format
-        try:
-            return parse(value)
-        except ValueError:
-            raise RowException(
-                f"Invalid value in column '{column}': '{value}' "
-                f"(expected {expected})"
-            )
-
     def get_estimation_minutes(self, estimation):
         """
         Return in minutes an estimation in the unit that Kitsu uses to show and
