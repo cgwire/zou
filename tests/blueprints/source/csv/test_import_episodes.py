@@ -384,3 +384,18 @@ class ImportCsvEpisodesTestCase(ApiDBTestCase):
             sorted(str(person.id) for person in Task.query.one().assignees),
             sorted([str(self.person.id), self.user["id"]]),
         )
+
+    def test_import_sets_the_priority_of_a_task(self):
+        task_type = TaskType.create(
+            name="Script",
+            short_name="scr",
+            color="#FFFFFF",
+            for_entity="Episode",
+        )
+        projects_service.add_task_type_setting(self.project.id, task_type.id)
+        for priority in (2, 0):
+            self.upload_file(
+                f"{self.path}?update=true",
+                self.write_csv(f"Name,Script priority\nE01,{priority}\n"),
+            )
+            self.assertEqual(Task.query.one().priority, priority)

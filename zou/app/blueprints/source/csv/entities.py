@@ -87,7 +87,8 @@ class BaseCsvEntityImportResource(BaseCsvProjectImportResource):
         Apply the task changes of the row:
         - create the missing tasks,
         - add the assignees,
-        - post a comment for a new status or a comment.
+        - post a comment for a new status or a comment,
+        - set the priority.
         On creation, create a task for each task type of the project. If the
         row has no task change, do nothing: run_import creates these tasks.
         """

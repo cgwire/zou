@@ -1,6 +1,7 @@
 import csv
 import io
 import os
+import re
 import uuid
 
 from flask import current_app, request
@@ -57,6 +58,20 @@ SINGLE_COLUMN_DELIMITER = "\x1f"
 
 class SingleColumnDialect(csv.excel):
     delimiter = SINGLE_COLUMN_DELIMITER
+
+
+def parse_priority(value):
+    """
+    Return the value as a task priority. If it is not a whole number from 0 to
+    3, raise ValueError. Accept 2.0 too: pandas writes the whole numbers this
+    way when their column has empty cells.
+    """
+    if not re.fullmatch(r"[0-3](\.0+)?", value):
+        raise ValueError(value)
+    return int(value[0])
+
+
+PRIORITY_FORMAT = (parse_priority, "a whole number from 0 to 3")
 
 
 class BaseCsvImportResource(MethodView, ArgsMixin):
@@ -405,11 +420,22 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
             if name.strip() != ""
         ]
 
+    def get_priority(self, row, task_type_name):
+        """
+        Return the priority of the "<task type> priority" cell, or None if the
+        cell is empty or absent. A metadata descriptor can have the name of
+        this column: the cell is then its value, not a priority.
+        """
+        column = f"{task_type_name} priority"
+        if column in self.descriptor_fields:
+            return None
+        return self.read_cell(row, column, PRIORITY_FORMAT)
+
     def get_tasks_update(self, row, task_types):
         """
         Return the task changes of the row: one entry for each task type with a
-        filled status, comment or assignation cell. If a status is unknown,
-        raise RowException.
+        filled status, comment, assignation or priority cell. If a status is
+        unknown or a priority is not valid, raise RowException.
         """
         tasks_update = []
         for task_type in task_types:
@@ -430,18 +456,22 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
                 row.get(f"{task_type['name']} comment", None) or None
             )
             task_assignees = self.get_assignation_ids(row, task_type["name"])
+            task_priority = self.get_priority(row, task_type["name"])
 
-            if (
+            creates_task = (
                 task_status_id is not None
                 or task_comment_text is not None
-                or task_assignees
-            ):
+                or len(task_assignees) > 0
+            )
+            if creates_task or task_priority is not None:
                 tasks_update.append(
                     {
                         "task_type_id": task_type["id"],
                         "task_status_id": task_status_id,
                         "comment": task_comment_text,
                         "assignees": task_assignees,
+                        "priority": task_priority,
+                        "creates_task": creates_task,
                     }
                 )
 
@@ -449,8 +479,8 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
 
     def apply_task_update(self, task, task_update):
         """
-        Add the assignees of the task update to the task, and post a
-        comment for a new status or a comment.
+        Add the assignees of the task update to the task, post a comment for a
+        new status or a comment, and set the priority if it changes.
         """
         # Assignations only add people: an import never removes one.
         already_assigned = set(task.get("assignees") or [])
@@ -478,21 +508,27 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
                 )
             except WrongParameterException as e:
                 raise RowException(str(e))
+        priority = task_update["priority"]
+        # A null priority counts as 0.
+        if priority is not None and priority != (task["priority"] or 0):
+            tasks_service.update_task(task["id"], {"priority": priority})
 
     def apply_tasks_update(self, tasks_map, tasks_update, entity):
         """
         Apply each task change of the row to the task of its task type, in the
         given map of task type IDs to tasks. A task type without a task gets
-        one: a filled cell can name a task type out of the workflow.
+        one: a filled cell can name a task type out of the workflow. A priority
+        alone does not create the task.
         """
         for task_update in tasks_update:
             task_type_id = task_update["task_type_id"]
-            if task_type_id not in tasks_map:
+            if task_type_id not in tasks_map and task_update["creates_task"]:
                 tasks_map[task_type_id] = tasks_service.create_task(
                     task_types_service.get_task_type(task_type_id),
                     entity.serialize(),
                 )
-            task = tasks_map[task_type_id]
-            # None: another request created the task meanwhile.
+            task = tasks_map.get(task_type_id)
+            # None: another request created the task meanwhile, or the row has
+            # only a priority for a task that does not exist.
             if task is not None:
                 self.apply_task_update(task, task_update)

@@ -228,3 +228,18 @@ class ImportCsvSequencesTestCase(ApiDBTestCase):
             ],
             [(episode["id"], task_type.id)],
         )
+
+    def test_import_sets_the_priority_of_a_task(self):
+        task_type = TaskType.create(
+            name="Storyboard",
+            short_name="sb",
+            color="#FFFFFF",
+            for_entity="Sequence",
+        )
+        projects_service.add_task_type_setting(self.project.id, task_type.id)
+        for priority in (2, 0):
+            self.upload_file(
+                f"{self.path}?update=true",
+                self.write_csv(f"Name,Storyboard priority\nSQ01,{priority}\n"),
+            )
+            self.assertEqual(Task.query.one().priority, priority)

@@ -102,7 +102,7 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
     ):
         """
         Create the workflow tasks of the entity. Then apply the statuses,
-        comments and assignations of the row.
+        comments, assignations and priorities of the row.
         """
         tasks_map = self.create_missing_tasks(
             entity, {} if asset_creation else None

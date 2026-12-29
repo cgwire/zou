@@ -3,6 +3,7 @@ import tempfile
 
 from tests.base import ApiDBTestCase
 from zou.app.models.comment import Comment
+from zou.app.models.metadata_descriptor import MetadataDescriptor
 from zou.app.models.task import Task
 from zou.app.services import edits_service, projects_service, shots_service
 
@@ -326,3 +327,189 @@ class ImportCsvEditsTestCase(ApiDBTestCase):
             [str(self.person.id)],
         )
         self.assertEqual(Comment.query.all(), [])
+
+    def enable_edit_tasks(self):
+        self.generate_fixture_task_type()
+        projects_service.add_task_type_setting(
+            self.project.id, self.task_type_edit.id
+        )
+
+    def get_priorities(self):
+        """
+        Return the priority of each task, by the name of its edit.
+        """
+        return {
+            edits_service.get_edit(str(task.entity_id))["name"]: task.priority
+            for task in Task.query.all()
+        }
+
+    def test_a_new_edit_gets_the_priority_of_its_line(self):
+        self.enable_edit_tasks()
+        self.upload_file(
+            self.path,
+            self.write_csv("Name,Edit priority\nOpening,2\nEnding,\n"),
+        )
+
+        self.assertEqual(self.get_priorities(), {"Opening": 2, "Ending": 0})
+        # A priority alone posts no comment at the default status.
+        self.assertEqual(Comment.query.all(), [])
+
+    def test_a_priority_reads_spaces_and_the_decimal_form_of_pandas(self):
+        self.enable_edit_tasks()
+        self.upload_file(
+            self.path,
+            self.write_csv("Name,Edit priority\nOpening, 3 \nEnding,2.0\n"),
+        )
+
+        self.assertEqual(self.get_priorities(), {"Opening": 3, "Ending": 2})
+
+    def test_a_priority_that_is_not_from_0_to_3_stops_the_import(self):
+        self.enable_edit_tasks()
+        for value in (
+            "High",
+            "4",
+            "-1",
+            "2.5",
+            "2,0",
+            "nan",
+            "inf",
+            "1e0",
+        ):
+            with self.subTest(value=value):
+                result = self.upload_file(
+                    self.path,
+                    self.write_csv(
+                        f'Name,Edit priority\nOpening,1\nEnding,"{value}"\n'
+                    ),
+                    code=400,
+                )
+                self.assertEqual(result["line_number"], 3)
+                self.assertEqual(result["imported_rows"], 1)
+                self.assertEqual(
+                    result["message"],
+                    f"Invalid value in column 'Edit priority': '{value}' "
+                    "(expected a whole number from 0 to 3)",
+                )
+                self.assertEqual(
+                    [
+                        edit["name"]
+                        for edit in edits_service.get_edits_for_project(
+                            str(self.project.id)
+                        )
+                    ],
+                    ["Opening"],
+                )
+
+    def test_an_update_overwrites_the_priority(self):
+        self.enable_edit_tasks()
+        self.upload_file(self.path, self.write_csv("Name\nOpening\n"))
+
+        for priority in (3, 0):
+            self.upload_file(
+                f"{self.path}?update=true",
+                self.write_csv(f"Name,Edit priority\nOpening,{priority}\n"),
+            )
+            self.assertEqual(self.get_priorities(), {"Opening": priority})
+
+    def test_an_empty_priority_cell_keeps_the_priority(self):
+        self.enable_edit_tasks()
+        self.upload_file(self.path, self.write_csv("Name\nOpening\n"))
+        updated = self.capture_events("task:update")
+
+        for priority in (3, 0, None):
+            Task.query.one().update({"priority": priority})
+            for content in (
+                "Name,Edit priority\nOpening,\n",
+                "Name,Description\nOpening,First\n",
+            ):
+                self.upload_file(
+                    f"{self.path}?update=true", self.write_csv(content)
+                )
+                self.assertEqual(self.get_priorities(), {"Opening": priority})
+        self.assertEqual(updated, [])
+
+    def test_a_zero_writes_nothing_on_a_null_priority(self):
+        self.enable_edit_tasks()
+        self.upload_file(self.path, self.write_csv("Name\nOpening\n"))
+        Task.query.one().update({"priority": None})
+        updated = self.capture_events("task:update")
+        self.upload_file(
+            f"{self.path}?update=true",
+            self.write_csv("Name,Edit priority\nOpening,0\n"),
+        )
+
+        self.assertEqual(self.get_priorities(), {"Opening": None})
+        self.assertEqual(updated, [])
+
+    def test_the_same_priority_again_updates_no_task(self):
+        self.enable_edit_tasks()
+        csv_path = self.write_csv("Name,Edit priority\nOpening,2\nEnding,0\n")
+        self.upload_file(self.path, csv_path)
+        updated = self.capture_events("task:update")
+        self.upload_file(f"{self.path}?update=true", csv_path)
+
+        self.assertEqual(self.get_priorities(), {"Opening": 2, "Ending": 0})
+        self.assertEqual(updated, [])
+
+    def test_a_priority_changes_nothing_without_update(self):
+        self.enable_edit_tasks()
+        self.upload_file(
+            self.path, self.write_csv("Name,Edit priority\nOpening,1\n")
+        )
+        for value in ("3", "High"):
+            self.upload_file(
+                self.path,
+                self.write_csv(f"Name,Edit priority\nOpening,{value}\n"),
+            )
+
+        self.assertEqual(self.get_priorities(), {"Opening": 1})
+
+    def test_a_priority_alone_does_not_create_a_missing_task(self):
+        self.generate_fixture_task_status_wip()
+        self.upload_file(self.path, self.write_csv("Name\nOpening\nEnding\n"))
+        self.enable_edit_tasks()
+
+        self.upload_file(
+            f"{self.path}?update=true",
+            self.write_csv("Name,Edit priority\nOpening,2\nEnding,1\n"),
+        )
+        self.assertEqual(Task.query.all(), [])
+
+        # A status or a comment creates it.
+        self.upload_file(
+            f"{self.path}?update=true",
+            self.write_csv(
+                "Name,Edit,Edit comment,Edit priority\n"
+                "Opening,wip,,2\n"
+                "Ending,,First pass,1\n"
+            ),
+        )
+        self.assertEqual(self.get_priorities(), {"Opening": 2, "Ending": 1})
+
+    def test_a_metadata_column_wins_over_a_priority_of_the_same_name(self):
+        self.enable_edit_tasks()
+        MetadataDescriptor.create(
+            project_id=self.project.id,
+            name="Edit priority",
+            data_type="string",
+            field_name="edit_priority",
+            entity_type="Edit",
+        )
+        self.upload_file(
+            self.path,
+            self.write_csv("Name,Edit priority\nOpening,High\nEnding,2\n"),
+        )
+
+        self.assertEqual(
+            {
+                edit["name"]: edit["data"]
+                for edit in edits_service.get_edits_for_project(
+                    str(self.project.id)
+                )
+            },
+            {
+                "Opening": {"edit_priority": "High"},
+                "Ending": {"edit_priority": "2"},
+            },
+        )
+        self.assertEqual(self.get_priorities(), {"Opening": 0, "Ending": 0})
