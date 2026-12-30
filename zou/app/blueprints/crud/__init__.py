@@ -119,6 +119,10 @@ from zou.app.blueprints.crud.schedule_item import (
     ScheduleItemResource,
     ScheduleItemsResource,
 )
+from zou.app.blueprints.crud.schedule_segment import (
+    ScheduleSegmentResource,
+    ScheduleSegmentsResource,
+)
 from zou.app.blueprints.crud.search_filter import (
     SearchFilterResource,
     SearchFiltersResource,
@@ -234,6 +238,8 @@ routes = [
     ("/data/search-filter-groups/<instance_id>", SearchFilterGroupResource),
     ("/data/schedule-items", ScheduleItemsResource),
     ("/data/schedule-items/<instance_id>", ScheduleItemResource),
+    ("/data/schedule-segments", ScheduleSegmentsResource),
+    ("/data/schedule-segments/<instance_id>", ScheduleSegmentResource),
     ("/data/news", NewssResource),
     ("/data/news/<instance_id>", NewsResource),
     ("/data/milestones", MilestonesResource),
