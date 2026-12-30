@@ -3,6 +3,8 @@ from unittest import mock
 from unittest.mock import patch
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import registry, relationship
 
 from tests.services.cases import DeletionTestCase
 from zou.app import db
@@ -184,6 +186,18 @@ class RemoveTaskTestCase(DeletionTestCase):
             TimeSpent.query.filter_by(task_id=self.task.id).count(), 1
         )
 
+    def test_a_failed_removal_keeps_the_plugin_references(self):
+        tickets = self.create_plugin_table("ticket", "task")
+        task_id = self.task.id
+        self.create_plugin_rows(tickets, task_id)
+        self.create_other_row("task", task_id)
+        self.spare_fixtures_from_rollbacks()
+
+        with self.assertRaises(IntegrityError):
+            deletion_service.remove_task(str(task_id), force=True)
+
+        self.assertEqual(self.get_plugin_rows(tickets), {task_id: task_id})
+
     def test_remove_task_force_when_another_request_deletes_it(self):
         self.generate_fixture_comment()
         task_id = str(self.task.id)
@@ -257,6 +271,33 @@ class RemoveTaskTestCase(DeletionTestCase):
         self.assertIsNone(Subscription.get(subscription_id))
         self.assertIsNone(Notification.get(comment_notification_id))
         self.assertIsNone(Notification.get(task_notification_id))
+
+    def test_remove_task_keeps_a_task_with_plugin_rows(self):
+        tickets = self.create_plugin_table("ticket", "task")
+        task_id = self.task.id
+        self.create_plugin_rows(tickets, task_id)
+        self.spare_fixtures_from_rollbacks()
+
+        with self.assertRaises(IntegrityError):
+            deletion_service.remove_task(str(task_id))
+
+        self.assertIsNotNone(Task.get(task_id))
+        self.assertEqual(self.get_plugin_rows(tickets), {task_id: task_id})
+
+    def test_remove_task_force_keeps_the_plugin_rows(self):
+        # Regression: a ticket on the task refused the removal, after the
+        # removal of the comments.
+        tickets = self.create_plugin_table("ticket", "task")
+        task_id = self.task.id
+        other_id = self.generate_fixture_task(name="other").id
+        self.create_plugin_rows(tickets, task_id, other_id)
+
+        deletion_service.remove_task(str(task_id), force=True)
+
+        self.assertIsNone(Task.get(task_id))
+        self.assertEqual(
+            self.get_plugin_rows(tickets), {task_id: None, other_id: other_id}
+        )
 
     def test_remove_task_force_announces_its_news(self):
         self.generate_fixture_comment()
@@ -743,6 +784,219 @@ class RestoreMainPreviewTestCase(DeletionTestCase):
         deletion_service.remove_tasks_for_entity(str(self.asset.id))
 
         self.assertEqual(captured, [])
+
+
+class ClearPluginReferencesTestCase(DeletionTestCase):
+    def setUp(self):
+        super().setUp()
+        self.removed_id = self.task.id
+        self.kept_id = self.generate_fixture_task(name="other").id
+
+    def clear(self, **kwargs):
+        deletion_service.clear_plugin_references(
+            "task", [str(self.removed_id)], **kwargs
+        )
+
+    def create_table_with_rows(self, name, parent="task", **kwargs):
+        table = self.create_plugin_table(name, parent, **kwargs)
+        self.create_plugin_rows(table, self.removed_id, self.kept_id)
+        return table
+
+    def assert_references(self, table, **expected):
+        """
+        Check the reference of the row of each task. A row that is not
+        given must be absent.
+        """
+        ids = {"removed": self.removed_id, "kept": self.kept_id}
+        self.assertEqual(
+            self.get_plugin_rows(table),
+            {ids[name]: ids.get(target) for name, target in expected.items()},
+        )
+
+    def test_a_row_that_needs_its_task_goes_with_the_rows_below_it(self):
+        # ON DELETE CASCADE removes a row, but not the rows below it.
+        for name, options in {
+            "required": {"nullable": False},
+            "cascade": {"ondelete": "CASCADE"},
+            "set_null": {"nullable": False, "ondelete": "SET NULL"},
+        }.items():
+            with self.subTest(name):
+                parent = f"plugin_test_{name}"
+                reviews = self.create_table_with_rows(name, **options)
+                notes = self.create_table_with_rows(
+                    f"{name}_note", parent, nullable=False
+                )
+                links = self.create_table_with_rows(f"{name}_link", parent)
+
+                self.clear()
+
+                self.assert_references(reviews, kept="kept")
+                self.assert_references(notes, kept="kept")
+                self.assert_references(links, removed=None, kept="kept")
+
+    def test_without_force_a_row_that_needs_its_task_stays(self):
+        reviews = self.create_table_with_rows("review", nullable=False)
+        tickets = self.create_table_with_rows("ticket")
+
+        self.clear(force=False)
+
+        self.assert_references(reviews, removed="removed", kept="kept")
+        self.assert_references(tickets, removed=None, kept="kept")
+
+    def test_an_optional_reference_becomes_null(self):
+        for rule in ["NO ACTION", "RESTRICT", "SET NULL"]:
+            with self.subTest(rule):
+                tickets = self.create_table_with_rows(
+                    f"ticket_{rule}", ondelete=rule
+                )
+
+                self.clear()
+
+                self.assert_references(tickets, removed=None, kept="kept")
+
+    def test_the_database_sets_the_default_value(self):
+        tickets = self.create_table_with_rows("ticket", ondelete="SET DEFAULT")
+
+        self.clear()
+        self.assert_references(tickets, removed="removed", kept="kept")
+
+        deletion_service.remove_task(str(self.removed_id), force=True)
+        self.assert_references(tickets, removed=None, kept="kept")
+
+    def remove_task_with_plugin_tables(self, *statements):
+        """
+        Remove the task after the given statements. A plugin chooses the
+        shape of its tables.
+        """
+        for statement in statements:
+            db.session.execute(text(statement))
+
+        deletion_service.remove_task(str(self.removed_id), force=True)
+
+        self.assertIsNone(Task.get(self.removed_id))
+
+    def test_a_relationship_of_a_plugin_model(self):
+        # The first deletion loads the notes of the task, and the database
+        # refuses it. The second one must not use these notes: they are gone.
+        notes = self.create_table_with_rows("note", nullable=False)
+        Task.get(self.removed_id).update({"assignees": []})
+        models = registry()
+        self.addCleanup(models.dispose)
+        note_model = type("Note", (), {})
+        task_model = type("TaskWithNotes", (), {})
+        models.map_imperatively(note_model, notes)
+        models.map_imperatively(
+            task_model,
+            Task.__table__,
+            properties={"notes": relationship(note_model)},
+        )
+        task = db.session.get(task_model, self.removed_id)
+
+        deletion_service.delete_rows_despite_plugins(
+            "task", [task.id], lambda: db.session.delete(task)
+        )
+        db.session.commit()
+
+        self.assertIsNone(Task.get(self.removed_id))
+        self.assert_references(notes, kept="kept")
+
+    def test_a_key_to_a_column_that_is_not_an_id(self):
+        # Zou does not follow such a key, and must not fail on it.
+        self.remove_task_with_plugin_tables(
+            "CREATE TABLE plugin_test_vote"
+            " (task_id uuid PRIMARY KEY REFERENCES task (id))",
+            "CREATE TABLE plugin_test_ballot"
+            " (vote_id uuid REFERENCES plugin_test_vote (task_id))",
+            f"INSERT INTO plugin_test_vote VALUES ('{self.removed_id}')",
+        )
+
+    def test_a_reply_goes_with_the_rows_below_it(self):
+        self.remove_task_with_plugin_tables(
+            "CREATE TABLE plugin_test_note (id integer PRIMARY KEY, parent_id"
+            " integer REFERENCES plugin_test_note (id) ON DELETE CASCADE,"
+            " task_id uuid NOT NULL REFERENCES task (id))",
+            "CREATE TABLE plugin_test_file"
+            " (note_id integer NOT NULL REFERENCES plugin_test_note (id))",
+            "INSERT INTO plugin_test_note VALUES"
+            f" (1, NULL, '{self.removed_id}'), (2, 1, '{self.removed_id}')",
+            "INSERT INTO plugin_test_file VALUES (2)",
+        )
+
+    def test_a_reply_loses_its_parent_only_if_it_stays(self):
+        # The plugin refuses to clear the parent of a reply that goes too.
+        self.remove_task_with_plugin_tables(
+            "CREATE TABLE plugin_test_note (id integer PRIMARY KEY, parent_id"
+            " integer REFERENCES plugin_test_note (id)"
+            " CHECK (id <> 2 OR parent_id IS NOT NULL),"
+            " task_id uuid NOT NULL REFERENCES task (id))",
+            "INSERT INTO plugin_test_note VALUES"
+            f" (1, NULL, '{self.removed_id}'), (2, 1, '{self.removed_id}'),"
+            f" (3, 1, '{self.kept_id}')",
+        )
+
+        notes = db.session.execute(
+            text("SELECT id, parent_id FROM plugin_test_note")
+        )
+        self.assertEqual(notes.all(), [(3, None)])
+
+    def test_a_table_of_another_schema(self):
+        self.remove_task_with_plugin_tables(
+            "CREATE TABLE plugin_test_ticket"
+            " (task_id uuid REFERENCES task (id))",
+            "CREATE SCHEMA other",
+            "CREATE TABLE other.plugin_test_copy"
+            " (task_id uuid REFERENCES task (id))",
+            f"INSERT INTO plugin_test_ticket VALUES ('{self.removed_id}')",
+        )
+
+    def test_a_table_that_requires_itself(self):
+        self.remove_task_with_plugin_tables(
+            "CREATE TABLE plugin_test_node (id integer PRIMARY KEY,"
+            " root_id integer NOT NULL REFERENCES plugin_test_node (id),"
+            " task_id uuid NOT NULL REFERENCES task (id))",
+            f"INSERT INTO plugin_test_node VALUES (1, 1, '{self.removed_id}')",
+        )
+
+    def test_a_key_that_is_not_a_uuid(self):
+        self.remove_task_with_plugin_tables(
+            "CREATE TABLE plugin_test_review (id integer PRIMARY KEY,"
+            " task_id uuid NOT NULL REFERENCES task (id))",
+            "CREATE TABLE plugin_test_note"
+            " (review_id integer REFERENCES plugin_test_review (id))",
+            f"INSERT INTO plugin_test_review VALUES (1, '{self.removed_id}')",
+            "INSERT INTO plugin_test_note VALUES (1)",
+        )
+
+        notes = db.session.execute(text("SELECT * FROM plugin_test_note"))
+        self.assertEqual(notes.all(), [(None,)])
+
+    def test_the_database_decides_first(self):
+        # It removes the review and its note together. The plugin refuses to
+        # clear the key of the note.
+        self.remove_task_with_plugin_tables(
+            "CREATE TABLE plugin_test_review (id integer PRIMARY KEY,"
+            " task_id uuid REFERENCES task (id) ON DELETE CASCADE)",
+            "CREATE TABLE plugin_test_note (review_id integer"
+            " REFERENCES plugin_test_review (id)"
+            " CHECK (review_id IS NOT NULL),"
+            " task_id uuid REFERENCES task (id) ON DELETE CASCADE)",
+            f"INSERT INTO plugin_test_review VALUES (1, '{self.removed_id}')",
+            f"INSERT INTO plugin_test_note VALUES (1, '{self.removed_id}')",
+        )
+
+    def test_the_tables_of_zou_are_left_alone(self):
+        TimeSpent.create(
+            person_id=self.person.id,
+            task_id=self.removed_id,
+            date=datetime.date(2026, 12, 1),
+            duration=60,
+        )
+
+        self.clear()
+
+        self.assertEqual(
+            TimeSpent.query.filter_by(task_id=self.removed_id).count(), 1
+        )
 
 
 class RemoveOldRowsTestCase(DeletionTestCase):

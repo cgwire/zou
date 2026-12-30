@@ -1,9 +1,9 @@
+from contextlib import suppress
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import Column, ForeignKey, Table, text
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy_utils import UUIDType
 
 from tests.base import ApiDBTestCase
 from tests.services.cases import (
@@ -61,6 +61,17 @@ from zou.app.services import (
 )
 
 UNKNOWN = "00000000-0000-0000-0000-000000000000"
+
+# The children come before their parents.
+ENTITY_NAMES = [
+    "asset",
+    "shot",
+    "scene",
+    "sequence",
+    "edit",
+    "episode",
+    "concept",
+]
 
 
 class AssetRemovalTestCase(AssetsTestCase):
@@ -236,25 +247,6 @@ class RemoveEpisodeTestCase(DeletionTestCase):
 
 
 class RemoveProjectTestCase(DeletionTestCase):
-    def create_plugin_table(self, name, parent):
-        """
-        Create a table as a plugin does, with a foreign key to the parent
-        table. The rollback of the test drops it.
-        """
-        table = Table(
-            f"plugin_test_{name}",
-            db.metadata,
-            Column("id", UUIDType(binary=False), primary_key=True),
-            Column(
-                "parent_id",
-                UUIDType(binary=False),
-                ForeignKey(f"{parent}.id"),
-            ),
-        )
-        self.addCleanup(db.metadata.remove, table)
-        table.create(db.session.connection())
-        return table
-
     def test_remove_project_with_plugin_rows(self):
         # Regression: a whiteboard kept the project row, after the removal
         # of all its tasks and entities.
@@ -277,20 +269,77 @@ class RemoveProjectTestCase(DeletionTestCase):
             db.session.execute(boards.select()).all(), [(other_id, other_id)]
         )
 
+    def test_remove_project_with_plugin_rows_below_its_plugin_rows(self):
+        boards = self.create_plugin_table("board", "project")
+        pages = self.create_plugin_table(
+            "page", "plugin_test_board", nullable=False
+        )
+        links = self.create_plugin_table("link", "plugin_test_board")
+        project_id = self.project.id
+        other_id = self.generate_fixture_project_standard().id
+        for table in [boards, pages, links]:
+            self.create_plugin_rows(table, project_id, other_id)
+
+        cascade_deletion_service.remove_project(str(project_id))
+
+        self.assertIsNone(Project.get(project_id))
+        for table in [boards, pages]:
+            self.assertEqual(self.get_plugin_rows(table), {other_id: other_id})
+        self.assertEqual(
+            self.get_plugin_rows(links),
+            {project_id: None, other_id: other_id},
+        )
+
     def test_remove_project_refused_by_a_plugin_removes_nothing(self):
         boards = self.create_plugin_table("board", "project")
         pages = self.create_plugin_table("page", "plugin_test_board")
+        db.session.execute(
+            text(
+                "ALTER TABLE plugin_test_page"
+                " ADD CHECK (parent_id IS NOT NULL)"
+            )
+        )
         row_id = self.project.id
         for table in [boards, pages]:
-            db.session.execute(
-                table.insert(), {"id": row_id, "parent_id": row_id}
-            )
+            self.create_plugin_rows(table, row_id)
 
         with patch.object(deletion_service, "remove_task") as remove_task:
             with self.assertRaises(IntegrityError):
                 cascade_deletion_service.remove_project(str(row_id))
 
         remove_task.assert_not_called()
+
+    def test_remove_project_with_plugin_rows_of_no_project(self):
+        # A plugin row can point to a task or an entity of the project, and
+        # not to the project itself.
+        project_id = str(self.project.id)
+        self.generate_fixture_task_standard()
+        tables = {}
+        for parent, parent_id, other_id in [
+            ("task", self.task.id, self.task_standard.id),
+            ("entity", self.asset.id, self.asset_standard.id),
+        ]:
+            table = self.create_plugin_table(parent, parent)
+            self.create_plugin_rows(table, parent_id, other_id)
+            tables[table] = {parent_id: None, other_id: other_id}
+
+        cascade_deletion_service.remove_project(project_id)
+
+        self.assertIsNone(Project.get(project_id))
+        for table, expected in tables.items():
+            self.assertEqual(self.get_plugin_rows(table), expected)
+
+    def test_a_failed_removal_keeps_the_plugin_references(self):
+        tickets = self.create_plugin_table("ticket", "entity")
+        asset_id = self.asset.id
+        self.create_plugin_rows(tickets, asset_id)
+        self.create_other_row("entity", asset_id)
+        self.spare_fixtures_from_rollbacks()
+
+        with self.assertRaises(IntegrityError):
+            cascade_deletion_service.remove_project(str(self.project.id))
+
+        self.assertEqual(self.get_plugin_rows(tickets), {asset_id: asset_id})
 
     def test_remove_project_with_production_schedule_version(self):
         # Regression: deleting a project that had a production schedule
@@ -654,6 +703,214 @@ class RemovePersonTestCase(DeletionTestCase):
         self.assertIsNone(BudgetEntry.get(entry.id).person_id)
         self.assertEqual(Comment.get(comment_id).mentions, [])
         self.assertEqual(DayOff.query.count(), 0)
+
+    def test_remove_person_keeps_the_plugin_rows(self):
+        # Regression: a ticket or a whiteboard of the person refused the
+        # removal, after the removal of the comments and the time spents.
+        tickets = self.create_plugin_table("ticket", "person")
+        person_id = self.person.id
+        other_id = self.generate_fixture_assigner().id
+        self.create_plugin_rows(tickets, person_id, other_id)
+
+        cascade_deletion_service.remove_person(str(person_id))
+
+        self.assertIsNone(Person.get(person_id))
+        self.assertEqual(
+            self.get_plugin_rows(tickets),
+            {person_id: None, other_id: other_id},
+        )
+
+    def test_without_force_the_plugin_rows_stay(self):
+        reviews = self.create_plugin_table("review", "person", nullable=False)
+        tickets = self.create_plugin_table("ticket", "person")
+        # A person with no other data.
+        person_id = self.generate_fixture_person(email="new@example.com").id
+        for table in [reviews, tickets]:
+            self.create_plugin_rows(table, person_id)
+
+        # One row is enough to refuse the removal, even with an optional key.
+        for table in [reviews, tickets]:
+            self.spare_fixtures_from_rollbacks()
+            with self.assertRaises(ModelWithRelationsDeletionException):
+                cascade_deletion_service.remove_person(
+                    str(person_id), force=False
+                )
+            self.assertEqual(
+                self.get_plugin_rows(table), {person_id: person_id}
+            )
+            db.session.execute(table.delete())
+
+        cascade_deletion_service.remove_person(str(person_id), force=False)
+        self.assertIsNone(Person.get(person_id))
+
+    def test_a_failed_removal_keeps_the_plugin_references(self):
+        tickets = self.create_plugin_table("ticket", "person")
+        person_id = self.person.id
+        self.create_plugin_rows(tickets, person_id)
+        self.create_other_row("person", person_id)
+        self.spare_fixtures_from_rollbacks()
+
+        with self.assertRaises(ModelWithRelationsDeletionException):
+            cascade_deletion_service.remove_person(str(person_id))
+
+        self.assertEqual(self.get_plugin_rows(tickets), {person_id: person_id})
+
+    def test_a_plugin_can_refuse_to_lose_its_reference(self):
+        tickets = self.create_plugin_table("ticket", "person")
+        db.session.execute(
+            text(
+                "ALTER TABLE plugin_test_ticket"
+                " ADD CHECK (parent_id IS NOT NULL)"
+            )
+        )
+        person_id = self.person.id
+        self.create_plugin_rows(tickets, person_id)
+        self.spare_fixtures_from_rollbacks()
+
+        with self.assertRaises(ModelWithRelationsDeletionException):
+            cascade_deletion_service.remove_person(str(person_id))
+
+        self.assertIsNotNone(Person.get(person_id))
+
+
+class RemoveEntityWithPluginRowsTestCase(DeletionTestCase):
+    """
+    A ticket of a plugin can point to any entity and to any task. Each
+    entity removal must clear these references.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_episode()
+        self.generate_fixture_sequence(episode_id=self.episode.id)
+        self.generate_fixture_shot()
+        self.generate_fixture_shot_task()
+        self.generate_fixture_scene()
+        self.generate_fixture_edit(parent_id=self.episode.id)
+        self.concept = Entity.get(
+            concepts_service.create_concept(self.project.id, "Mood")["id"]
+        )
+        self.tickets = self.create_plugin_table("ticket", "entity")
+
+    def test_remove_entity_keeps_the_plugin_rows(self):
+        for name in ENTITY_NAMES:
+            with self.subTest(name):
+                entity_id = getattr(self, name).id
+                self.create_plugin_rows(self.tickets, entity_id)
+                remove = getattr(cascade_deletion_service, f"remove_{name}")
+
+                remove(str(entity_id), force=True)
+
+                self.assertIsNone(Entity.get(entity_id))
+                self.assertIsNone(
+                    self.get_plugin_rows(self.tickets)[entity_id]
+                )
+
+    def test_a_failed_removal_keeps_the_plugin_references(self):
+        for name in ENTITY_NAMES:
+            with self.subTest(name):
+                entity_id = getattr(self, name).id
+                remove = getattr(cascade_deletion_service, f"remove_{name}")
+                self.create_plugin_rows(self.tickets, entity_id)
+                self.create_other_row("entity", entity_id)
+                self.spare_fixtures_from_rollbacks()
+
+                with suppress(
+                    IntegrityError, ModelWithRelationsDeletionException
+                ):
+                    remove(str(entity_id), force=True)
+
+                self.assertEqual(
+                    self.get_plugin_rows(self.tickets)[entity_id], entity_id
+                )
+                # A parent can only go after its children.
+                db.session.execute(text("DELETE FROM other"))
+                remove(str(entity_id), force=True)
+
+    def test_without_force_the_plugin_rows_stay(self):
+        # Only a manager can force a removal: without force, the plugin rows
+        # of the other persons must stay.
+        for task in [self.task, self.shot_task]:
+            deletion_service.remove_task(str(task.id), force=True)
+        reviews = self.create_plugin_table("review", "entity", nullable=False)
+        for name in ENTITY_NAMES:
+            with self.subTest(name):
+                entity_id = getattr(self, name).id
+                remove = getattr(cascade_deletion_service, f"remove_{name}")
+                for table in [reviews, self.tickets]:
+                    self.create_plugin_rows(table, entity_id)
+                self.spare_fixtures_from_rollbacks()
+
+                with suppress(
+                    IntegrityError, ModelWithRelationsDeletionException
+                ):
+                    remove(str(entity_id))
+
+                self.assertIsNotNone(Entity.get(entity_id))
+                for table in [reviews, self.tickets]:
+                    self.assertEqual(
+                        self.get_plugin_rows(table), {entity_id: entity_id}
+                    )
+
+                # The key of a ticket is optional. The ticket still refuses the
+                # removal of an entity that can have children.
+                is_refused = name in ["scene", "sequence", "episode"]
+                db.session.execute(reviews.delete())
+                self.spare_fixtures_from_rollbacks()
+                with suppress(ModelWithRelationsDeletionException):
+                    remove(str(entity_id))
+
+                self.assertEqual(
+                    self.get_plugin_rows(self.tickets),
+                    {entity_id: entity_id if is_refused else None},
+                )
+                db.session.execute(self.tickets.delete())
+                if is_refused:
+                    remove(str(entity_id))
+                self.assertIsNone(Entity.get(entity_id))
+
+    def test_a_plugin_can_refuse_to_lose_its_reference(self):
+        db.session.execute(
+            text(
+                "ALTER TABLE plugin_test_ticket"
+                " ADD CHECK (parent_id IS NOT NULL)"
+            )
+        )
+        parent = self.sequence
+        episode = self.generate_fixture_episode("E02")
+        sequence = self.generate_fixture_sequence("S02")
+        self.create_plugin_rows(
+            self.tickets, self.scene.id, sequence.id, episode.id
+        )
+        sequence.update({"parent_id": None})
+        self.spare_fixtures_from_rollbacks()
+
+        for name, remove, entity in [
+            ("scene", cascade_deletion_service.remove_sequence, parent),
+            ("sequence", cascade_deletion_service.remove_sequence, sequence),
+            ("episode", cascade_deletion_service.remove_episode, episode),
+        ]:
+            with self.subTest(name):
+                entity_id = str(entity.id)
+                with self.assertRaises(ModelWithRelationsDeletionException):
+                    remove(entity_id, force=True)
+                self.assertIsNotNone(Entity.get(entity_id))
+
+    def test_remove_episode_keeps_the_plugin_rows_of_its_tree(self):
+        task_tickets = self.create_plugin_table("task_ticket", "task")
+        task_id = self.shot_task.id
+        entity_ids = [self.episode.id, self.sequence.id, self.shot.id]
+        self.create_plugin_rows(task_tickets, task_id)
+        self.create_plugin_rows(self.tickets, *entity_ids)
+
+        cascade_deletion_service.remove_episode(
+            str(self.episode.id), force=True
+        )
+
+        self.assertEqual(self.get_plugin_rows(task_tickets), {task_id: None})
+        self.assertEqual(
+            self.get_plugin_rows(self.tickets), dict.fromkeys(entity_ids)
+        )
 
 
 class EditRemovalTestCase(ApiDBTestCase):

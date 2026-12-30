@@ -56,6 +56,22 @@ Routes are mounted at `/plugins/<plugin-id>/`.
 
 Plugin tables are prefixed `plugin_<plugin_id>_` to avoid collisions. Each plugin has its own alembic version table named `alembic_version_<plugin_id>` so different plugins can advance independently.
 
+When Zou removes a person, a task, or an entity with `force`, the foreign key of a plugin row that points to it decides what happens to this row:
+
+- The row stays, and its key becomes NULL. This is the default, also with `ondelete="RESTRICT"`.
+- The row goes too if its column is not nullable, also with `ondelete="RESTRICT"`, or if its key has `ondelete="CASCADE"`.
+- With `ondelete="SET DEFAULT"`, the database sets the default value.
+
+Set the rule on the foreign key: the `cascade` of an SQLAlchemy relationship is not enough. If the key has a rule and the model adds a backref to a Zou model, write `backref=db.backref("tickets", passive_deletes=True)`. Without this option, SQLAlchemy clears the key before the rule applies.
+
+When Zou removes a project with `force`, it removes all the plugin rows that point to it, with the rows that need them.
+
+A plugin row can still block a removal, mainly in these cases. To prevent it, set `ondelete="CASCADE"` or `ondelete="SET NULL"` on its key:
+
+- The key points to another table of Zou, such as the comments or the preview files. The removal of their task, also with `force`, then stops halfway.
+- The key points to a reply that goes with its parent, and this reply has no key of its own to the removed row.
+- The removal is not forced. Zou then only clears the nullable keys to an asset, a shot, an edit, or a concept.
+
 Migrations use Alembic and are run via `run_plugin_migrations()`. The shared `env.py` (in `zou/app/utils/plugin_alembic_template/`) loads the plugin's `models.py` lazily — it skips re-execution if the plugin's tables are already in `db.metadata`, which is the normal case after `install_plugin` has already imported the plugin package to call its lifecycle hooks. The plugin path is passed in via `alembic_cfg.attributes["plugin_path"]` so the shared env.py knows which manifest to load.
 
 To create a new revision after changing `models.py`:

@@ -198,7 +198,10 @@ def remove_episode(episode_id, force=False):
             remove_playlist(playlist.id)
         ScheduleItem.delete_all_by(object_id=episode_id)
     try:
-        episode.delete()
+        if force:
+            deletion_service.delete_despite_plugins(episode)
+        else:
+            episode.delete()
         events.emit(
             "episode:delete",
             {"episode_id": episode_id},
@@ -287,7 +290,16 @@ def remove_project(project_id):
     ApiEvent.delete_all_by(project_id=project_id)
     deletion_service.remove_output_files_for_project(project_id)
     deletion_service.remove_asset_instances(entity_ids)
-    Entity.delete_all_by(project_id=project_id)
+    try:
+        deletion_service.delete_rows_despite_plugins(
+            "entity",
+            entity_ids,
+            lambda: Entity.delete_all_by_no_commit(project_id=project_id),
+        )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
     for shot in casting_shots:
         breakdown_service.refresh_shot_casting_stats(shot)
 
@@ -316,10 +328,11 @@ def remove_project(project_id):
 
 def _remove_plugin_rows(project_id):
     """
-    Remove the rows of the plugin tables that reference the given project.
-    Zou does not know these tables, but their foreign keys block the removal
-    of the project. Read them from the database: the models of a plugin that
-    failed to load are absent, but its tables are still there.
+    Remove the rows of the plugin tables that reference the given project,
+    with the plugin rows that need them. Zou does not know these tables, but
+    their foreign keys block the removal of the project. Read them from the
+    database: the models of a plugin that failed to load are absent, but its
+    tables are still there.
     """
     inspector = inspect(db.session.connection())
     # The tables that reference other tables come first.
@@ -332,10 +345,14 @@ def _remove_plugin_rows(project_id):
                     foreign_key["constrained_columns"][0],
                     UUIDType(binary=False),
                 )
-                db.session.execute(
-                    delete(table(name, project_column)).where(
-                        project_column == project_id
-                    )
+                plugin_table = table(name, column("id"), project_column)
+                is_concerned = project_column == project_id
+                deletion_service.delete_rows_despite_plugins(
+                    name,
+                    select(plugin_table.c.id).where(is_concerned),
+                    lambda: db.session.execute(
+                        delete(plugin_table).where(is_concerned)
+                    ),
                 )
     db.session.commit()
 
@@ -409,7 +426,8 @@ def remove_person(person_id, force=True):
     - time spents
     - team memberships
     - task assignations
-    - files.
+    - files
+    - rows of the plugins.
     If the account is protected, raise PersonInProtectedAccounts. If data
     is still linked to the person, raise
     ModelWithRelationsDeletionException.
@@ -476,7 +494,10 @@ def remove_person(person_id, force=True):
         for preview_file in PreviewFile.get_all_by(person_id=person_id):
             preview_file.update({"person_id": None})
     try:
-        person.delete()
+        if force:
+            deletion_service.delete_despite_plugins(person)
+        else:
+            person.delete()
         events.emit("person:delete", {"person_id": person.id})
     except IntegrityError:
         raise ModelWithRelationsDeletionException(
@@ -554,7 +575,7 @@ def remove_asset(asset_id, force=False):
         )
         for child in Entity.get_all_by(parent_id=asset_id):
             child.update({"parent_id": None})
-        asset.delete()
+        deletion_service.delete_despite_plugins(asset, force)
         assets_service.clear_asset_cache(str(asset_id))
 
         for shot_id in affected_shot_ids:
@@ -584,7 +605,7 @@ def remove_shot(shot_id, force=False):
         )
     else:
         _remove_entity_dependents(shot_id)
-        shot.delete()
+        deletion_service.delete_despite_plugins(shot, force)
         events.emit(
             "shot:delete",
             {"shot_id": shot_id},
@@ -608,7 +629,10 @@ def remove_scene(scene_id, force=False):
     if force:
         _remove_entity_dependents(scene_id)
     try:
-        scene.delete()
+        if force:
+            deletion_service.delete_despite_plugins(scene)
+        else:
+            scene.delete()
         event_name = "scene:delete"
     except IntegrityError:
         scene.update({"canceled": True})
@@ -645,7 +669,10 @@ def remove_sequence(sequence_id, force=False):
         ScheduleItem.delete_all_by(object_id=sequence_id)
         _remove_entity_dependents(sequence_id)
     try:
-        sequence.delete()
+        if force:
+            deletion_service.delete_despite_plugins(sequence)
+        else:
+            sequence.delete()
         events.emit(
             "sequence:delete",
             {"sequence_id": sequence_id},
@@ -678,7 +705,7 @@ def remove_edit(edit_id, force=False):
     else:
         ScheduleItem.delete_all_by(object_id=edit_id)
         _remove_entity_dependents(edit_id)
-        edit.delete()
+        deletion_service.delete_despite_plugins(edit, force)
         edits_service.clear_edit_cache(edit_id)
         events.emit(
             "edit:delete",
@@ -707,7 +734,7 @@ def remove_concept(concept_id, force=False):
         )
     else:
         _remove_entity_dependents(concept_id)
-        concept.delete()
+        deletion_service.delete_despite_plugins(concept, force)
         events.emit(
             "concept:delete",
             {"concept_id": concept_id},
