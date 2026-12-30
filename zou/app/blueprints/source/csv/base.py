@@ -1,6 +1,7 @@
 import csv
 import io
 import os
+import re
 import uuid
 
 from flask import current_app, request
@@ -57,6 +58,20 @@ SINGLE_COLUMN_DELIMITER = "\x1f"
 
 class SingleColumnDialect(csv.excel):
     delimiter = SINGLE_COLUMN_DELIMITER
+
+
+def parse_priority(value):
+    """
+    Return the value as a task priority. If it is not a whole number from 0 to
+    3, raise ValueError. Accept 2.0 too: pandas writes the whole numbers this
+    way when their column has empty cells.
+    """
+    if not re.fullmatch(r"[0-3](\.0+)?", value):
+        raise ValueError(value)
+    return int(value[0])
+
+
+PRIORITY_FORMAT = (parse_priority, "a whole number from 0 to 3")
 
 
 class BaseCsvImportResource(MethodView, ArgsMixin):
@@ -371,6 +386,24 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
             )
         return person_id
 
+    def read_cell(self, row, column, value_format):
+        """
+        Return the parsed value of a cell, or None if the cell is empty. If the
+        value does not parse, refuse it with the name of its column and the
+        expected form.
+        """
+        value = (row.get(column) or "").strip()
+        if value == "":
+            return None
+        parse, expected = value_format
+        try:
+            return parse(value)
+        except ValueError:
+            raise RowException(
+                f"Invalid value in column '{column}': '{value}' "
+                f"(expected {expected})"
+            )
+
     def get_assignation_ids(self, row, task_type_name):
         """
         Resolve the "<task type> assignations" cell to person IDs. The cell
@@ -387,43 +420,114 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
             if name.strip() != ""
         ]
 
+    def get_priority(self, row, task_type_name):
+        """
+        Return the priority of the "<task type> priority" cell, or None if the
+        cell is empty or absent. A metadata descriptor can have the name of
+        this column: the cell is then its value, not a priority.
+        """
+        column = f"{task_type_name} priority"
+        if column in self.descriptor_fields:
+            return None
+        return self.read_cell(row, column, PRIORITY_FORMAT)
+
+    def prepare_task_statuses(self, project_id):
+        """
+        Load the task statuses, and the IDs of those that the production
+        offers: for all its task types, and for each one that has its own.
+        """
+        self.task_statuses = task_types_service.get_task_statuses()
+        self.production_status_ids = [
+            status["id"]
+            for status in projects_service.get_project_task_statuses(
+                project_id
+            )
+        ]
+        self.task_type_status_ids = (
+            projects_service.get_task_statuses_by_task_type(project_id)
+        )
+
+    def get_task_status_ids(self, cell, task_type_id):
+        """
+        Return the IDs of the task statuses that a cell stands for: first the
+        one to set, then those that a task keeps if it already has them. If no
+        status matches, raise RowException.
+
+        A cell holds the name or the short name of a status, in any case.
+        Several statuses can match, for example an archived one and its
+        replacement. The one to set is a status that the production offers,
+        then an active one, then the one with this exact short name, then with
+        this exact name. A status of the concepts is the last choice: these
+        imports have no concept. A task keeps a status that is as good as this
+        one, or that has this exact short name, as the exports write it.
+        """
+        task_statuses = [
+            status
+            for status in self.task_statuses
+            if cell.lower()
+            in (status["name"].lower(), status["short_name"].lower())
+        ]
+        if not task_statuses:
+            raise RowException(f"Task status not found for {cell}")
+        offered_ids = (
+            self.task_type_status_ids.get(task_type_id)
+            or self.production_status_ids
+        )
+
+        def get_rank(status):
+            # The flags can be null. An empty list of offered IDs means all.
+            return (
+                bool(status["for_concept"]),
+                status["id"] not in offered_ids,
+                bool(status["archived"]),
+                status["short_name"] != cell,
+                status["name"] != cell,
+            )
+
+        task_statuses.sort(key=get_rank)
+        best_rank = get_rank(task_statuses[0])
+        return [
+            status["id"]
+            for status in task_statuses
+            if get_rank(status) == best_rank or status["short_name"] == cell
+        ]
+
     def get_tasks_update(self, row, task_types):
         """
         Return the task changes of the row: one entry for each task type with a
-        filled status, comment or assignation cell. If a status is unknown,
-        raise RowException.
+        filled status, comment, assignation or priority cell. If a status is
+        unknown or a priority is not valid, raise RowException.
         """
         tasks_update = []
         for task_type in task_types:
             task_status_name = row.get(task_type["name"], None)
-            task_status_id = None
+            task_status_ids = []
             if task_status_name not in [None, ""]:
-                for status_id, status_names in self.task_statuses.items():
-                    if task_status_name.lower() in status_names:
-                        task_status_id = status_id
-                        break
-                if task_status_id is None:
-                    raise RowException(
-                        f"Task status not found for {task_status_name}"
-                    )
+                task_status_ids = self.get_task_status_ids(
+                    task_status_name, task_type["id"]
+                )
 
             # An empty cell holds no comment, as a missing column does.
             task_comment_text = (
                 row.get(f"{task_type['name']} comment", None) or None
             )
             task_assignees = self.get_assignation_ids(row, task_type["name"])
+            task_priority = self.get_priority(row, task_type["name"])
 
-            if (
-                task_status_id is not None
+            creates_task = (
+                len(task_status_ids) > 0
                 or task_comment_text is not None
-                or task_assignees
-            ):
+                or len(task_assignees) > 0
+            )
+            if creates_task or task_priority is not None:
                 tasks_update.append(
                     {
                         "task_type_id": task_type["id"],
-                        "task_status_id": task_status_id,
+                        "task_status_ids": task_status_ids,
                         "comment": task_comment_text,
                         "assignees": task_assignees,
+                        "priority": task_priority,
+                        "creates_task": creates_task,
                     }
                 )
 
@@ -431,8 +535,8 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
 
     def apply_task_update(self, task, task_update):
         """
-        Add the assignees of the task update to the task, and post a
-        comment for a new status or a comment.
+        Add the assignees of the task update to the task, post a comment for a
+        new status or a comment, and set the priority if it changes.
         """
         # Assignations only add people: an import never removes one.
         already_assigned = set(task.get("assignees") or [])
@@ -441,18 +545,22 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
                 tasks_service.assign_task(
                     task["id"], person_id, self.current_user_id
                 )
-        # The status guard needs the explicit None check: an entry created
-        # for its assignations alone must not post an empty comment at the
-        # default status.
-        if task_update["comment"] is not None or (
-            task_update["task_status_id"] is not None
-            and task_update["task_status_id"] != task["task_status_id"]
+        # A row without a status, or with a cell that stands for the status of
+        # the task, keeps it: it posts no empty comment.
+        current_status_id = task["task_status_id"]
+        task_status_ids = task_update["task_status_ids"]
+        task_status_id = current_status_id
+        if task_status_ids and current_status_id not in task_status_ids:
+            task_status_id = task_status_ids[0]
+        if (
+            task_update["comment"] is not None
+            or task_status_id != current_status_id
         ):
             try:
                 comments_service.create_comment(
                     self.current_user_id,
                     task["id"],
-                    task_update["task_status_id"] or task["task_status_id"],
+                    task_status_id,
                     task_update["comment"] or "",
                     [],
                     {},
@@ -460,21 +568,27 @@ class BaseCsvProjectImportResource(BaseCsvImportResource, ArgsMixin):
                 )
             except WrongParameterException as e:
                 raise RowException(str(e))
+        priority = task_update["priority"]
+        # A null priority counts as 0.
+        if priority is not None and priority != (task["priority"] or 0):
+            tasks_service.update_task(task["id"], {"priority": priority})
 
     def apply_tasks_update(self, tasks_map, tasks_update, entity):
         """
         Apply each task change of the row to the task of its task type, in the
         given map of task type IDs to tasks. A task type without a task gets
-        one: a filled cell can name a task type out of the workflow.
+        one: a filled cell can name a task type out of the workflow. A priority
+        alone does not create the task.
         """
         for task_update in tasks_update:
             task_type_id = task_update["task_type_id"]
-            if task_type_id not in tasks_map:
+            if task_type_id not in tasks_map and task_update["creates_task"]:
                 tasks_map[task_type_id] = tasks_service.create_task(
                     task_types_service.get_task_type(task_type_id),
                     entity.serialize(),
                 )
-            task = tasks_map[task_type_id]
-            # None: another request created the task meanwhile.
+            task = tasks_map.get(task_type_id)
+            # None: another request created the task meanwhile, or the row has
+            # only a priority for a task that does not exist.
             if task is not None:
                 self.apply_task_update(task, task_update)

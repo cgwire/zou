@@ -582,3 +582,97 @@ class ImportCsvAssetsTestCase(ApiDBTestCase):
             ],
             [(episode["id"], task_type.id)],
         )
+
+    def import_assets(self, content, update=False, code=201):
+        path = f"/import/csv/projects/{self.project.id}/assets"
+        if update:
+            path = f"{path}?update=true"
+        with tempfile.NamedTemporaryFile("w", suffix=".csv") as file:
+            file.write(content)
+            file.flush()
+            return self.upload_file(path, file.name, code)
+
+    def get_priorities(self, asset_name):
+        """
+        Return the priority of each task of the asset, by task type name.
+        """
+        asset = Entity.get_by(name=asset_name, project_id=self.project_id)
+        return {
+            TaskType.get(task.task_type_id).name: task.priority
+            for task in Task.get_all_by(entity_id=asset.id)
+        }
+
+    def test_a_copied_line_gives_its_priority_to_the_new_asset_only(self):
+        """
+        The line of an asset copied under another name, in a file that still
+        holds the asset: without update, only the copy reads its priority.
+        """
+        self.link_asset_task_types_to_project()
+        self.import_assets("Type,Name,Modeling priority\nProp,Lamp,1\n")
+        self.import_assets(
+            "Type,Name,Modeling priority\nProp,Lamp,3\nProp,Lamp copy,3\n"
+        )
+
+        self.assertEqual(
+            self.get_priorities("Lamp"),
+            {"Shaders": 0, "Concept": 0, "Modeling": 1},
+        )
+        self.assertEqual(
+            self.get_priorities("Lamp copy"),
+            {"Shaders": 0, "Concept": 0, "Modeling": 3},
+        )
+
+    def test_an_update_changes_the_priority_of_an_existing_asset(self):
+        self.link_asset_task_types_to_project()
+        self.import_assets("Type,Name\nProp,Lamp\n")
+        for priority in (2, 0):
+            self.import_assets(
+                f"Type,Name,Modeling priority\nProp,Lamp,{priority}\n",
+                update=True,
+            )
+            self.assertEqual(
+                self.get_priorities("Lamp"),
+                {"Shaders": 0, "Concept": 0, "Modeling": priority},
+            )
+
+    def test_a_priority_alone_creates_no_task_out_of_the_workflow(self):
+        self.link_asset_task_types_to_project()
+        self.generate_fixture_task_status_wip()
+        asset_type = entity_types_service.get_or_create_asset_type("Prop")
+        db.session.add(
+            ProjectAssetTypeLink(
+                project_id=self.project_id, asset_type_id=asset_type["id"]
+            )
+        )
+        db.session.add(
+            ProjectAssetTypeTaskTypeLink(
+                project_id=self.project_id,
+                asset_type_id=asset_type["id"],
+                task_type_id=self.task_type_modeling.id,
+            )
+        )
+        db.session.commit()
+
+        content = (
+            "Type,Name,Modeling priority,Concept,Concept priority\n"
+            "Prop,Lamp,1,,2\n"
+            "Prop,Chair,1,wip,2\n"
+        )
+        for update in (False, True):
+            self.import_assets(content, update=update)
+            self.assertEqual(self.get_priorities("Lamp"), {"Modeling": 1})
+            self.assertEqual(
+                self.get_priorities("Chair"), {"Modeling": 1, "Concept": 2}
+            )
+
+    def test_a_wrong_priority_is_refused_on_an_existing_asset(self):
+        # As a wrong status is: the import reads the full line of an asset
+        # that exists, also without update.
+        self.link_asset_task_types_to_project()
+        self.import_assets("Type,Name\nProp,Lamp\n")
+        error = self.import_assets(
+            "Type,Name,Modeling priority\nProp,Lamp,High\n", code=400
+        )
+
+        self.assertEqual(error["line_number"], 2)
+        self.assertIn("'Modeling priority': 'High'", error["message"])

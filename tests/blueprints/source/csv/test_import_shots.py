@@ -418,3 +418,17 @@ class ImportCsvShotsTestCase(ApiDBTestCase):
             ],
             [(episode_ids["E02"], task_type.id)],
         )
+
+    def test_import_shots_priority(self):
+        projects_service.add_task_type_setting(
+            self.project.id, self.task_type_animation.id
+        )
+        path = f"/import/csv/projects/{self.project.id}/shots"
+        for priority in (2, 0):
+            with tempfile.NamedTemporaryFile("w", suffix=".csv") as file:
+                file.write(
+                    f"Sequence,Name,Animation priority\nSE01,S01,{priority}\n"
+                )
+                file.flush()
+                self.upload_file(f"{path}?update=true", file.name)
+            self.assertEqual(Task.query.one().priority, priority)

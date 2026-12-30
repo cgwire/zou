@@ -3,8 +3,15 @@ import tempfile
 
 from tests.base import ApiDBTestCase
 from zou.app.models.comment import Comment
+from zou.app.models.metadata_descriptor import MetadataDescriptor
 from zou.app.models.task import Task
-from zou.app.services import edits_service, projects_service, shots_service
+from zou.app.models.task_status import TaskStatus
+from zou.app.services import (
+    edits_service,
+    projects_service,
+    shots_service,
+    task_types_service,
+)
 
 
 class ImportCsvEditsTestCase(ApiDBTestCase):
@@ -168,6 +175,137 @@ class ImportCsvEditsTestCase(ApiDBTestCase):
             ["", "Approved"],
         )
 
+    def generate_namesake_task_statuses(self):
+        """
+        Create an edit with its task, and statuses that share a name, the
+        wrong ones first: the database returns them in this order. Return the
+        IDs of the statuses by short name.
+        """
+        self.enable_edit_tasks()
+        self.upload_file(self.path, self.write_csv("Name\nOpening\n"))
+        task_statuses = {
+            short_name: TaskStatus.create(
+                name=name, short_name=short_name, color="#FFFFFF", **values
+            )
+            for name, short_name, values in (
+                ("Approved", "approved", {"for_concept": True}),
+                ("Retake", "retake", {"archived": True}),
+                ("WIP", "IN", {"archived": True}),
+                ("OK", "okay", {}),
+                ("Delivered", "ok", {}),
+                ("READY", "ready", {}),
+                ("Retake", "RTK", {}),
+                ("Done", "OK", {}),
+                ("Wip", "wip", {}),
+                ("Approved", "APP", {}),
+                ("Ready", "RDY", {}),
+                ("Review", "REV", {}),
+                ("Review", "REV2", {}),
+            )
+        }
+        # The statuses older than these columns hold no value in them.
+        task_statuses["wip"].update({"archived": None, "for_concept": None})
+        task_types_service.clear_task_status_cache(
+            str(task_statuses["wip"].id)
+        )
+        return {
+            short_name: str(task_status.id)
+            for short_name, task_status in task_statuses.items()
+        }
+
+    def import_status(self, task_status_id, cell, comment=""):
+        """
+        Give the status to the task, then import the two cells with the update
+        option. Return the short name of the status that the task gets.
+        """
+        task = Task.query.one()
+        task.update({"task_status_id": task_status_id})
+        self.upload_file(
+            f"{self.path}?update=true",
+            self.write_csv(
+                f"Name,Edit,Edit comment\nOpening,{cell},{comment}\n"
+            ),
+        )
+        return TaskStatus.get(Task.get(task.id).task_status_id).short_name
+
+    def test_a_status_cell_finds_the_active_status_among_namesakes(self):
+        task_statuses = self.generate_namesake_task_statuses()
+        for current, cell, expected in (
+            ("wip", "Retake", "RTK"),
+            ("wip", "retake", "RTK"),
+            ("retake", "Retake", "RTK"),
+            ("RTK", "WIP", "wip"),
+            # An archived status that has no active namesake.
+            ("wip", "IN", "IN"),
+            # The status of the concepts has the short name.
+            ("wip", "approved", "APP"),
+            # The short name of a status is the name of another one, and the
+            # short name of a third one in another case.
+            ("wip", "OK", "OK"),
+            # Another status has this name and this short name in another case.
+            ("ready", "Ready", "RDY"),
+        ):
+            with self.subTest(current=current, cell=cell):
+                self.assertEqual(
+                    self.import_status(task_statuses[current], cell), expected
+                )
+
+    def test_a_status_cell_finds_a_status_of_the_production_first(self):
+        task_statuses = self.generate_namesake_task_statuses()
+        for short_name in ("retake", "RTK"):
+            projects_service.add_task_status_setting(
+                self.project.id, task_statuses[short_name]
+            )
+            self.assertEqual(
+                self.import_status(task_statuses["wip"], "Retake"), short_name
+            )
+
+        # The production lists a status of the concepts for its concepts only.
+        projects_service.add_task_status_setting(
+            self.project.id, task_statuses["approved"]
+        )
+        self.assertEqual(
+            self.import_status(task_statuses["wip"], "Approved"), "APP"
+        )
+
+        # The task type has its own list.
+        projects_service.set_task_type_task_statuses(
+            self.project.id,
+            str(self.task_type_edit.id),
+            [task_statuses["retake"]],
+        )
+        self.assertEqual(
+            self.import_status(task_statuses["wip"], "Retake"), "retake"
+        )
+
+    def test_a_task_keeps_the_status_that_its_cell_stands_for(self):
+        task_statuses = self.generate_namesake_task_statuses()
+        for short_name, cell in (
+            # The exports write the short name.
+            ("retake", "retake"),
+            ("approved", "approved"),
+            ("RTK", "RTK"),
+            ("wip", "wip"),
+            # Two active statuses have this name.
+            ("REV", "Review"),
+            ("REV2", "Review"),
+        ):
+            with self.subTest(short_name=short_name, cell=cell):
+                self.assertEqual(
+                    self.import_status(task_statuses[short_name], cell),
+                    short_name,
+                )
+        self.assertEqual(Comment.query.all(), [])
+
+        # A comment does not move the task either.
+        self.assertEqual(
+            self.import_status(task_statuses["retake"], "retake", "Too dark"),
+            "retake",
+        )
+        self.assertEqual(
+            [comment.text for comment in Comment.query.all()], ["Too dark"]
+        )
+
     def test_a_status_not_available_for_the_task_type_stops_the_import(self):
         self.generate_fixture_task_type()
         self.generate_fixture_task_status_wip()
@@ -326,3 +464,189 @@ class ImportCsvEditsTestCase(ApiDBTestCase):
             [str(self.person.id)],
         )
         self.assertEqual(Comment.query.all(), [])
+
+    def enable_edit_tasks(self):
+        self.generate_fixture_task_type()
+        projects_service.add_task_type_setting(
+            self.project.id, self.task_type_edit.id
+        )
+
+    def get_priorities(self):
+        """
+        Return the priority of each task, by the name of its edit.
+        """
+        return {
+            edits_service.get_edit(str(task.entity_id))["name"]: task.priority
+            for task in Task.query.all()
+        }
+
+    def test_a_new_edit_gets_the_priority_of_its_line(self):
+        self.enable_edit_tasks()
+        self.upload_file(
+            self.path,
+            self.write_csv("Name,Edit priority\nOpening,2\nEnding,\n"),
+        )
+
+        self.assertEqual(self.get_priorities(), {"Opening": 2, "Ending": 0})
+        # A priority alone posts no comment at the default status.
+        self.assertEqual(Comment.query.all(), [])
+
+    def test_a_priority_reads_spaces_and_the_decimal_form_of_pandas(self):
+        self.enable_edit_tasks()
+        self.upload_file(
+            self.path,
+            self.write_csv("Name,Edit priority\nOpening, 3 \nEnding,2.0\n"),
+        )
+
+        self.assertEqual(self.get_priorities(), {"Opening": 3, "Ending": 2})
+
+    def test_a_priority_that_is_not_from_0_to_3_stops_the_import(self):
+        self.enable_edit_tasks()
+        for value in (
+            "High",
+            "4",
+            "-1",
+            "2.5",
+            "2,0",
+            "nan",
+            "inf",
+            "1e0",
+        ):
+            with self.subTest(value=value):
+                result = self.upload_file(
+                    self.path,
+                    self.write_csv(
+                        f'Name,Edit priority\nOpening,1\nEnding,"{value}"\n'
+                    ),
+                    code=400,
+                )
+                self.assertEqual(result["line_number"], 3)
+                self.assertEqual(result["imported_rows"], 1)
+                self.assertEqual(
+                    result["message"],
+                    f"Invalid value in column 'Edit priority': '{value}' "
+                    "(expected a whole number from 0 to 3)",
+                )
+                self.assertEqual(
+                    [
+                        edit["name"]
+                        for edit in edits_service.get_edits_for_project(
+                            str(self.project.id)
+                        )
+                    ],
+                    ["Opening"],
+                )
+
+    def test_an_update_overwrites_the_priority(self):
+        self.enable_edit_tasks()
+        self.upload_file(self.path, self.write_csv("Name\nOpening\n"))
+
+        for priority in (3, 0):
+            self.upload_file(
+                f"{self.path}?update=true",
+                self.write_csv(f"Name,Edit priority\nOpening,{priority}\n"),
+            )
+            self.assertEqual(self.get_priorities(), {"Opening": priority})
+
+    def test_an_empty_priority_cell_keeps_the_priority(self):
+        self.enable_edit_tasks()
+        self.upload_file(self.path, self.write_csv("Name\nOpening\n"))
+        updated = self.capture_events("task:update")
+
+        for priority in (3, 0, None):
+            Task.query.one().update({"priority": priority})
+            for content in (
+                "Name,Edit priority\nOpening,\n",
+                "Name,Description\nOpening,First\n",
+            ):
+                self.upload_file(
+                    f"{self.path}?update=true", self.write_csv(content)
+                )
+                self.assertEqual(self.get_priorities(), {"Opening": priority})
+        self.assertEqual(updated, [])
+
+    def test_a_zero_writes_nothing_on_a_null_priority(self):
+        self.enable_edit_tasks()
+        self.upload_file(self.path, self.write_csv("Name\nOpening\n"))
+        Task.query.one().update({"priority": None})
+        updated = self.capture_events("task:update")
+        self.upload_file(
+            f"{self.path}?update=true",
+            self.write_csv("Name,Edit priority\nOpening,0\n"),
+        )
+
+        self.assertEqual(self.get_priorities(), {"Opening": None})
+        self.assertEqual(updated, [])
+
+    def test_the_same_priority_again_updates_no_task(self):
+        self.enable_edit_tasks()
+        csv_path = self.write_csv("Name,Edit priority\nOpening,2\nEnding,0\n")
+        self.upload_file(self.path, csv_path)
+        updated = self.capture_events("task:update")
+        self.upload_file(f"{self.path}?update=true", csv_path)
+
+        self.assertEqual(self.get_priorities(), {"Opening": 2, "Ending": 0})
+        self.assertEqual(updated, [])
+
+    def test_a_priority_changes_nothing_without_update(self):
+        self.enable_edit_tasks()
+        self.upload_file(
+            self.path, self.write_csv("Name,Edit priority\nOpening,1\n")
+        )
+        for value in ("3", "High"):
+            self.upload_file(
+                self.path,
+                self.write_csv(f"Name,Edit priority\nOpening,{value}\n"),
+            )
+
+        self.assertEqual(self.get_priorities(), {"Opening": 1})
+
+    def test_a_priority_alone_does_not_create_a_missing_task(self):
+        self.generate_fixture_task_status_wip()
+        self.upload_file(self.path, self.write_csv("Name\nOpening\nEnding\n"))
+        self.enable_edit_tasks()
+
+        self.upload_file(
+            f"{self.path}?update=true",
+            self.write_csv("Name,Edit priority\nOpening,2\nEnding,1\n"),
+        )
+        self.assertEqual(Task.query.all(), [])
+
+        # A status or a comment creates it.
+        self.upload_file(
+            f"{self.path}?update=true",
+            self.write_csv(
+                "Name,Edit,Edit comment,Edit priority\n"
+                "Opening,wip,,2\n"
+                "Ending,,First pass,1\n"
+            ),
+        )
+        self.assertEqual(self.get_priorities(), {"Opening": 2, "Ending": 1})
+
+    def test_a_metadata_column_wins_over_a_priority_of_the_same_name(self):
+        self.enable_edit_tasks()
+        MetadataDescriptor.create(
+            project_id=self.project.id,
+            name="Edit priority",
+            data_type="string",
+            field_name="edit_priority",
+            entity_type="Edit",
+        )
+        self.upload_file(
+            self.path,
+            self.write_csv("Name,Edit priority\nOpening,High\nEnding,2\n"),
+        )
+
+        self.assertEqual(
+            {
+                edit["name"]: edit["data"]
+                for edit in edits_service.get_edits_for_project(
+                    str(self.project.id)
+                )
+            },
+            {
+                "Opening": {"edit_priority": "High"},
+                "Ending": {"edit_priority": "2"},
+            },
+        )
+        self.assertEqual(self.get_priorities(), {"Opening": 0, "Ending": 0})

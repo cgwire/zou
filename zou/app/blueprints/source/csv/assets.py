@@ -10,7 +10,6 @@ from zou.app.services import (
     persons_service,
     projects_service,
     shots_service,
-    task_types_service,
     tasks_service,
 )
 from zou.app.utils.openapi import load_specs, swag_from
@@ -59,10 +58,7 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
             for task_type in self.task_types_in_project_for_assets
         ]
         self.task_types_for_asset_type = {}
-        self.task_statuses = {
-            status["id"]: [status[n].lower() for n in ("name", "short_name")]
-            for status in task_types_service.get_task_statuses()
-        }
+        self.prepare_task_statuses(project_id)
         self.current_user_id = persons_service.get_current_user()["id"]
         self.task_types_for_ready_for_map = {
             task_type.name: str(task_type.id)
@@ -102,7 +98,7 @@ class AssetsCsvImportResource(BaseCsvProjectImportResource):
     ):
         """
         Create the workflow tasks of the entity. Then apply the statuses,
-        comments and assignations of the row.
+        comments, assignations and priorities of the row.
         """
         tasks_map = self.create_missing_tasks(
             entity, {} if asset_creation else None
