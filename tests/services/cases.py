@@ -7,7 +7,8 @@ import io
 from contextlib import contextmanager
 
 from flask_jwt_extended import verify_jwt_in_request
-from sqlalchemy import event
+from sqlalchemy import Column, ForeignKey, Table, event, text
+from sqlalchemy_utils import UUIDType
 from werkzeug.datastructures import FileStorage
 
 from tests.base import ApiDBTestCase
@@ -274,6 +275,60 @@ class DeletionTestCase(ApiDBTestCase):
         self.generate_fixture_person()
         self.generate_fixture_task_type()
         self.generate_fixture_task()
+
+    def create_plugin_table(self, name, parent, nullable=True, ondelete=None):
+        """
+        Create a table as a plugin does, with a foreign key to the parent
+        table. The rollback of the test drops it.
+        """
+        table = Table(
+            f"plugin_test_{name}",
+            db.metadata,
+            Column("id", UUIDType(binary=False), primary_key=True),
+            Column(
+                "parent_id",
+                UUIDType(binary=False),
+                ForeignKey(f"{parent}.id", ondelete=ondelete),
+                nullable=nullable,
+            ),
+        )
+        self.addCleanup(db.metadata.remove, table)
+        table.create(db.session.connection())
+        return table
+
+    def create_plugin_rows(self, table, *parent_ids):
+        """
+        Create one row for each parent, with the ID of its parent.
+        """
+        db.session.execute(
+            table.insert(),
+            [
+                {"id": parent_id, "parent_id": parent_id}
+                for parent_id in parent_ids
+            ],
+        )
+
+    def create_other_row(self, parent, parent_id):
+        """
+        Create a row that points to the given parent, in a table that is not
+        of a plugin. The database refuses the removal of this parent, even
+        without the references of the plugins.
+        """
+        db.session.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS other"
+                f" (parent_id uuid REFERENCES {parent} (id))"
+            )
+        )
+        db.session.execute(text(f"INSERT INTO other VALUES ('{parent_id}')"))
+
+    def get_plugin_rows(self, table):
+        """
+        Return the parent ID of each row, by row ID.
+        """
+        return {
+            row.id: row.parent_id for row in db.session.execute(table.select())
+        }
 
 
 class FilesTestCase(ApiDBTestCase):

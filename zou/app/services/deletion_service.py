@@ -12,9 +12,19 @@ this module, so a module-level import here makes an import cycle.
 import datetime
 import logging
 
-from sqlalchemy import or_
+from sqlalchemy import (
+    column,
+    delete,
+    null,
+    or_,
+    select,
+    table,
+    text,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
+from sqlalchemy_utils import UUIDType
 
 from zou.app import db
 from zou.app.exceptions import (
@@ -62,6 +72,27 @@ TASK_WITH_RELATIONS_MESSAGE = (
     "Pass force=true to delete them with the task."
 )
 
+# The foreign keys of the plugin tables to the ID of a table. The last column
+# tells if the plugin row goes with its target: its column is not nullable, or
+# its key has ON DELETE CASCADE. The database applies SET DEFAULT.
+PLUGIN_FOREIGN_KEYS = text("""
+    SELECT source.relname, source_column.attname,
+        source_column.attnotnull OR pg_constraint.confdeltype = 'c'
+    FROM pg_constraint
+    JOIN pg_class source ON source.oid = pg_constraint.conrelid
+    JOIN pg_class target ON target.oid = pg_constraint.confrelid
+    JOIN pg_attribute source_column ON source_column.attrelid = source.oid
+        AND source_column.attnum = pg_constraint.conkey[1]
+    JOIN pg_attribute target_column ON target_column.attrelid = target.oid
+        AND target_column.attnum = pg_constraint.confkey[1]
+    WHERE pg_constraint.contype = 'f'
+        AND pg_constraint.confdeltype <> 'd'
+        AND starts_with(source.relname, 'plugin_')
+        AND pg_table_is_visible(source.oid)
+        AND target.relname = :table_name
+        AND target_column.attname = 'id'
+""")
+
 
 def _remove_older_than(model, date_column, days_old):
     """
@@ -72,6 +103,86 @@ def _remove_older_than(model, date_column, days_old):
     )
     model.query.filter(date_column < limit_date).delete()
     model.commit()
+
+
+def delete_despite_plugins(instance, force=True):
+    """
+    Delete the row of the given person, task or entity, then commit. If plugin
+    rows block this deletion, clear their references and try again (see
+    delete_rows_despite_plugins).
+    """
+    try:
+        delete_rows_despite_plugins(
+            instance.__tablename__,
+            [instance.id],
+            instance.delete_no_commit,
+            force,
+        )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+
+
+def delete_rows_despite_plugins(table_name, row_ids, delete_rows, force=True):
+    """
+    Call delete_rows to delete the given rows (a list or a subquery of IDs).
+    If the database refuses, clear the references of the plugin tables to
+    these rows, then call it again.
+
+    The database decides first: if it accepts the deletion, only the delete
+    rules of the plugins apply.
+
+    This function does not commit. If the second call fails too, the rollback
+    restores the plugin rows.
+    """
+    try:
+        with db.session.begin_nested():
+            delete_rows()
+    except IntegrityError:
+        clear_plugin_references(table_name, row_ids, force)
+        # The first call can load plugin rows through a relationship. The
+        # second one must read them again: some of them are gone.
+        db.session.expire_all()
+        delete_rows()
+
+
+def clear_plugin_references(table_name, row_ids, force=True, parent_names=()):
+    """
+    Clear the references of the plugin tables to the given rows. A plugin row
+    that cannot stay without its reference goes too, with the plugin rows
+    that need it. Without force, leave it to its foreign key.
+
+    Zou does not know these tables. Read their keys from the database: the
+    models of a plugin that failed to load are absent, but its tables are
+    still there.
+    """
+    foreign_keys = db.session.execute(
+        PLUGIN_FOREIGN_KEYS, {"table_name": table_name}
+    ).all()
+    for plugin_table_name, column_name, is_row_removed in foreign_keys:
+        reference = column(column_name, UUIDType(binary=False))
+        plugin_table = table(plugin_table_name, column("id"), reference)
+        is_concerned = reference.in_(row_ids)
+        if plugin_table_name == table_name:
+            # The given rows go together: their own references can stay.
+            is_concerned &= plugin_table.c.id.not_in(row_ids)
+        if not is_row_removed:
+            db.session.execute(
+                update(plugin_table)
+                .where(is_concerned)
+                .values({column_name: null()})
+            )
+        elif force:
+            # Do not follow a table two times: its rows can form a loop. The
+            # database refuses the deletion if a deeper row still blocks it.
+            if plugin_table_name not in parent_names:
+                clear_plugin_references(
+                    plugin_table_name,
+                    select(plugin_table.c.id).where(is_concerned),
+                    parent_names=[*parent_names, plugin_table_name],
+                )
+            db.session.execute(delete(plugin_table).where(is_concerned))
 
 
 def get_task_ids(*criterions, **kw):
@@ -216,8 +327,9 @@ def _remove_task(task_id, force, restore_main):
         Subscription.delete_all_by_no_commit(task_id=task_id)
         TimeSpent.delete_all_by_no_commit(task_id=task_id)
         Notification.delete_all_by_no_commit(task_id=task_id)
-
-    task.delete()
+        delete_despite_plugins(task)
+    else:
+        task.delete()
     tasks_service.clear_task_cache(task_id)
     task_serialized = task.serialize()
     events.emit(
