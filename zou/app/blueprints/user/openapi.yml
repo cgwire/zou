@@ -658,6 +658,10 @@ DoneResource_get:
                     format: uuid
                   description: List of assigned person identifiers
                   example: [f79f13f9-1320-9010-f625-a09008537180]
+                is_subscribed:
+                  type: boolean
+                  description: True if you are subscribed to the task
+                  example: true
                 created_at:
                   type: string
                   format: date-time
@@ -3232,6 +3236,10 @@ ToChecksResource_get:
                         format: uuid
                       description: List of assigned person identifiers
                       example: [f79f13f9-1320-9010-f625-a09008537180]
+                    is_subscribed:
+                      type: boolean
+                      description: True if you are subscribed to the task
+                      example: true
                     created_at:
                       type: string
                       format: date-time
@@ -3323,6 +3331,10 @@ TodosResource_get:
                     format: uuid
                   description: List of assigned person identifiers
                   example: [f79f13f9-1320-9010-f625-a09008537180]
+                is_subscribed:
+                  type: boolean
+                  description: True if you are subscribed to the task
+                  example: true
                 created_at:
                   type: string
                   format: date-time

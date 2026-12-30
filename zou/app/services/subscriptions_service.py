@@ -1,5 +1,8 @@
+from sqlalchemy import any_, cast
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.exc import IntegrityError, StatementError
 
+from zou.app import db
 from zou.app.models.entity import Entity
 from zou.app.models.subscription import Subscription
 from zou.app.models.task import Task
@@ -187,3 +190,22 @@ def get_subscriptions_for_user(project_id, entity_type_id=None):
         query = query.filter(entity_types_service.build_asset_type_filter())
 
     return {str(subscription.task_id): True for subscription in query.all()}
+
+
+def attach_subscription_states(task_dicts):
+    """
+    Add to each given task dict whether the current user subscribed to the
+    task. Send one query for all the tasks, in any number of projects.
+    """
+    user_id = persons_service.get_current_user()["id"]
+    task_ids = [task["id"] for task in task_dicts]
+    rows = (
+        db.session.query(Subscription.task_id)
+        .filter(Subscription.person_id == user_id)
+        # One array parameter, as in tasks_service.attach_assignee_ids.
+        .filter(Subscription.task_id == any_(cast(task_ids, ARRAY(UUID))))
+        .all()
+    )
+    subscribed_task_ids = {str(row.task_id) for row in rows}
+    for task in task_dicts:
+        task["is_subscribed"] = task["id"] in subscribed_task_ids

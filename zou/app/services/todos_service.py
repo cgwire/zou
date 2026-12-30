@@ -16,6 +16,7 @@ from zou.app.services import (
     permissions_service,
     persons_service,
     projects_service,
+    subscriptions_service,
     tasks_service,
     user_service,
 )
@@ -57,7 +58,9 @@ def get_person_tasks(person_id, projects, is_done=None):
     """
     Return the tasks assigned to the given person in the given projects.
     If is_done is True, return the finished tasks, most recent end date
-    first. Else, return the unfinished tasks.
+    first. Else, return the unfinished tasks. Do not memoize this function:
+    is_subscribed is the subscription of the current user, not that of the
+    given person.
     """
     Person.get(person_id)
     project_ids = [project["id"] for project in projects]
@@ -137,6 +140,7 @@ def get_person_tasks(person_id, projects, is_done=None):
 
     if tasks:
         tasks_service.attach_assignee_ids(tasks)
+        subscriptions_service.attach_subscription_states(tasks)
     tasks_service.add_last_comments_to_tasks(tasks)
     return tasks
 
@@ -159,7 +163,9 @@ def get_person_tasks_to_check(
     Return all tasks that wait for feedback in the given projects. Use a
     task filter, for example the filter that
     user_service.build_supervision_scope_filter returns. If a page number
-    is given, return a pagination envelope instead of a plain list.
+    is given, return a pagination envelope instead of a plain list. Do not
+    memoize this function: is_subscribed is the subscription of the current
+    user.
     """
     Sequence = aliased(Entity, name="sequence")
     Episode = aliased(Entity, name="episode")
@@ -291,6 +297,7 @@ def get_person_tasks_to_check(
 
     if tasks:
         tasks_service.attach_assignee_ids(tasks)
+        subscriptions_service.attach_subscription_states(tasks)
     tasks_service.add_last_comments_to_tasks(tasks)
 
     if page is None:
@@ -536,6 +543,7 @@ def get_open_tasks(filters, limit=200, page=None):
 
     if tasks:
         tasks_service.attach_assignee_ids(tasks)
+        subscriptions_service.attach_subscription_states(tasks)
 
     result = {
         "data": [],

@@ -122,7 +122,53 @@ class ProjectTasksFilterTestCase(TaskTestCase, UserContextTestCase):
         self.assertEqual(ids_of(tasks), {str(self.shot_task.id)})
 
 
-class PersonTaskTestCase(TaskTestCase):
+class TaskListQueriesTestCase(TaskTestCase, UserContextTestCase):
+    def setUp(self):
+        super().setUp()
+        self.generate_fixture_task_status_wfa()
+        for task in [self.task, self.shot_task]:
+            task.update({"task_status_id": self.task_status_wfa.id})
+        self.enterContext(self.as_user())
+
+    def test_a_list_reads_the_subscriptions_in_one_query(self):
+        projects = [self.project.serialize()]
+        for label, list_tasks in [
+            (
+                "person",
+                lambda: todos_service.get_person_tasks(
+                    self.person_id, projects
+                ),
+            ),
+            (
+                "to check",
+                lambda: todos_service.get_person_tasks_to_check(
+                    [self.project_id]
+                ),
+            ),
+            (
+                "open",
+                lambda: todos_service.get_open_tasks(
+                    tasks_service.OpenTasksFilters()
+                )["data"],
+            ),
+        ]:
+            with self.subTest(label=label):
+                with self.collect_statements() as statements:
+                    tasks = list_tasks()
+                self.assertEqual(len(tasks), 2)
+                subscription_statements = [
+                    statement
+                    for statement in statements
+                    if "from subscription" in statement.lower()
+                ]
+                self.assertEqual(len(subscription_statements), 1)
+
+
+class PersonTaskTestCase(TaskTestCase, UserContextTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(self.as_user())
+
     def test_get_person_tasks(self):
         projects = [self.project.serialize()]
         self.assertEqual(
@@ -192,7 +238,7 @@ class PersonTaskTestCase(TaskTestCase):
         self.assertNotIn("episode_ids", tasks[str(self.shot_task.id)])
 
 
-class TasksToCheckTestCase(TaskTestCase):
+class TasksToCheckTestCase(TaskTestCase, UserContextTestCase):
     """
     Both tasks wait for feedback. The asset task is assigned and has dates,
     the shot task has neither.
@@ -207,6 +253,7 @@ class TasksToCheckTestCase(TaskTestCase):
         self.shot_task.assignees = []
         self.shot_task.save()
         self.project_ids = [self.project_id]
+        self.enterContext(self.as_user())
 
     def to_check(self, **kwargs):
         return ids_of(
