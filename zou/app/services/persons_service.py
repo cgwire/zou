@@ -511,8 +511,24 @@ def build_assignee_filter():
     Return the query filter for the tasks assigned to the current user. It
     is here, at the bottom of the service layers. Thus, the entity services
     can limit a list without an import of user_service.
+
+    It adds the table of the assignments to the query. Thus use it in an AND
+    only. In an OR, use build_assignee_exists_filter.
     """
     return Task.assignees.contains(get_current_user_raw())
+
+
+def build_assignee_exists_filter():
+    """
+    Return the same filter as build_assignee_filter, for an OR. It is an
+    EXISTS, which adds no table to the query. In an OR, build_assignee_filter
+    gives each row one time for each assignment of the database: if the other
+    condition is true, nothing links the table of the assignments to the task.
+
+    Do not use it in build_assigned_task_filter: that subquery needs the table
+    that build_assignee_filter adds.
+    """
+    return Task.assignees.any(Person.id == get_current_user_raw().id)
 
 
 def get_current_user_raw():

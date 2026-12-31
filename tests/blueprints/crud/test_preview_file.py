@@ -2,7 +2,7 @@ import json
 
 from tests.base import ApiDBTestCase
 from zou.app.models.comment import Comment
-from zou.app.models.task import Task
+from zou.app.models.task import Task, TaskPersonLink
 from zou.app.services import (
     persons_service,
     projects_service,
@@ -115,6 +115,42 @@ class PreviewFileTestCase(ApiDBTestCase):
             task = tasks_service.get_task(preview_file["task_id"])
             self.assertEqual(task["project_id"], project1_id)
         self.assertEqual(len(preview_files_artist), 2)
+
+    def test_a_page_has_each_preview_file_one_time(self):
+        """
+        A page, or a list with a limit, has each preview file once, even with
+        several assignments in the database.
+        """
+        self.log_in_cg_artist()
+        page = self.get("data/preview-files?page=1&limit=2")
+        self.assertEqual(len(page["data"]), 2)
+        self.assertEqual(page["total"], 2)
+        self.assertEqual(len(self.get("data/preview-files?limit=2")), 2)
+
+    def test_get_preview_files_without_an_assignment(self):
+        """
+        The list is not empty when the database has no assignment.
+        """
+        TaskPersonLink.query.delete()
+        self.log_in_cg_artist()
+        self.assertEqual(len(self.get("data/preview-files")), 2)
+
+    def test_get_preview_files_for_a_vendor_of_another_project(self):
+        """
+        The artist joins the second production as a vendor. There, they read
+        the previews of their tasks only.
+        """
+        projects_service.add_team_member(
+            self.project2.id, self.user_cg_artist_id, "vendor"
+        )
+        self.log_in_cg_artist()
+        page = self.get("data/preview-files?page=1&limit=50")
+        self.assertEqual(len(page["data"]), 2)
+        self.assertEqual(page["total"], 2)
+        self.assign_task(self.task2_1.id, self.user_cg_artist_id)
+        page = self.get("data/preview-files?page=1&limit=50")
+        self.assertEqual(len(page["data"]), 3)
+        self.assertEqual(page["total"], 3)
 
     def test_get_preview_files_for_vendor(self):
         """
