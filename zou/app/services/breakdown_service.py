@@ -352,6 +352,8 @@ def get_shot_casting_export_rows(
         .join(Asset, EntityLink.entity_out_id == Asset.id)
         .join(AssetType, Asset.entity_type_id == AssetType.id)
         .filter(Shot.project_id == project_id)
+        .filter(Shot.canceled.isnot(True))
+        .filter(Asset.canceled.isnot(True))
     )
     if is_tv_show:
         query = query.join(Episode, Sequence.parent_id == Episode.id)
@@ -452,6 +454,8 @@ def get_asset_casting_export_rows(
         .join(Asset, EntityLink.entity_out_id == Asset.id)
         .join(AssetType, Asset.entity_type_id == AssetType.id)
         .filter(ParentAsset.project_id == project_id)
+        .filter(ParentAsset.canceled.isnot(True))
+        .filter(Asset.canceled.isnot(True))
         .filter(ParentAssetType.id != shot_type["id"])
     )
     if is_tv_show:
@@ -551,6 +555,8 @@ def get_main_pack_casting_export_rows(project_id):
         .join(AssetType, Asset.entity_type_id == AssetType.id)
         .filter(ParentAsset.project_id == project_id)
         .filter(ParentAsset.source_id == None)
+        .filter(ParentAsset.canceled.isnot(True))
+        .filter(Asset.canceled.isnot(True))
         .filter(ParentAssetType.id != shot_type["id"])
         .filter(ParentAssetType.id != episode_type["id"])
     )
@@ -611,6 +617,7 @@ def get_episodes_casting_export_rows(project_id):
         .join(AssetType, Asset.entity_type_id == AssetType.id)
         .filter(ParentAsset.project_id == project_id)
         .filter(ParentAsset.source_id == None)
+        .filter(Asset.canceled.isnot(True))
         .filter(ParentAssetType.id == episode_type["id"])
     )
     query = query.add_columns(
