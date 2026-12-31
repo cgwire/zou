@@ -169,7 +169,7 @@ class BaseCsvImportResource(MethodView, ArgsMixin):
                     )
                 except KeyError as e:
                     raise ImportRowException(
-                        f"A columns is missing: {str(e)}",
+                        f"A column is missing: {str(e)}",
                         line_number,
                         len(result),
                     )
@@ -196,8 +196,17 @@ class BaseCsvImportResource(MethodView, ArgsMixin):
         sniffer = csv.Sniffer()
         sample = csvfile.read(8192)
         csvfile.seek(0)
+        # The sniffer can take a word between apostrophes, as in rock 'n' roll,
+        # for a cell. Sniff without the apostrophes if the cells are between
+        # double quotes, as in the files that Kitsu sends, or if the answer is
+        # a space. A file that starts with an apostrophe uses them as quotes.
+        text = sample if sample.startswith("'") else sample.replace("'", "")
+        if re.search('^"', sample, re.MULTILINE):
+            sample = text
         try:
             dialect = sniffer.sniff(sample)
+            if dialect.delimiter == " ":
+                dialect = sniffer.sniff(text)
         except csv.Error:
             # The sniffer gives up on a file of a single column.
             if self.is_single_column(csvfile, SingleColumnDialect):

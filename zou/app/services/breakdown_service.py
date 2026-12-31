@@ -13,7 +13,7 @@ from collections import defaultdict
 
 from flask import current_app
 from slugify import slugify
-from sqlalchemy import desc, or_
+from sqlalchemy import and_, desc, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import DetachedInstanceError, StaleDataError
@@ -35,6 +35,7 @@ from zou.app.services import (
     base_service,
     entities_service,
     entity_types_service,
+    persons_service,
     projects_service,
     shots_service,
     tasks_service,
@@ -352,6 +353,8 @@ def get_shot_casting_export_rows(
         .join(Asset, EntityLink.entity_out_id == Asset.id)
         .join(AssetType, Asset.entity_type_id == AssetType.id)
         .filter(Shot.project_id == project_id)
+        .filter(Shot.canceled.isnot(True))
+        .filter(Asset.canceled.isnot(True))
     )
     if is_tv_show:
         query = query.join(Episode, Sequence.parent_id == Episode.id)
@@ -452,6 +455,8 @@ def get_asset_casting_export_rows(
         .join(Asset, EntityLink.entity_out_id == Asset.id)
         .join(AssetType, Asset.entity_type_id == AssetType.id)
         .filter(ParentAsset.project_id == project_id)
+        .filter(ParentAsset.canceled.isnot(True))
+        .filter(Asset.canceled.isnot(True))
         .filter(ParentAssetType.id != shot_type["id"])
     )
     if is_tv_show:
@@ -551,6 +556,8 @@ def get_main_pack_casting_export_rows(project_id):
         .join(AssetType, Asset.entity_type_id == AssetType.id)
         .filter(ParentAsset.project_id == project_id)
         .filter(ParentAsset.source_id == None)
+        .filter(ParentAsset.canceled.isnot(True))
+        .filter(Asset.canceled.isnot(True))
         .filter(ParentAssetType.id != shot_type["id"])
         .filter(ParentAssetType.id != episode_type["id"])
     )
@@ -611,6 +618,7 @@ def get_episodes_casting_export_rows(project_id):
         .join(AssetType, Asset.entity_type_id == AssetType.id)
         .filter(ParentAsset.project_id == project_id)
         .filter(ParentAsset.source_id == None)
+        .filter(Asset.canceled.isnot(True))
         .filter(ParentAssetType.id == episode_type["id"])
     )
     query = query.add_columns(
@@ -643,6 +651,51 @@ def get_episodes_casting_export_rows(project_id):
             )
         )
     return results
+
+
+def get_castable_library_assets(project_id, only_user_projects=False):
+    """
+    Return the assets of the other projects that the given project can cast:
+    the shared assets, and the assets that it already casts. If
+    only_user_projects is True, keep only the shared assets of the projects of
+    the current user. Canceled assets are excluded, and the casting of a
+    canceled shot or asset does not count. Each asset is a dict made of `id`,
+    `name`, `entity_type_id` and `is_already_cast`.
+    """
+    CastIn = aliased(Entity)
+    is_already_cast = (
+        EntityLink.query.join(CastIn, CastIn.id == EntityLink.entity_in_id)
+        .filter(EntityLink.entity_out_id == Entity.id)
+        .filter(CastIn.project_id == project_id)
+        .filter(CastIn.canceled.isnot(True))
+        .exists()
+    )
+    is_shared = Entity.is_shared.is_(True)
+    if only_user_projects:
+        is_shared = and_(
+            is_shared,
+            persons_service.build_team_exists_filter(
+                Entity.project_id, with_effective_role=True
+            ),
+        )
+    query = (
+        Entity.query.filter(entity_types_service.build_asset_type_filter())
+        .filter(Entity.project_id != project_id)
+        .filter(Entity.canceled.isnot(True))
+        .filter(or_(is_shared, is_already_cast))
+        .with_entities(
+            Entity.id, Entity.name, Entity.entity_type_id, is_already_cast
+        )
+    )
+    return [
+        {
+            "id": str(asset_id),
+            "name": name,
+            "entity_type_id": str(entity_type_id),
+            "is_already_cast": is_cast,
+        }
+        for asset_id, name, entity_type_id, is_cast in query
+    ]
 
 
 def check_casting_assets(asset_ids, project_id):
@@ -892,10 +945,13 @@ def import_casting_link(entity, asset_id, nb_occurences, label):
     """
     Create the link between the given entity active record and the given
     asset, and add one to the link count of the entity. If the link exists,
-    update its occurences and label, without event.
+    update its occurences and label, without event. If the label is None,
+    keep the current one ("fixed" on a new link).
     """
     entity_id = str(entity.id)
     link = get_entity_link_raw(entity_id, asset_id)
+    if label is None:
+        label = link.label if link else "fixed"
     if link is None:
         create_casting_link(entity_id, asset_id, nb_occurences, label)
         entity.update({"nb_entities_out": entity.nb_entities_out + 1})

@@ -772,7 +772,9 @@ class ImportCsvTaskTypeEstimationsTestCase(ApiDBTestCase):
                 result = self.upload_file(
                     path, self.write_csv(content), code=400
                 )
-                self.assertIn(f"missing: '{column}'", result["message"])
+                self.assertEqual(
+                    result["message"], f"A column is missing: '{column}'"
+                )
                 self.assertEqual(result["line_number"], 2)
 
     def test_short_row_message_has_no_none(self):

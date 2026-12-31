@@ -145,6 +145,52 @@ class CastingTestCase(BreakdownTestCase):
         self.assertEqual(link["nb_occurences"], 5)
         self.assertEqual(link["label"], "moving")
 
+    def test_the_library_holds_the_shared_assets_and_the_ones_still_cast(self):
+        """
+        A production keeps the assets that it cast before their own
+        production stopped sharing them. The casting of the other
+        productions, and of the removed assets, does not count.
+        """
+        self.asset.update({"is_shared": True})
+        project_id = self.generate_fixture_project_standard().id
+        assets = {}
+        for name, is_shared, canceled in [
+            ("Shared", True, None),
+            ("Shared and cast", True, False),
+            ("Only cast", False, False),
+            ("Private", False, False),
+            ("Canceled", True, True),
+            ("Canceled and cast", True, True),
+        ]:
+            assets[name] = self.generate_fixture_asset(
+                name, project_id=project_id
+            )
+            assets[name].update({"is_shared": is_shared, "canceled": canceled})
+            if name.endswith("cast"):
+                breakdown_service.create_casting_link(
+                    self.shot_id, assets[name].id
+                )
+        breakdown_service.create_casting_link(
+            assets["Private"].id, assets["Shared"].id
+        )
+        removed_asset = self.generate_fixture_asset("Removed")
+        removed_asset.update({"canceled": True})
+        breakdown_service.create_casting_link(
+            removed_asset.id, assets["Shared"].id
+        )
+        self.generate_fixture_shot("Shared shot")
+        self.shot.update({"project_id": project_id, "is_shared": True})
+
+        self.assertEqual(
+            {
+                asset["name"]: asset["is_already_cast"]
+                for asset in breakdown_service.get_castable_library_assets(
+                    self.project_id
+                )
+            },
+            {"Shared": False, "Shared and cast": True, "Only cast": True},
+        )
+
     def test_a_casting_change_says_what_changed(self):
         """
         casting-update events must include added_asset_ids and
