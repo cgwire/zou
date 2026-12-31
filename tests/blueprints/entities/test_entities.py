@@ -1,8 +1,10 @@
 from tests.base import ApiDBTestCase
-from zou.app.models.entity import EntityConceptLink
+from zou.app.models.entity import Entity, EntityConceptLink
 from zou.app.models.time_spent import TimeSpent
 from zou.app.services import (
     comments_service,
+    concepts_service,
+    entities_service,
     news_service,
     projects_service,
     tasks_service,
@@ -18,6 +20,13 @@ class EntityRoutesTestCase(ApiDBTestCase):
         self.generate_fixture_task_status()
         self.generate_fixture_person()
         self.generate_fixture_task()
+
+    def a_concept_with_a_task(self):
+        concept = concepts_service.create_concept(self.project.id, "Concept")
+        task = self.generate_fixture_task(
+            entity_id=concept["id"], task_type_id=self.task_type.id
+        )
+        return concept["id"], task
 
     def test_get_entity_news(self):
         result = self.get(f"/data/entities/{self.asset.id}/news")
@@ -148,14 +157,17 @@ class EntityRoutesTestCase(ApiDBTestCase):
         self.generate_fixture_shot()
         asset_id = str(self.asset.id)
         shot_id = str(self.shot.id)
+        concept = concepts_service.create_concept(self.project.id, "Concept")
+        entity_ids = [asset_id, shot_id, concept["id"]]
         path = f"/actions/projects/{self.project.id}/delete-entities"
-        result = self.post(path, [asset_id, shot_id], 200)
-        self.assertEqual(result, [asset_id, shot_id])
+        result = self.post(path, entity_ids, 200)
+        self.assertEqual(result, entity_ids)
         # The asset has a task: it is canceled, not removed.
         asset = self.get(f"/data/assets/{asset_id}")
         self.assertTrue(asset["canceled"])
-        # The shot has no task: it is removed for real.
+        # The shot and the concept have no task: they are removed for real.
         self.get(f"/data/shots/{shot_id}", 404)
+        self.get(f"/data/concepts/{concept['id']}", 404)
 
     def test_delete_entities_keeps_canceled_entities(self):
         # Two persons can cancel the same entities, one after the other: the
@@ -165,10 +177,13 @@ class EntityRoutesTestCase(ApiDBTestCase):
         self.generate_fixture_shot_task()
         self.generate_fixture_edit()
         self.generate_fixture_edit_task()
+        asset_task = self.task
+        concept_id, concept_task = self.a_concept_with_a_task()
         entity_ids = {
             "assets": str(self.asset.id),
             "shots": str(self.shot.id),
             "edits": str(self.edit.id),
+            "concepts": concept_id,
         }
         path = f"/actions/projects/{self.project.id}/delete-entities"
         for _ in range(2):
@@ -177,7 +192,7 @@ class EntityRoutesTestCase(ApiDBTestCase):
             for name, entity_id in entity_ids.items():
                 entity = self.get(f"/data/{name}/{entity_id}")
                 self.assertTrue(entity["canceled"])
-        for task in (self.task, self.shot_task, self.edit_task):
+        for task in (asset_task, self.shot_task, self.edit_task, concept_task):
             self.get(f"/data/tasks/{task.id}")
 
     def test_delete_entities_removes_canceled_asset_with_force(self):
@@ -204,19 +219,23 @@ class EntityRoutesTestCase(ApiDBTestCase):
         asset_task_id = str(self.task.id)
         shot_task_id = str(self.shot_task.id)
         edit_task_id = str(self.edit_task.id)
+        concept_id, concept_task = self.a_concept_with_a_task()
+        concept_task_id = str(concept_task.id)
         path = (
             f"/actions/projects/{self.project.id}"
             "/delete-entities?force=true"
         )
-        entity_ids = [asset_id, shot_id, edit_id]
+        entity_ids = [asset_id, shot_id, edit_id, concept_id]
         result = self.post(path, entity_ids, 200)
         self.assertEqual(result, entity_ids)
         self.get(f"/data/assets/{asset_id}", 404)
         self.get(f"/data/shots/{shot_id}", 404)
         self.get(f"/data/edits/{edit_id}", 404)
+        self.get(f"/data/concepts/{concept_id}", 404)
         self.get(f"/data/tasks/{asset_task_id}", 404)
         self.get(f"/data/tasks/{shot_task_id}", 404)
         self.get(f"/data/tasks/{edit_task_id}", 404)
+        self.get(f"/data/tasks/{concept_task_id}", 404)
 
     def test_delete_entities_ignores_absent_entities(self):
         # An id that no longer exists (e.g. deleted by someone else) must not
@@ -245,6 +264,23 @@ class EntityRoutesTestCase(ApiDBTestCase):
         # The asset belongs to another project: it is skipped, not deleted.
         self.assertEqual(result, [])
         self.get(f"/data/assets/{asset_id}")
+
+    def test_delete_entities_as_creator(self):
+        # A member of the team can cancel the entities they created. Only a
+        # manager of the project can use force.
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        projects_service.add_team_member(str(self.project.id), artist_id)
+        concept_id, _ = self.a_concept_with_a_task()
+        entity_ids = [str(self.asset.id), concept_id]
+        for entity_id in entity_ids:
+            Entity.get(entity_id).update({"created_by": artist_id})
+            entities_service.clear_entity_cache(entity_id)
+        self.log_in_cg_artist()
+        path = f"/actions/projects/{self.project.id}/delete-entities"
+        self.post(f"{path}?force=true", entity_ids, 403)
+        self.post(path, entity_ids, 200)
+        for entity_id in entity_ids:
+            self.assertTrue(Entity.get(entity_id).canceled)
 
     def test_delete_entities_as_artist_is_forbidden(self):
         self.generate_fixture_user_cg_artist()

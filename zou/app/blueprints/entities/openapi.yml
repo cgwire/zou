@@ -319,11 +319,10 @@ ProjectDeleteEntitiesResource_post:
   description: Delete the assets, shots, edits and concepts of the list in one
     request. The body is a list of entity identifiers. Without force, an
     entity with tasks is only marked as canceled, and stays canceled if it
-    already is. A concept is always deleted. With force=true, all the
-    entities are deleted with their tasks. The creator of an entity can
-    delete it if the creator is in the project team. For the other entities,
-    you must be a manager of the project.
-    Only a manager of the project can use force=true.
+    already is. With force=true, all the entities are deleted with their
+    tasks. The creator of an entity can delete it if the creator is in the
+    project team. For the other entities, you must be a manager of the
+    project. Only a manager of the project can use force=true.
   tags:
     - Entities
   parameters:

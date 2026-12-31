@@ -111,7 +111,7 @@ def remove_entities(project_id, entity_ids, force=False):
     Delete a list of entities of a project. Send each entity to the correct
     removal function for its type: asset, shot, edit or concept.
     - Without force, cancel the entities with tasks. If they are already
-      canceled, they stay canceled. Always remove the concepts.
+      canceled, they stay canceled.
     - With force, remove each entity for real with its tasks.
     Skip the entities that do not exist, that are not in the project or
     that are not one of these types. Return the IDs of the removed or
@@ -134,23 +134,21 @@ def remove_entities(project_id, entity_ids, force=False):
         if entity["project_id"] != project_id:
             continue
         entity_type_id = entity["entity_type_id"]
-        entity_force = force
         if entity_type_id == shot_type_id:
             remove = remove_shot
         elif entity_type_id == edit_type_id:
             remove = remove_edit
         elif entity_type_id == concept_type_id:
             remove = remove_concept
-            entity_force = True
         elif entity_types_service.is_asset_dict(entity):
             remove = remove_asset
         else:
             continue
-        to_remove.append((entity_id, remove, entity_force))
+        to_remove.append((entity_id, remove))
 
-    for entity_id, remove, entity_force in to_remove:
-        remove(entity_id, force=entity_force)
-    return [entity_id for entity_id, _, _ in to_remove]
+    for entity_id, remove in to_remove:
+        remove(entity_id, force=force)
+    return [entity_id for entity_id, _ in to_remove]
 
 
 def _remove_entity_dependents(entity_id):
