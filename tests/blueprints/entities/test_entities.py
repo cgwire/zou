@@ -157,10 +157,36 @@ class EntityRoutesTestCase(ApiDBTestCase):
         # The shot has no task: it is removed for real.
         self.get(f"/data/shots/{shot_id}", 404)
 
-    def test_delete_entities_removes_canceled_asset(self):
+    def test_delete_entities_keeps_canceled_entities(self):
+        # Two persons can cancel the same entities, one after the other: the
+        # second request must not remove the entities and their tasks.
+        self.generate_fixture_sequence()
+        self.generate_fixture_shot()
+        self.generate_fixture_shot_task()
+        self.generate_fixture_edit()
+        self.generate_fixture_edit_task()
+        entity_ids = {
+            "assets": str(self.asset.id),
+            "shots": str(self.shot.id),
+            "edits": str(self.edit.id),
+        }
+        path = f"/actions/projects/{self.project.id}/delete-entities"
+        for _ in range(2):
+            result = self.post(path, list(entity_ids.values()), 200)
+            self.assertEqual(result, list(entity_ids.values()))
+            for name, entity_id in entity_ids.items():
+                entity = self.get(f"/data/{name}/{entity_id}")
+                self.assertTrue(entity["canceled"])
+        for task in (self.task, self.shot_task, self.edit_task):
+            self.get(f"/data/tasks/{task.id}")
+
+    def test_delete_entities_removes_canceled_asset_with_force(self):
         self.asset.update({"canceled": True})
         asset_id = str(self.asset.id)
-        path = f"/actions/projects/{self.project.id}/delete-entities"
+        path = (
+            f"/actions/projects/{self.project.id}"
+            "/delete-entities?force=true"
+        )
         self.post(path, [asset_id], 200)
         self.get(f"/data/assets/{asset_id}", 404)
 
@@ -170,31 +196,37 @@ class EntityRoutesTestCase(ApiDBTestCase):
         self.generate_fixture_sequence()
         self.generate_fixture_shot()
         self.generate_fixture_shot_task()
+        self.generate_fixture_edit()
+        self.generate_fixture_edit_task()
         asset_id = str(self.asset.id)
         shot_id = str(self.shot.id)
+        edit_id = str(self.edit.id)
         asset_task_id = str(self.task.id)
         shot_task_id = str(self.shot_task.id)
+        edit_task_id = str(self.edit_task.id)
         path = (
             f"/actions/projects/{self.project.id}"
             "/delete-entities?force=true"
         )
-        result = self.post(path, [asset_id, shot_id], 200)
-        self.assertEqual(result, [asset_id, shot_id])
+        entity_ids = [asset_id, shot_id, edit_id]
+        result = self.post(path, entity_ids, 200)
+        self.assertEqual(result, entity_ids)
         self.get(f"/data/assets/{asset_id}", 404)
         self.get(f"/data/shots/{shot_id}", 404)
+        self.get(f"/data/edits/{edit_id}", 404)
         self.get(f"/data/tasks/{asset_task_id}", 404)
         self.get(f"/data/tasks/{shot_task_id}", 404)
+        self.get(f"/data/tasks/{edit_task_id}", 404)
 
     def test_delete_entities_ignores_absent_entities(self):
         # An id that no longer exists (e.g. deleted by someone else) must not
         # fail the whole batch: it is skipped and the others are processed.
-        self.asset.update({"canceled": True})
         asset_id = str(self.asset.id)
         missing_id = str(fields.gen_uuid())
         path = f"/actions/projects/{self.project.id}/delete-entities"
         result = self.post(path, [missing_id, asset_id], 200)
         self.assertEqual(result, [asset_id])
-        self.get(f"/data/assets/{asset_id}", 404)
+        self.assertTrue(self.get(f"/data/assets/{asset_id}")["canceled"])
 
     def test_delete_entities_skips_unsupported_entity_type(self):
         self.generate_fixture_sequence()

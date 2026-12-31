@@ -110,13 +110,12 @@ def remove_entities(project_id, entity_ids, force=False):
     """
     Delete a list of entities of a project. Send each entity to the correct
     removal function for its type: asset, shot, edit or concept.
-    - Without force, cancel the entities with tasks on the first deletion.
-      If they are already canceled, remove them for real. Always remove
-      the concepts.
+    - Without force, cancel the entities with tasks. If they are already
+      canceled, they stay canceled. Always remove the concepts.
     - With force, remove each entity for real with its tasks.
     Skip the entities that do not exist, that are not in the project or
-    that are not one of these types. Return the IDs of the removed
-    entities.
+    that are not one of these types. Return the IDs of the removed or
+    canceled entities.
     """
 
     shot_type_id = entity_types_service.get_shot_type()["id"]
@@ -135,7 +134,7 @@ def remove_entities(project_id, entity_ids, force=False):
         if entity["project_id"] != project_id:
             continue
         entity_type_id = entity["entity_type_id"]
-        entity_force = force or entity["canceled"]
+        entity_force = force
         if entity_type_id == shot_type_id:
             remove = remove_shot
         elif entity_type_id == edit_type_id:
