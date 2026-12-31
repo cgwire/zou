@@ -1,6 +1,7 @@
 from tests.base import ApiDBTestCase
 from zou.app.models.day_off import DayOff
 from zou.app.models.milestone import Milestone
+from zou.app.models.preview_background_file import PreviewBackgroundFile
 from zou.app.models.project import ProjectTaskTypeLink
 from zou.app.models.task_type import TaskType
 from zou.app.services import (
@@ -571,6 +572,60 @@ class ProjectSettingsRoutesTestCase(ApiDBTestCase):
         )
         file_ids = [f["id"] for f in files]
         self.assertNotIn(str(self.preview_background_file.id), file_ids)
+
+    def add_default_preview_background_file(self):
+        """
+        Link a preview background file to the project as its default one, and
+        return its ID.
+        """
+        self.generate_fixture_preview_background_file()
+        background_id = str(self.preview_background_file.id)
+        self.post(
+            f"/data/projects/{self.project_id}"
+            f"/settings/preview-background-files",
+            {"preview_background_file_id": background_id},
+        )
+        self.put(
+            f"/data/projects/{self.project_id}",
+            {"default_preview_background_file_id": background_id},
+        )
+        return background_id
+
+    def test_delete_project_default_preview_background_file(self):
+        """
+        The project drops its default with the link: the background can then
+        be deleted from the studio.
+        """
+        background_id = self.add_default_preview_background_file()
+
+        self.delete(
+            f"/data/projects/{self.project_id}"
+            f"/settings/preview-background-files/{background_id}"
+        )
+
+        project = self.get(f"/data/projects/{self.project_id}")
+        self.assertIsNone(project["default_preview_background_file_id"])
+        self.delete(f"/data/preview-background-files/{background_id}")
+        self.assertIsNone(PreviewBackgroundFile.get(background_id))
+
+    def test_delete_other_preview_background_file_keeps_the_default(self):
+        background_id = self.add_default_preview_background_file()
+        other = PreviewBackgroundFile.create(name="Other", extension="hdr")
+        self.post(
+            f"/data/projects/{self.project_id}"
+            f"/settings/preview-background-files",
+            {"preview_background_file_id": str(other.id)},
+        )
+
+        self.delete(
+            f"/data/projects/{self.project_id}"
+            f"/settings/preview-background-files/{other.id}"
+        )
+
+        project = self.get(f"/data/projects/{self.project_id}")
+        self.assertEqual(
+            project["default_preview_background_file_id"], background_id
+        )
 
 
 class ProjectDataRoutesTestCase(ApiDBTestCase):
