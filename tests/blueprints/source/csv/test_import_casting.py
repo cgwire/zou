@@ -413,3 +413,39 @@ class ImportCsvCastingTestCase(ApiDBTestCase):
         chair = self.generate_library_asset("Chair")
         self.import_lines("MP,Props,Chair,Props,Boat,1,fixed")
         self.assertEqual(self.get_links(chair.id), {})
+
+    def test_a_file_without_label_keeps_the_labels(self):
+        self.import_lines(
+            "E01,SEQ01,SH01,Character,Victor,1,animate",
+            "E01,SEQ01,SH01,Environment,Mine,1,",
+        )
+        self.import_text(
+            "Episode,Parent,Name,Asset Type,Asset,Occurences\n"
+            "E01,SEQ01,SH01,Character,Victor,3\n"
+            "E01,SEQ01,SH01,Environment,Mine,3\n"
+            "E01,SEQ01,SH01,Environment,Lake,1\n"
+        )
+        self.assertEqual(
+            self.get_links(self.e01seq01sh01_id),
+            {
+                self.asset_victor_id: (3, "animate"),
+                self.asset_mine_id: (3, ""),
+                self.asset_lake_id: (1, "fixed"),
+            },
+        )
+
+    def test_a_missing_cell_reads_as_an_empty_one(self):
+        self.import_lines(
+            "E01,SEQ01,SH01,Character,Victor,2,animate",
+            "E01,SEQ01,SH02,Character,Victor,2,animate",
+        )
+        self.import_text(
+            '"Episode";"Parent";"Name";"Asset Type";"Asset";"Occurences";'
+            '"Label"\n'
+            '"E01";"SEQ01";"SH01";"Character";"Victor";"";""\n'
+            '"E01";"SEQ01";"SH02";"Character";"Victor"\n'
+        )
+        for shot_id in (self.e01seq01sh01_id, self.e01seq01sh02_id):
+            self.assertEqual(
+                self.get_links(shot_id), {self.asset_victor_id: (1, "")}
+            )

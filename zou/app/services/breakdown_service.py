@@ -945,10 +945,13 @@ def import_casting_link(entity, asset_id, nb_occurences, label):
     """
     Create the link between the given entity active record and the given
     asset, and add one to the link count of the entity. If the link exists,
-    update its occurences and label, without event.
+    update its occurences and label, without event. If the label is None,
+    keep the current one ("fixed" on a new link).
     """
     entity_id = str(entity.id)
     link = get_entity_link_raw(entity_id, asset_id)
+    if label is None:
+        label = link.label if link else "fixed"
     if link is None:
         create_casting_link(entity_id, asset_id, nb_occurences, label)
         entity.update({"nb_entities_out": entity.nb_entities_out + 1})

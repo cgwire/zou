@@ -154,9 +154,7 @@ class CastingCsvImportResource(BaseCsvProjectImportResource):
         episode_key = slugify(episode_name)
         parent_key = slugify(row["Parent"])
         name_key = slugify(row["Name"])
-        occurences = 1
-        if len(row["Occurences"]) > 0:
-            occurences = int(row["Occurences"])
+        occurences = int(row["Occurences"] or 1)
 
         asset_id = self.get_asset_id(asset_key, episode_key)
         target_id = self.shot_map.get(
@@ -178,7 +176,8 @@ class CastingCsvImportResource(BaseCsvProjectImportResource):
                 or asset_id
             )
 
-        label = slugify(row.get("Label", "fixed"))
+        # Without this column, the links keep their label.
+        label = slugify(row["Label"] or "") if "Label" in row else None
 
         if asset_id is not None and target_id is not None:
             entity = entities_service.get_entity_raw(target_id)

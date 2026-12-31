@@ -110,10 +110,11 @@ CastingCsvImportResource_post:
     which contains the assets that your other projects share and the ones that
     the project already casts. If two or more library assets have this name,
     the route takes the one that is already cast, then the one with exactly
-    the same name. If it cannot choose, the line is not valid. Send the CSV
-    file in a multipart form. The route finds the separator of the file. Each
-    line is imported in order. If a line is not valid, the import stops. You
-    must be a manager of the project.
+    the same name. If it cannot choose, the line is not valid. The Label
+    column is optional. Without it, a link keeps its label, and a new link
+    gets the label "fixed". Send the CSV file in a multipart form. The route
+    finds the separator of the file. Each line is imported in order. If a line
+    is not valid, the import stops. You must be a manager of the project.
   parameters:
     - in: path
       name: project_id
