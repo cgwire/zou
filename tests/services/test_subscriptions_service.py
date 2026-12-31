@@ -233,3 +233,46 @@ class SubscriptionTestCase(NotificationsTestCase):
             self.assertEqual(
                 subscriptions_service.get_subscriptions_for_user(None), {}
             )
+
+    def test_attach_subscription_states(self):
+        """
+        One call covers an asset and a shot of two productions. The caller's
+        own task subscriptions count: not those of someone else, nor the
+        caller's subscription to the sequence of the shot.
+        """
+        self.generate_fixture_project_standard()
+        self.generate_fixture_asset_standard()
+        asset_task_id = str(self.generate_fixture_task_standard().id)
+        shot_task_id = str(self.generate_fixture_shot_task(name="mine").id)
+        other_shot_task_id = self.task_dict["id"]
+        for person_id, task_id in [
+            (self.admin_id, asset_task_id),
+            (self.outsider_id, asset_task_id),
+            (self.admin_id, shot_task_id),
+            (self.outsider_id, other_shot_task_id),
+        ]:
+            subscriptions_service.subscribe_to_task(person_id, task_id)
+        subscriptions_service.subscribe_to_sequence(
+            self.admin_id, self.sequence_dict["id"], self.task_type_dict["id"]
+        )
+
+        tasks = [
+            {"id": asset_task_id},
+            {"id": other_shot_task_id},
+            {"id": shot_task_id},
+        ]
+        with patch.object(
+            subscriptions_service.persons_service,
+            "get_current_user",
+            return_value=self.user,
+        ):
+            subscriptions_service.attach_subscription_states(tasks)
+
+        self.assertEqual(
+            tasks,
+            [
+                {"id": asset_task_id, "is_subscribed": True},
+                {"id": other_shot_task_id, "is_subscribed": False},
+                {"id": shot_task_id, "is_subscribed": True},
+            ],
+        )

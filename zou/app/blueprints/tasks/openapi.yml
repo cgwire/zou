@@ -1285,6 +1285,10 @@ PersonDoneTasksResource_get:
                     type: string
                     format: uuid
                   example: [f24a6ea4-ce75-4665-a070-57453082c250]
+                is_subscribed:
+                  type: boolean
+                  description: True if you are subscribed to the task
+                  example: true
     403:
       description: You cannot read the tasks of this person, or the person is
         a bot
@@ -1418,6 +1422,10 @@ PersonTasksResource_get:
                     type: string
                     format: uuid
                   example: [f24a6ea4-ce75-4665-a070-57453082c250]
+                is_subscribed:
+                  type: boolean
+                  description: True if you are subscribed to the task
+                  example: true
     403:
       description: You cannot read the tasks of this person, or the person is
         a bot
