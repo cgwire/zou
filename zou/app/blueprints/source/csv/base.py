@@ -169,7 +169,7 @@ class BaseCsvImportResource(MethodView, ArgsMixin):
                     )
                 except KeyError as e:
                     raise ImportRowException(
-                        f"A columns is missing: {str(e)}",
+                        f"A column is missing: {str(e)}",
                         line_number,
                         len(result),
                     )
