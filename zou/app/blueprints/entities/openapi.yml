@@ -318,12 +318,11 @@ ProjectDeleteEntitiesResource_post:
   summary: Delete entities
   description: Delete the assets, shots, edits and concepts of the list in one
     request. The body is a list of entity identifiers. Without force, an
-    entity with tasks is marked as canceled. If the entity is already
-    canceled, it is deleted. A concept is always deleted. With force=true, all
-    the entities are deleted with their tasks. The creator of an entity can
-    delete it if the creator is in the project team. For the other entities,
-    you must be a manager of the project.
-    Only a manager of the project can use force=true.
+    entity with tasks is only marked as canceled, and stays canceled if it
+    already is. With force=true, all the entities are deleted with their
+    tasks. The creator of an entity can delete it if the creator is in the
+    project team. For the other entities, you must be a manager of the
+    project. Only a manager of the project can use force=true.
   tags:
     - Entities
   parameters:
@@ -340,8 +339,7 @@ ProjectDeleteEntitiesResource_post:
       required: false
       schema:
         type: boolean
-      description: Delete the entities and their tasks, also when they are not
-        canceled
+      description: Delete the entities and their tasks, canceled or not
       example: false
   requestBody:
     required: true
@@ -355,8 +353,9 @@ ProjectDeleteEntitiesResource_post:
           description: Entity unique identifiers to delete
   responses:
     200:
-      description: The identifiers of the deleted entities. The entities of
-        other projects and the entities of other types are skipped.
+      description: The identifiers of the deleted or canceled entities. The
+        entities of other projects and the entities of other types are
+        skipped.
       content:
         application/json:
           schema:
