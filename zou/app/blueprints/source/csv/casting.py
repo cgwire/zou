@@ -1,6 +1,9 @@
 from slugify import slugify
 
-from zou.app.blueprints.source.csv.base import BaseCsvProjectImportResource
+from zou.app.blueprints.source.csv.base import (
+    BaseCsvProjectImportResource,
+    RowException,
+)
 from zou.app.services import (
     assets_service,
     breakdown_service,
@@ -9,7 +12,7 @@ from zou.app.services import (
     projects_service,
     shots_service,
 )
-from zou.app.utils import events
+from zou.app.utils import events, permissions
 from zou.app.utils.openapi import load_specs, swag_from
 
 SPECS = load_specs(__file__, "openapi.yml")
@@ -26,6 +29,7 @@ class CastingCsvImportResource(BaseCsvProjectImportResource):
     def prepare_import(self, project_id):
         self.asset_type_map = {}
         self.asset_map = {}
+        self.library_map = {}
         self.episode_map = {}
         self.episode_name_map = {}
         self.sequence_map = {}
@@ -44,10 +48,22 @@ class CastingCsvImportResource(BaseCsvProjectImportResource):
                 self.episode_name_map[slugify(episode["name"])] = episode["id"]
 
         assets = assets_service.get_assets({"project_id": project_id})
-        for asset in assets:
+        self.removed_asset_ids = {a["id"] for a in assets if a["canceled"]}
+        # The removed assets come last: `get_asset_id` can take the first one.
+        for asset in sorted(assets, key=lambda a: bool(a["canceled"])):
             episode_key = self.episode_map.get(asset["source_id"], "")
             key = self.get_asset_key(asset)
-            self.asset_map.setdefault(key, {})[episode_key] = asset["id"]
+            episode_assets = self.asset_map.setdefault(key, {})
+            if not asset["canceled"] or episode_key not in episode_assets:
+                episode_assets[episode_key] = asset["id"]
+
+        library_assets = breakdown_service.get_castable_library_assets(
+            project_id,
+            only_user_projects=not permissions.has_admin_permissions(),
+        )
+        for asset in library_assets:
+            key = self.get_asset_key(asset)
+            self.library_map.setdefault(key, []).append(asset)
 
         sequences = shots_service.get_sequences({"project_id": project_id})
         for sequence in sequences:
@@ -75,6 +91,49 @@ class CastingCsvImportResource(BaseCsvProjectImportResource):
             or assets.get("")
             or next(iter(assets.values()), None)
         )
+
+    def get_replacement_id(self, asset_key, target_id):
+        """
+        Return the ID of the asset of the project that takes the place of a
+        removed one with the given type and name: the one that the target of
+        the row already casts, else the one of the main pack.
+        """
+        assets = {
+            episode_key: asset_id
+            for episode_key, asset_id in self.asset_map.get(
+                asset_key, {}
+            ).items()
+            if asset_id not in self.removed_asset_ids
+        }
+        return next(
+            (
+                asset_id
+                for asset_id in assets.values()
+                if breakdown_service.get_entity_link_raw(target_id, asset_id)
+            ),
+            assets.get(""),
+        )
+
+    def get_library_asset_id(self, asset_key, asset_name, target_id):
+        """
+        Return the ID of the library asset that has the given type and name.
+        If two or more have it, the ones that the project already casts win,
+        then the ones with exactly this name, then the ones that the target of
+        the row already casts. If more than one stays, refuse the row.
+        """
+        assets = self.library_map.get(asset_key, [])
+        assets = [a for a in assets if a["is_already_cast"]] or assets
+        assets = [a for a in assets if a["name"] == asset_name] or assets
+        assets = [
+            a
+            for a in assets
+            if breakdown_service.get_entity_link_raw(target_id, a["id"])
+        ] or assets
+        if len(assets) > 1:
+            raise RowException(
+                f"Several library assets are named '{asset_name}'"
+            )
+        return assets[0]["id"] if assets else None
 
     def get_sequence_key(self, sequence):
         episode_name = ""
@@ -107,6 +166,17 @@ class CastingCsvImportResource(BaseCsvProjectImportResource):
             target_id = self.get_asset_id((parent_key, name_key), episode_key)
         if target_id is None and not episode_name and parent_key == "episode":
             target_id = self.episode_name_map.get(name_key, None)
+        if target_id is not None and (
+            asset_id is None or asset_id in self.removed_asset_ids
+        ):
+            # Another asset can have taken the place of a removed one.
+            asset_id = (
+                self.get_replacement_id(asset_key, target_id)
+                or self.get_library_asset_id(
+                    asset_key, row["Asset"], target_id
+                )
+                or asset_id
+            )
 
         label = slugify(row.get("Label", "fixed"))
 

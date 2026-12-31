@@ -13,7 +13,7 @@ from collections import defaultdict
 
 from flask import current_app
 from slugify import slugify
-from sqlalchemy import desc, or_
+from sqlalchemy import and_, desc, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import DetachedInstanceError, StaleDataError
@@ -35,6 +35,7 @@ from zou.app.services import (
     base_service,
     entities_service,
     entity_types_service,
+    persons_service,
     projects_service,
     shots_service,
     tasks_service,
@@ -650,6 +651,51 @@ def get_episodes_casting_export_rows(project_id):
             )
         )
     return results
+
+
+def get_castable_library_assets(project_id, only_user_projects=False):
+    """
+    Return the assets of the other projects that the given project can cast:
+    the shared assets, and the assets that it already casts. If
+    only_user_projects is True, keep only the shared assets of the projects of
+    the current user. Canceled assets are excluded, and the casting of a
+    canceled shot or asset does not count. Each asset is a dict made of `id`,
+    `name`, `entity_type_id` and `is_already_cast`.
+    """
+    CastIn = aliased(Entity)
+    is_already_cast = (
+        EntityLink.query.join(CastIn, CastIn.id == EntityLink.entity_in_id)
+        .filter(EntityLink.entity_out_id == Entity.id)
+        .filter(CastIn.project_id == project_id)
+        .filter(CastIn.canceled.isnot(True))
+        .exists()
+    )
+    is_shared = Entity.is_shared.is_(True)
+    if only_user_projects:
+        is_shared = and_(
+            is_shared,
+            persons_service.build_team_exists_filter(
+                Entity.project_id, with_effective_role=True
+            ),
+        )
+    query = (
+        Entity.query.filter(entity_types_service.build_asset_type_filter())
+        .filter(Entity.project_id != project_id)
+        .filter(Entity.canceled.isnot(True))
+        .filter(or_(is_shared, is_already_cast))
+        .with_entities(
+            Entity.id, Entity.name, Entity.entity_type_id, is_already_cast
+        )
+    )
+    return [
+        {
+            "id": str(asset_id),
+            "name": name,
+            "entity_type_id": str(entity_type_id),
+            "is_already_cast": is_cast,
+        }
+        for asset_id, name, entity_type_id, is_cast in query
+    ]
 
 
 def check_casting_assets(asset_ids, project_id):
