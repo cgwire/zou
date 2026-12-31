@@ -63,6 +63,49 @@ class ImportCsvEpisodesTestCase(ApiDBTestCase):
             ["E02", "E;01", "L'éveil"],
         )
 
+    def test_a_word_between_apostrophes_is_text(self):
+        # The sniffer takes it for a cell between two spaces or two hyphens.
+        for content in (
+            '"Name"\n"Rock \'n\' roll"\n',
+            '"Name";"Description"\n"E02";"Rock-\'n\'-roll"\n',
+            # Kitsu does not quote the headers of the shots that it creates
+            # several at once.
+            'Name,Description\n"E03","Rock-\'n\'-roll"\n',
+            # The exports of Zou quote only the cells that need it.
+            "Name,Description\nE04,The 'big' night\n",
+            "Name\nFish 'n' chips\n",
+        ):
+            self.upload_file(self.path, self.write_csv(content))
+
+        self.assertEqual(
+            [
+                (episode["name"], episode["description"])
+                for episode in self.get_episodes()
+            ],
+            [
+                ("E02", "Rock-'n'-roll"),
+                ("E03", "Rock-'n'-roll"),
+                ("E04", "The 'big' night"),
+                ("Fish 'n' chips", ""),
+                ("Rock 'n' roll", ""),
+            ],
+        )
+
+    def test_import_reads_the_cells_between_apostrophes(self):
+        for content in (
+            "'Name';'Description'\n'E01';'A title:\n\"Big\" night'\n",
+            "Name,Description\nE02,'Pilot, part 2'\n",
+        ):
+            self.upload_file(self.path, self.write_csv(content))
+
+        self.assertEqual(
+            [
+                (episode["name"], episode["description"])
+                for episode in self.get_episodes()
+            ],
+            [("E01", 'A title:\n"Big" night'), ("E02", "Pilot, part 2")],
+        )
+
     def test_a_quoted_single_column_keeps_the_delimiters_of_its_cells(self):
         # A doubled quote in a name makes the sniffer take a letter for the
         # delimiter: the comma of a quoted cell holds no doubt.
