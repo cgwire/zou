@@ -1028,8 +1028,15 @@ def remove_preview_background_file_setting(
 ):
     """
     Remove a preview background file of the database from the backgrounds
-    of the project.
+    of the project. If this file is the project default, clear the default:
+    its foreign key would block the deletion of the file. The save of the
+    list writes both.
     """
+    project = get_project_raw(project_id)
+    if str(project.default_preview_background_file_id or "") == str(
+        preview_background_file_id
+    ):
+        project.default_preview_background_file_id = None
     return _remove_from_list_attr(
         project_id,
         PreviewBackgroundFile,
