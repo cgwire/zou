@@ -531,7 +531,7 @@ def build_related_preview_files_filter():
         build_related_projects_filter(),
         or_(
             Task.project_id.not_in(get_project_ids_with_roles("vendor")),
-            persons_service.build_assignee_filter(),
+            persons_service.build_assignee_exists_filter(),
         ),
         or_(
             Task.project_id.not_in(get_project_ids_with_roles("client")),

@@ -122,7 +122,7 @@ def filter_tasks_by_projects(
         query = query.filter(
             or_(
                 Task.project_id.not_in(vendor_project_ids),
-                persons_service.build_assignee_filter(),
+                persons_service.build_assignee_exists_filter(),
             )
         )
     return query

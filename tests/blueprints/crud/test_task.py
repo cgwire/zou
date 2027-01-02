@@ -52,6 +52,18 @@ class TaskTestCase(ApiDBTestCase):
         self.assertEqual(task, task_again)
         self.get_404(f"data/tasks/{fields.gen_uuid()}")
 
+    def test_a_page_has_each_task_one_time_for_a_vendor_of_another_project(
+        self,
+    ):
+        artist_id = self.generate_fixture_user_cg_artist()["id"]
+        projects_service.add_team_member(self.project.id, artist_id)
+        other_project = self.generate_fixture_project("Other")
+        projects_service.add_team_member(other_project.id, artist_id, "vendor")
+        self.log_in_cg_artist()
+        page = self.get("data/tasks?page=1&limit=3")
+        self.assertEqual(len(page["data"]), 3)
+        self.assertEqual(page["total"], 3)
+
     def test_get_tasks_follows_the_role_held_on_the_project(self):
         artist_id = self.generate_fixture_user_cg_artist()["id"]
         projects_service.add_team_member(self.project.id, artist_id, "vendor")
